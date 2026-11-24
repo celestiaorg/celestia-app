@@ -4,19 +4,22 @@
 
 - 2026-11-03: Initial draft
 - 2026-11-12: Rewritten around the problem statement. Signer payments become phase 1 and stand alone. Custody proofs, late endorsements and penalties become optional phase 2 extensions. Load numbers now include the row floor.
+- 2026-11-24: Record the capacity-incentives sync decision — the problem and the phase 1 design are accepted, but implementation is deferred until a trigger appears. Status and Decision rewritten; added the app-version 12 gate and a cross-reference to ADR 033; trimmed the phase 2 custody detail.
 
 ## Status
 
-Proposed
+Accepted as a design record; implementation deferred (see [Decision](#decision)).
 
 ## Summary
 
 Fibre's throughput is set by the weakest validator in the best 2/3 of stake. Today the protocol cannot see how much capacity any validator has, and a validator's income does not depend on it. Capacity is a private cost with a shared reward, so the rules reward letting other validators carry the load.
 
-This ADR proposes a fix in two phases:
+This ADR records a design for a fix, in two phases:
 
-- **Phase 1 (proposed for implementation).** Clients include every signature they collect, the chain verifies all of them, and each PayForFibre (PFF) fee is paid only to the validators that signed, in proportion to the rows they carried. The share of validators that did not sign goes to the community pool. This makes a validator's Fibre income depend on its own work and puts a per-validator participation record on chain.
-- **Phase 2 (optional extensions).** Late endorsements, a client rebate, signatures that prove custody of the data, and penalties. Each closes one gap that phase 1 leaves open, and each can be adopted separately when data from phase 1 shows it is needed.
+- **Phase 1 — signer payments.** Clients include every signature they collect, the chain verifies all of them, and each PayForFibre (PFF) fee is paid only to the validators that signed, in proportion to the rows they carried. The share of validators that did not sign goes to the community pool. This makes a validator's Fibre income depend on its own work and puts a per-validator participation record on chain.
+- **Phase 2 — optional extensions.** Late endorsements, a client rebate, signatures that prove custody of the data, and penalties. Each closes one gap that phase 1 leaves open, and each can be adopted separately when data from phase 1 shows it is needed.
+
+The team reviewed this design and decided **not to implement it yet**: the ADR is merged as a record of the design and the decision. See [Decision](#decision) for the triggers that would start implementation.
 
 ## Context
 
@@ -95,9 +98,24 @@ Consensus can rely on honest behaviour because cutting corners saves little and 
 | **Prove storage:** a signature means the data is really held         | Nice to have | Phase 2 |
 | **Penalise:** jailing or slashing on top of lost income              | Nice to have | Phase 2 |
 
-## Decision: phase 1
+## Decision
 
-Phase 1 is one client change and one change to fee distribution. It adds no messages and no persistent state.
+The Fibre capacity-incentives sync (Preston, Rachid, Rootul, Vlad) reviewed this design and agreed:
+
+- **The problem is real.** A validator's income today does not depend on its Fibre capacity, and beyond the first 2/3 of stake that each upload records, the protocol cannot measure per-validator participation.
+- **Phase 1 is the design to reach for.** Signer payments are accepted as the first step, with the phase 2 extensions as documented options to add on top when the data calls for them.
+- **We are not implementing any of it now.** A large majority of stake already runs a Fibre server (about 87% when this was written) and no under-provisioning has been observed, so changing consensus fee distribution is not yet justified. This ADR is merged as the record of the design and of this decision.
+
+Implementation starts when a trigger appears:
+
+- **Free-riding becomes observable** — validators are paid without carrying their share: a meaningful part of stake stops signing Fibre blobs (a shrinking reserve), or a client reports it cannot get its blobs signed by enough validators.
+- **Ahead of a throughput increase** — before the target is raised past what current participation reliably supports, so capacity is measured and paid for before the headroom is needed.
+
+Until a trigger appears, validator-server registration (celestia-app#8361) is the only on-chain signal, and off-chain dashboards cover read sampling.
+
+## Phase 1 design: signer payments
+
+Phase 1 is the smaller of the two steps: one client change and one change to fee distribution. It adds no messages and no persistent state. It is consensus-breaking — it changes fee distribution and PFF validation — so it would activate at the next hard fork, app version 12 or later (v11 was an emergency fork cut from v10.x and takes no state changes).
 
 ### 1. Clients include every signature
 
@@ -167,23 +185,15 @@ A validator that never receives its rows still cannot endorse honestly. Rebuildi
 
 ### B. Client rebate
 
-The client is refunded a part of the charge that grows with the stake that signed beyond 2/3. Uploading to every validator then costs the client less than skipping the tail. The rebate is funded from the non-signer shares that phase 1 sends to the community pool, so signers are paid the same either way.
+The client is refunded a part of the charge that grows with the stake that signed beyond 2/3, so uploading to every validator costs the client less than skipping the tail. The rebate is funded from the non-signer shares that phase 1 would otherwise send to the community pool, so signers are paid the same either way. Those shares shrink as participation rises and reach zero only at full participation — the one case with no tail to pull in and no rebate to pay — so the rebate is largest where it matters and never competes with signer pay.
 
 ### C. Custody-bound signatures and challenges
 
-The validator signs a new version of the sign bytes that also covers a salted Merkle root over its assigned rows:
+The validator signs a new sign-bytes format (tag `fibre/pp:v1`) that also commits to a Merkle root over its assigned rows. The leaves are salted per promise and per validator (`salt = SHA256("fibre/custody:v1" || promise_hash || validator_address)`), so the root cannot be computed without holding the row bytes. The salt is required because rows are shuffled across validators (`Set.Assign`, `fibre/validator/set.go:65`) and one validator's leaf hashes already appear in other validators' proofs, so an unsalted root could be assembled without ever holding the rows.
 
-```text
-SignBytes_v1 = RawBytesMessageSignBytes(chain_id, "fibre/pp:v1", stripped_v0 || custody_root)
+Each block, the block hash selects `C` pairs of a paid signature and a row position; within `N` blocks the challenged validator answers with a new `MsgCustodyResponse` carrying the row and its proofs (about 33 KiB at the 128 MiB blob maximum). A valid answer proves the signer held the row bytes at signing time. It proves receipt strongly and retention only weakly — a validator that deleted its rows can refetch a challenged one from peers within `N` blocks — and it never proves that reads are served.
 
-salt         = SHA256("fibre/custody:v1" || promise_hash || validator_address)
-custody_root = RFC 6962 Merkle root over leaves (salt || u32be(j) || row[j])
-               for the validator's assigned rows j, in Assign order
-```
-
-- **Why the salt is needed.** The row tree hashes each leaf as `SHA256(0x00 || row)`, and each row's proof contains its sibling's leaf hash. Rows are shuffled across validators (`Set.Assign`, `fibre/validator/set.go:65`), so one validator's leaf hashes sit inside other validators' proofs. A root over unsalted row hashes could be built without ever holding the rows. The salt makes every leaf unique to one promise and one validator, so the only way to compute it is to hash the row bytes.
-- **Challenges.** Each block, the block hash selects `C` pairs of a paid signature and a row position. Within `N` blocks the validator submits `MsgCustodyResponse` with the row, its row proof and the custody path, about 33 KiB at the 128 MiB maximum blob size.
-- **What it proves.** Whoever computed the root had the row bytes at signing time. That proves receipt strongly and retention only weakly, because a validator that deleted its rows can rebuild a challenged row from peers within `N` blocks. It does not prove that the validator serves reads.
+This format extends the promise sign-bytes, as ADR 033's delegate-bound endorsements also do; neither is implemented, so whichever lands second composes the two.
 
 ### D. Penalties
 
@@ -210,7 +220,7 @@ Block time does not change. The interval is set by timeouts (`DelayedPrecommitTi
 
 | Work                              | Where it runs                                                                                                                                   | On the critical path?                                                                                                 |
 |-----------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------|
-| Full signature verification       | CheckTx, in 128-signature ed25519 batches across all CPUs, cached (`x/fibre/ante/ante.go:104`, `x/fibre/keeper/preverify.go`). About 4,500 checks per block. | No. ProcessProposal hits the cache, and verifies a PFF it has not seen in parallel with its walk (`app/process_proposal.go:142`). |
+| Full signature verification       | CheckTx, in 128-signature ed25519 batches across all CPUs, cached (`x/fibre/ante/ante.go:104`, `x/fibre/keeper/preverify.go`). About 4,500 checks per block. | Only on a cache miss. ProcessProposal hits the warm cache; a PFF it has not seen is verified in parallel with its transaction walk (`app/process_proposal.go:142`), so cold-cache cost adds latency only where that work does not overlap. The warm- and cold-cache benchmarks below bound it. |
 | Payouts                           | End of block, at most one `AllocateTokensToValidator` per validator.                                                                            | Yes, but bounded at roughly double today's distribution work.                                                        |
 | Block size                        | Up to 72 more 64-byte signatures per PFF, about +200 KB per block.                                                                              | Affects propagation only.                                                                                             |
 | Phase 2: `MsgEndorse`             | Same CheckTx preverification and cache as `MsgPayForFibre`.                                                                                     | Only if that requirement is broken.                                                                                   |
@@ -261,7 +271,7 @@ These are estimates. Before mainnet, ProcessProposal, FinalizeBlock and CheckTx 
 4. **Staking rewards.** Whether any part of them should depend on Fibre participation (extension E).
 5. **Load tests.** Who runs them, how often, and who pays.
 6. **Row floor.** On mainnet the floor assigns 19,046 rows where 16,384 exist, so 2,662 rows are assigned twice. The duplicates sit with 18 validators holding 0.03% of stake, so recovery is unaffected. Is that acceptable as stake concentrates further?
-7. **Rollout.** Start in shadow mode: verify all signatures and publish the record, but keep paying `fee_collector`, so operators see their participation before any money moves. Then turn on signer payments by parameter, after a run on Mocha at target load.
+7. **Rollout, when implemented.** Start in shadow mode: verify all signatures and publish the record, but keep paying `fee_collector`, so operators see their participation before any money moves. Then turn on signer payments by parameter, after a run on Mocha at target load.
 
 ## References
 
@@ -276,3 +286,4 @@ These are estimates. Before mainnet, ProcessProposal, FinalizeBlock and CheckTx 
 - `pkg/rsema1d/SPEC.md`: commitment and leaf hashing.
 - cosmos-sdk `x/distribution/keeper/allocation.go`: `AllocateTokens`, `AllocateTokensToValidator`.
 - `specs/src/fibre.md`, `specs/src/fibre_client.md`, `specs/src/fibre_module.md`, `specs/src/fibre_encoding.md`.
+- `docs/architecture/adr-033-fibre-delegated-server.md`: delegated Fibre server; its delegate-bound endorsement sign-bytes interact with extension C.
