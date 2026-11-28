@@ -106,6 +106,10 @@ func TestFastsyncDryRun(t *testing.T) {
 	}
 	require.Len(t, cmds, 7, out)
 	require.Contains(t, cmds[0], "verify -chain-id test-chain -from 1 -to 30 -out "+home+"/fastsync/expected.tsv -rpc http://rpc-a,http://rpc-b -anchor-height 100 -trust-height 100")
+	// --from N: the DB starts at N-1, whose row the appliers check first
+	fromOut, err := runScript(t, env, "fastsync.sh", append([]string{"--home", newHome(t), "--dry-run", "--from", "11"}, baseArgs...)...)
+	require.NoError(t, err, fromOut)
+	require.Contains(t, fromOut, "verify -chain-id test-chain -from 10 -to 30 ")
 	require.Contains(t, cmds[1], "apply -db "+home+"/data -backend pebbledb -changesets /cs -expected "+home+"/fastsync/expected.tsv -require-trusted -to 10 -parallel")
 	require.Contains(t, cmds[2], "bootstrap -home "+home+"/fastsync/checkpoints/10 -height 10")
 	require.Contains(t, cmds[3], "-to 20")

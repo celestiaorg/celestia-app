@@ -6,7 +6,7 @@
 #
 # Steps (each aborts the run on failure; nothing is bootstrapped unless every applied height verified):
 #   0. preflight: config and genesis present, CometBFT stores empty, chain id and db backend read.
-#   1. fshdr verify: trusted app hashes for --from..H in <home>/fastsync/expected.tsv, from headers
+#   1. fshdr verify: trusted app hashes for --from - 1..H (from 1 at least) in <home>/fastsync/expected.tsv, from headers
 #      hash-chained down from a light-client anchor (trust root) or an operator anchor (--anchor-hash).
 #   2. apply changesets to application.db with the applier (--applier, SDK v0.46 stores); when it
 #      reports HANDOVER (the first block written by the SDK v0.50 store), continue with --applier50.
@@ -110,7 +110,9 @@ run mkdir -p "$WORK"
 log "chain=$CHAIN_ID backend=$BACKEND target H=$H from=$FROM"
 
 # ---- 1. trusted app hashes
-HDR_ARGS=(verify -chain-id "$CHAIN_ID" -from "$FROM" -to "$H" -out "$WORK/expected.tsv")
+# the appliers check the DB's latest height (--from - 1 on a restored DB) against its row first
+HDR_FROM=$((FROM > 1 ? FROM - 1 : 1))
+HDR_ARGS=(verify -chain-id "$CHAIN_ID" -from "$HDR_FROM" -to "$H" -out "$WORK/expected.tsv")
 [ -n "$RPC" ] && HDR_ARGS+=(-rpc "$RPC")
 [ -n "$HDR_BLOCKSTORE" ] && HDR_ARGS+=(-blockstore "$HDR_BLOCKSTORE" -backend "$BACKEND")
 [ "$ANCHOR_H" -gt 0 ] && HDR_ARGS+=(-anchor-height "$ANCHOR_H")

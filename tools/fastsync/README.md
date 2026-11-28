@@ -228,6 +228,12 @@ cstool46 apply -db ~/.celestia-app/data -backend pebbledb -changesets /srv/chang
 - A height whose row is missing is not applied: the run stops before it.
 - On a mismatch the height is rolled back, the tool prints `APP HASH MISMATCH`
   and exits 2.
+- Before applying, the commit info hash of the DB's latest height must equal
+  its row (exit 2 if not; an error if the row is missing), so a height that a
+  failed run left committed but unverified is never built on.
+- Exit status: 0 done, 1 refused or failed cleanly, 2 mismatch, 3 panic. Go
+  also exits 2 on fatal runtime errors: treat any status but 0 or 1 as an
+  unverified DB, as `scripts/lib-apply.sh` does.
 - At the first block recorded by the SDK v0.50 store it stops and prints
   `HANDOVER`; `cstool50` continues on the same DB.
 - `-allow-unverified` (for synthetic input only) applies heights without a
