@@ -73,7 +73,7 @@ Use `Restart=on-failure` rather than `always` so that a deliberate stop or a `ha
 
 ## Storage settings while catching up
 
-These `config/config.toml` options are read by the parent's CometBFT, so they apply to every era. They change only how the node's databases are written, never what is computed. Both are pebbledb only.
+These `config/config.toml` options are read by the parent's CometBFT, so they apply to every era. The embedded children also read `db_wal_fsync` for the application DB. They change only how the node's databases are written, never what is computed. Both are pebbledb only.
 
 ### `[storage] db_wal_fsync`
 
@@ -84,6 +84,7 @@ db_wal_fsync = "catchup"   # default; "always" restores stock behaviour
 
 - `"catchup"` skips the fsync of the database write-ahead logs (WAL) only while block syncing. Every write still reaches the kernel before it returns, so a process crash (panic, SIGKILL, OOM kill, a `TimeoutStopSec` kill) loses nothing.
 - A WAL that skipped a sync is fsynced when it is closed, and every open WAL is fsynced before the node switches to consensus. At the tip the node fsyncs as stock does.
+- The embedded children (v1 to v11) apply the same setting to the application DB, judged differently: they skip the WAL fsync while the block they execute is more than 10 minutes old. At the first younger block they fsync every WAL and stop skipping. After a chain halt longer than 10 minutes, the first block after the restart can still be written with its WAL fsync skipped; the next block makes it durable. The child keeps its own marker, `data/app_db_wal_fsync_skipped`, which the parent also checks at start.
 - It does not touch the consensus WAL (`cs.wal`) or `priv_validator_state.json`.
 - Before the first skipped fsync the node writes `data/db_wal_fsync_skipped`, holding the OS boot ID. After a process crash (same boot) the node fsyncs the WALs, removes the marker and starts.
 - After a power loss or kernel crash during catch-up (different boot), the databases may be out of order with each other and the node refuses to start. Recover with one of:
@@ -109,7 +110,7 @@ RAM   = min(MemTotal, smallest cgroup memory limit, v1 or v2)
 cache = clamp((RAM - pebble_memory_reserve_mb) * 2/5, 256 MiB, 64 GiB)
 ```
 
-For example 32 GiB gives 4.8 GiB, 64 GiB gives 17.6 GiB and 128 GiB gives 43 GiB. The reserve is left for the embedded app process, the node's heap and the OS; the app should stay within about the reserve minus 4 GiB. The node's worst case is about twice the cache plus 2.5 GiB, because the cache lives on the Go heap. Source: [celestia-core#3821](https://github.com/celestiaorg/celestia-core/pull/3821) (on `main` only).
+For example 32 GiB gives 4.8 GiB, 64 GiB gives 17.6 GiB and 128 GiB gives 43 GiB. The reserve is left for the embedded app process, the node's heap and the OS; the app should stay within about the reserve minus 4 GiB. The node's worst case is about twice the cache plus 2.5 GiB, because the cache lives on the Go heap. Sources: [celestia-core#3821](https://github.com/celestiaorg/celestia-core/pull/3821) (backport [celestia-core#3824](https://github.com/celestiaorg/celestia-core/pull/3824)). It tunes the node's own databases, not the application DB.
 
 ## Block retention
 
@@ -144,7 +145,7 @@ If the mode stays off, the binary logs the reason once at `info` level (`deferre
 
 ## Inter-block cache
 
-The multiplexer starts the v4 to v8 children with the inter-block cache disabled because of races with concurrent queries ([celestia-app#7750](https://github.com/celestiaorg/celestia-app/pull/7750)): a concurrent read can leave a stale value in the cache and fork the node. A patched v4 to v8 child can turn the cache on in a mode that serves nothing else ([celestia-app#8809](https://github.com/celestiaorg/celestia-app/pull/8809), draft):
+The multiplexer starts the v4 to v8 children with the inter-block cache disabled because of races with concurrent queries ([celestia-app#7750](https://github.com/celestiaorg/celestia-app/pull/7750)): a concurrent read can leave a stale value in the cache and fork the node. The v3 child runs with the cache forced on, because its upgrade-height commit depends on it ([celestia-app#7770](https://github.com/celestiaorg/celestia-app/issues/7770)), and v9 and later keep it on. A patched v4 to v8 child can turn the cache on in a mode that serves nothing else ([celestia-app#8809](https://github.com/celestiaorg/celestia-app/pull/8809), draft):
 
 ```toml
 [performance]
@@ -198,7 +199,6 @@ The multiplexer embeds release binaries by tag (`CELESTIA_V*_VERSION` in the `Ma
 | Option | Default | What it does | When to disable |
 | --- | --- | --- | --- |
 | `parallel_commit_verify` (top level) | `true` | Verifies the signatures of large commits on several cores. Results are identical to sequential verification. | If it causes CPU contention with other processes on the host. |
-| `[blocksync] pipeline` | `true` | Prepares the next block (part set and commit verification) while the current one is applied. The synced blocks and state are identical. | If you suspect a blocksync problem; `false` prepares each block after the previous one is applied. |
 | `[blocksync] max_requesters` | `40` | Number of blocks requested ahead of the one being applied, in `[2, 1000]`; `0` means the default. Worst-case memory is `max_requesters` times the maximum block size. | Lower it on hosts with little memory. Raising it helps only when peers are slow. A prototype measured a gain with `160` between heights 3.5M and 4.7M; whether the default changes is decided by the speed measurements. |
 
 ### `config/app.toml`
