@@ -114,8 +114,8 @@ replace (
 	cosmossdk.io/log => github.com/celestiaorg/cosmos-sdk/log v1.3.0
 	// store fork with the changeset recorder and verified applier: top of the
 	// celestiaorg/cosmos-sdk v0.50 changeset stack, branch
-	// claude/awesome-brahmagupta-sip7sa-v050-changeset-applier-rollback at 001070a
-	cosmossdk.io/store => github.com/celestiaorg/cosmos-sdk/store v0.1.0-alpha.1.0.20261128094400-001070a82f1a
+	// claude/awesome-brahmagupta-sip7sa-v050-changeset-applier-rollback at 1aee81b
+	cosmossdk.io/store => github.com/celestiaorg/cosmos-sdk/store v0.1.0-alpha.1.0.20261128133437-1aee81b85bb7
 	// expected.tsv reader (internal/expected) of the parent module
 	github.com/celestiaorg/celestia-app/tools/fastsync => ../
 	github.com/cometbft/cometbft => github.com/celestiaorg/celestia-core v0.43.0-rc2
