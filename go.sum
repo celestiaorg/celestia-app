@@ -353,8 +353,8 @@ github.com/celestiaorg/celestia-core v1.57.2-tm-v0.38.17 h1:bSE0PmkH6Fntf6ssVYLp
 github.com/celestiaorg/celestia-core v1.57.2-tm-v0.38.17/go.mod h1:jDJU+alpN4/MzC5Lz6+IsAYmvy8SrkD+jplk+C3W0Yo=
 github.com/celestiaorg/cosmos-sdk v1.29.4-sdk-v0.50.14.0.20261124090318-6282fa748c4c h1:fC82jEcVp47/WvfBItEcRxD1xNdY8MHrBtivV8thoWM=
 github.com/celestiaorg/cosmos-sdk v1.29.4-sdk-v0.50.14.0.20261124090318-6282fa748c4c/go.mod h1:clLEg7hWK0iJfiO1Vp71tcQ0vGbFzVsEcLxxnRobIZM=
-github.com/celestiaorg/cosmos-sdk/store v0.1.0-alpha.1.0.20261124120132-bb67e4d3057b h1:1VBJwSQW8lBROwUnE5QBZ/s2Ctk7ajuJfrEcfi9YHSE=
-github.com/celestiaorg/cosmos-sdk/store v0.1.0-alpha.1.0.20261124120132-bb67e4d3057b/go.mod h1:1iuwNZ3ICocYbRsuEEXMssTnnD8bAb0QOlVSxVsAnz4=
+github.com/celestiaorg/cosmos-sdk/store v0.1.0-alpha.1.0.20261128133437-1aee81b85bb7 h1:uul9fCBp9RlQRWVO0tdUi0TUMZPP2kOCh8gdt73DFCU=
+github.com/celestiaorg/cosmos-sdk/store v0.1.0-alpha.1.0.20261128133437-1aee81b85bb7/go.mod h1:SCAifLpQ7Rv0N8Rp+F9yh96Ojepz413I+n5yVhuVy6c=
 github.com/celestiaorg/cosmos-sdk/x/upgrade v0.1.0 h1:+i3G5mP/kPgFEn83EEXGly29QDin2Gvdt0kgpmw/vTg=
 github.com/celestiaorg/cosmos-sdk/x/upgrade v0.1.0/go.mod h1:T4K9O18zQNKNpt4YvTL3lcUt4aKOEU05ZIFWVdQi3Ak=
 github.com/celestiaorg/go-square/v2 v2.3.1 h1:CDdiQ+QkKPOQEcyDPODgP/PbAEzqUcftsohCPcbvsnw=
