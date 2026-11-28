@@ -119,8 +119,8 @@ replace (
 	github.com/cometbft/cometbft => github.com/celestiaorg/celestia-core v0.43.0-rc2
 	// v0.46 SDK fork with the changeset recorder and verified applier: top of the
 	// celestiaorg/cosmos-sdk v0.46 changeset stack, branch
-	// claude/awesome-brahmagupta-sip7sa-v046-changeset-tests at f0be32e
-	github.com/cosmos/cosmos-sdk => github.com/celestiaorg/cosmos-sdk v1.31.2-sdk-v0.46.16.0.20261128093919-f0be32e0f370
+	// claude/awesome-brahmagupta-sip7sa-v046-changeset-tests at b44f271
+	github.com/cosmos/cosmos-sdk => github.com/celestiaorg/cosmos-sdk v1.31.2-sdk-v0.46.16.0.20261128143325-b44f27181a0a
 	// the IAVL fork that SDK branch uses (deferred persistence)
 	github.com/cosmos/iavl => github.com/celestiaorg/iavl v0.0.0-20261123151647-fb8f3f6d29a5
 	github.com/gogo/protobuf => github.com/regen-network/protobuf v1.3.3-alpha.regen.1

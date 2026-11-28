@@ -135,7 +135,7 @@ func cmdApply(args []string, out io.Writer) error {
 	var lastN int64
 	a, err := applier.Run(db, *csDir, *to, opts, trusted, func(a *applier.Applier, b *changeset.Block) {
 		if b.Upgrade != nil {
-			fmt.Fprintf(out, "height %d: store upgrade added=%v deleted=%v renamed=%v\n", b.Height, b.Upgrade.Added, b.Upgrade.Deleted, b.Upgrade.Renamed)
+			fmt.Fprintf(out, "height %d: store upgrade added=%v deleted=%v\n", b.Height, b.Upgrade.Added, b.Upgrade.Deleted)
 		}
 		if *every > 0 && a.Applied%*every == 0 {
 			dt := time.Since(last).Seconds()
