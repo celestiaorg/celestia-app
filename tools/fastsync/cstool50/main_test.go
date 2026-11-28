@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -195,4 +196,39 @@ func TestChainIDFromGenesis(t *testing.T) {
 	require.Equal(t, "from-genesis", id)
 	_, err = chainID("", t.TempDir())
 	require.ErrorContains(t, err, "no -chain-id")
+}
+
+// A DB whose latest height does not match expected.tsv (left committed but
+// unverified, e.g. by a failed rollback) is refused with exit 2 before
+// anything is applied, also when it is already at -to.
+func TestLatestHeightRechecked(t *testing.T) {
+	cs, hashes := record(t)
+	db := t.TempDir()
+	out, code := apply(t, "-db", db, "-changesets", cs, "-expected", writeExpected(t, hashes, 0), "-to", "20")
+	require.Equal(t, 0, code, out)
+	bad := maps.Clone(hashes)
+	bad[20] = bytes.Repeat([]byte{0xEE}, 32)
+	for _, to := range []string{"20", "30"} {
+		out, code = apply(t, "-db", db, "-changesets", cs, "-expected", writeExpected(t, bad, 0), "-to", to)
+		require.Equal(t, 2, code, out)
+		require.Contains(t, out, "APP HASH MISMATCH at height 20")
+		require.NotContains(t, out, "done:")
+	}
+	require.EqualValues(t, 20, latest(t, db, "goleveldb"))
+	// no row for the latest height: refused unless -allow-unverified
+	out, code = apply(t, "-db", db, "-changesets", cs, "-expected", writeExpected(t, hashes, 20), "-to", "30")
+	require.Equal(t, 1, code, out)
+	require.Contains(t, out, "no row for the DB's latest height 20")
+	out, code = apply(t, "-db", db, "-changesets", cs, "-expected", writeExpected(t, hashes, 20), "-to", "30", "-allow-unverified")
+	require.Equal(t, 0, code, out)
+	require.Contains(t, out, "WARNING: the DB's latest height 20 is not checked")
+	require.EqualValues(t, 30, latest(t, db, "goleveldb"))
+}
+
+// A panic exits 3, not Go's 2 (which the scripts read as a mismatch).
+func TestPanicExits3(t *testing.T) {
+	var w bytes.Buffer
+	require.Equal(t, 3, guard(func() int { panic("boom") }, &w))
+	require.Contains(t, w.String(), "PANIC: boom")
+	require.Equal(t, 1, guard(func() int { return 1 }, &w))
 }
