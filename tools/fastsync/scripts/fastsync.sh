@@ -18,7 +18,7 @@
 #      height and app hash equal the state at H.
 #
 # Applier interface (see README): `<applier> apply -db DIR -backend B -changesets DIR -expected FILE
-# -require-trusted -to H [-parallel]`; exit 2 means an app hash mismatch; output lines "HANDOVER ..."
+# -require-trusted -to H [-parallel]`; exit 1 = clean failure, 2 = app hash mismatch, 3 = panic; output lines "HANDOVER ..."
 # and "done ... to height N ... recorded hash only: 0".
 set -euo pipefail
 

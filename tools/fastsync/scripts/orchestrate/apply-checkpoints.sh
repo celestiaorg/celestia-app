@@ -17,8 +17,8 @@
 #
 # The bundle is made read-only (chmod a-w) before `manifest verify`, so it cannot be changed between the
 # verification and the apply by anyone but its owner or root. Run as a dedicated non-root user that owns it.
-# The apply loop is the one fastsync.sh uses (../lib-apply.sh): exit status 2 of the applier means an app hash
-# mismatch, and the DB is then marked POISONED and never resumed or published. fastsync.sh --checkpoints is not
+# The apply loop is the one fastsync.sh uses (../lib-apply.sh): any applier exit status but 0 or 1 (2 = app
+# hash mismatch, 3 = panic, other = crash) marks the DB POISONED; it is then never resumed or published. fastsync.sh --checkpoints is not
 # used because it keeps homes on local disk and returns only after the last height; here each checkpoint is
 # published as soon as it is applied, so segment VMs start while the apply runs.
 set -euo pipefail

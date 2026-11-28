@@ -31,7 +31,7 @@ func stub(t *testing.T, dir, name, body string) string {
 
 // stubs returns env entries pointing fastsync.sh at stub tools. The applier
 // writes the applier-interface lines; it reports HANDOVER past handoverAt and
-// exits 2 (app hash mismatch) when asked to apply up to failAt.
+// exits $STUB_FAIL_RC (default 2, app hash mismatch) when asked to apply up to failAt.
 func stubs(t *testing.T, handoverAt, failAt int) []string {
 	bin := t.TempDir()
 	rows := ""
@@ -50,7 +50,7 @@ printf '# fshdr stub\n'"`+rows+`" | awk -F'\t' -v a="$from" -v b="$to" '/^#/ || 
 		return stub(t, bin, name, fmt.Sprintf(`to=0
 while [ $# -gt 0 ]; do case $1 in -to) to=$2; shift;; esac; shift; done
 echo "%s apply to $to" >> "$(dirname "$0")/calls"
-if [ "$to" -ge %d ]; then echo "APP HASH MISMATCH at height $to"; exit 2; fi
+if [ "$to" -ge %d ]; then echo "APP HASH MISMATCH at height $to"; exit ${STUB_FAIL_RC:-2}; fi
 if %s && [ "$to" -gt %d ]; then echo "HANDOVER at %d"; exit 0; fi
 echo "done: applied to height $to, verified $to, recorded hash only: 0"
 `, name, failAt, h, handoverAt, handoverAt+1))
@@ -182,6 +182,33 @@ func TestFastsyncMismatchPoisonsDB(t *testing.T) {
 	out, err = runScript(t, env, "fastsync.sh", append([]string{"--home", home}, baseArgs...)...)
 	require.Error(t, err)
 	require.Contains(t, out, "unverified height")
+}
+
+// Any applier failure other than a clean one (rc 1) may leave an unverified
+// height committed: panics (3) and crashes (e.g. 137, killed) poison the DB too.
+func TestFastsyncApplierFailureCodes(t *testing.T) {
+	for _, tc := range []struct {
+		rc     string
+		what   string
+		poison bool
+	}{
+		{"1", "apply failed (rc=1)", false},
+		{"3", "APPLIER PANIC (rc=3) during apply", true},
+		{"137", "APPLIER CRASH (rc=137) during apply", true},
+	} {
+		t.Run(tc.rc, func(t *testing.T) {
+			home := newHome(t)
+			env := append(stubs(t, 1000, 30), "STUB_FAIL_RC="+tc.rc)
+			out, err := runScript(t, env, "fastsync.sh", append([]string{"--home", home}, baseArgs...)...)
+			require.Error(t, err)
+			require.Contains(t, out, tc.what)
+			if tc.poison {
+				require.FileExists(t, filepath.Join(home, "fastsync", "POISONED"))
+			} else {
+				require.NoFileExists(t, filepath.Join(home, "fastsync", "POISONED"))
+			}
+		})
+	}
 }
 
 func TestFastsyncRejectsBadArgs(t *testing.T) {

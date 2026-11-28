@@ -231,8 +231,9 @@ store or the application DB.
 Runs steps 1 to 3 end to end: `fshdr verify`, the appliers (with the v0.46 to
 v0.50 handover), optional checkpoints and `fastindex`, then `fsboot`. It aborts
 at the first failure and bootstraps nothing unless every applied height matched
-`expected.tsv`. After an app hash mismatch it marks the application DB
-`POISONED` and refuses to resume it.
+`expected.tsv`. After an app hash mismatch, an applier panic or crash (any
+exit status but 0 or 1) it marks the application DB `POISONED` and refuses to
+resume it.
 
 ```sh
 scripts/fastsync.sh --home ~/.celestia-app --changesets /srv/changesets --to 1000000 \
@@ -252,7 +253,8 @@ env vars).
 
 The appliers are added in a later change. The script expects this interface:
 `<applier> apply -db DIR -backend B -changesets DIR -expected FILE
--require-trusted -to H [-parallel]`, exit code 2 for an app hash mismatch, a
+-require-trusted -to H [-parallel]`, exit code 1 for a clean failure (the DB
+holds verified heights only), 2 for an app hash mismatch and 3 for a panic, a
 `HANDOVER` line when the changesets continue with SDK v0.50 store blocks, and a
 final `done ... to height N ... recorded hash only: 0` line.
 

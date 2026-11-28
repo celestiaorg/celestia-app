@@ -9,7 +9,7 @@
 # $WORK/applied-to, written only after a verified apply). Call apply_init first.
 #
 # Applier interface: `<applier> apply -db DIR -backend B -changesets DIR -expected FILE -require-trusted -to H
-# [-parallel]`; exit 2 means an app hash mismatch; output lines "HANDOVER ..." and
+# [-parallel]`; exit 1 = refused or failed cleanly, 2 = app hash mismatch, 3 = panic; output lines "HANDOVER ..." and
 # "done ... to height N ... recorded hash only: 0".
 
 log() { echo "[${LOG_TAG:-fastsync} $(date -u +%H:%M:%S)] $*"; }
@@ -44,9 +44,18 @@ apply_to() { # $1 = target: applies (APPLIED, target], every height checked agai
     rc=$?
     set -e
     grep -v '^height .*applied=' "$WORK/apply-$tgt.log" | sed 's/^/    /' || true
-    if [ "$rc" = 2 ]; then # the applier committed the bad height before comparing: never resume this DB
-      echo "APP HASH MISMATCH while applying to $tgt with $CUR" > "$WORK/POISONED"
-      die "APP HASH MISMATCH during apply (see $WORK/apply-$tgt.log); nothing bootstrapped; DB marked POISONED"
+    # rc 1 is a clean refusal (the DB holds verified heights only). Any other failure may leave a committed
+    # but unverified height (2 = app hash mismatch, 3 = applier panic, other = crash or kill, e.g. OOM): never
+    # resume this DB.
+    if [ "$rc" != 0 ] && [ "$rc" != 1 ]; then
+      local what
+      case $rc in
+        2) what="APP HASH MISMATCH" ;;
+        3) what="APPLIER PANIC (rc=3)" ;;
+        *) what="APPLIER CRASH (rc=$rc)" ;;
+      esac
+      echo "$what while applying to $tgt with $CUR" > "$WORK/POISONED"
+      die "$what during apply (see $WORK/apply-$tgt.log); nothing bootstrapped; DB marked POISONED"
     fi
     [ "$rc" = 0 ] || die "$CUR apply failed (rc=$rc)"
     if grep -q '^HANDOVER' "$WORK/apply-$tgt.log" && [ "$CUR" = "$APPLIER" ]; then
