@@ -36,7 +36,8 @@ const (
 	// version, which the multiplexer runs in the v3 child. The genesis sync
 	// node is killed inside this era, in [1/2, 5/6) of it.
 	knobsBaseEraBlocks = 300
-	// knobsTipBlocks is how many blocks past the synced range are compared,
+	// knobsTipBlocks is how many blocks past the height at which every node
+	// has caught up are compared,
 	// so the comparison spans the switch from catching up to the tip.
 	knobsTipBlocks = 20
 )
@@ -214,9 +215,18 @@ func (s *CelestiaTestSuite) TestSyncKnobsDeterminism() {
 	s.Require().NoError(err, "sync node did not catch up to height %d", targetHeight)
 	s.logDeferredLines(ctx, syncNode, "after the restart")
 
-	// Compare past the switch to the tip on every node.
+	// Compare past the switch to the tip on every node: the chain grows while
+	// the nodes sync, so the end height is taken once all have caught up.
 	nodes := cosmos.ChainNodes{validator, offNode, syncNode, alwaysNode, offSyncNode}
-	endHeight := targetHeight + knobsTipBlocks
+	for _, n := range nodes[3:] {
+		err := s.WaitForSync(ctx, s.rpcClient(n), knobsSyncTimeout, func(info rpctypes.SyncInfo) bool {
+			return !info.CatchingUp && info.LatestBlockHeight >= targetHeight
+		})
+		s.Require().NoError(err, "%s did not catch up to height %d", n.Name(), targetHeight)
+	}
+	tipHeight, err := validator.Height(ctx)
+	s.Require().NoError(err)
+	endHeight := tipHeight + knobsTipBlocks
 	for _, n := range nodes {
 		err := s.WaitForSync(ctx, s.rpcClient(n), knobsSyncTimeout, func(info rpctypes.SyncInfo) bool {
 			return !info.CatchingUp && info.LatestBlockHeight >= endHeight
@@ -228,7 +238,7 @@ func (s *CelestiaTestSuite) TestSyncKnobsDeterminism() {
 	}
 	s.Require().NoError(internal.CheckRange(ctx, rpcNodes(nodes), 1, endHeight))
 	s.requireSameBlockResults(ctx, nodes, 1, endHeight)
-	t.Logf("Speedups on, off, catch-up only, always and off from genesis agreed on heights 1 to %d (synced range ends at %d)", endHeight, targetHeight)
+	t.Logf("Speedups on, off, catch-up only, always and off from genesis agreed on heights 1 to %d (all caught up by %d)", endHeight, tipHeight)
 }
 
 // logSpeedupLines logs the node's catch-up switches and db_wal_fsync modes.
