@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -91,8 +92,8 @@ func TestFastGenesisSyncGolden(t *testing.T) {
 
 // regexpBackup replaces the random backup paths and the home in a report.
 func regexpBackup(report, home string) string {
-	var lines []string
-	for _, line := range strings.Split(report, "\n") {
+	lines := make([]string, 0, strings.Count(report, "\n")+1)
+	for line := range strings.SplitSeq(report, "\n") {
 		if strings.HasPrefix(line, "Backup: ") {
 			line = "Backup: <backup>"
 		}
@@ -154,7 +155,7 @@ func TestFastGenesisSyncNoRewriteWithoutChanges(t *testing.T) {
 // Both files are checked for concurrent edits before either is replaced.
 func TestCommitConfigUpdatesChecksAllFirst(t *testing.T) {
 	dir := t.TempDir()
-	var updates []*configUpdate
+	updates := make([]*configUpdate, 0, 2)
 	for _, name := range []string{"config.toml", "app.toml"} {
 		path := filepath.Join(dir, name)
 		require.NoError(t, os.WriteFile(path, []byte("a = 1\n"), 0o600))
@@ -202,4 +203,40 @@ func readConfigDir(t *testing.T, home string) map[string]string {
 		files[e.Name()] = string(data)
 	}
 	return files
+}
+
+// A failed second rename reports the file already replaced and its backup.
+func TestCommitConfigUpdatesReportsReplaced(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "config")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	updates := make([]*configUpdate, 0, 2)
+	for _, name := range []string{"config.toml", "app.toml"} {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte("a = 1\n"), 0o600))
+		info, original, err := readConfigFile(path)
+		require.NoError(t, err)
+		u, err := prepareConfigUpdate(path, original, []byte("a = 2\n"), info)
+		require.NoError(t, err)
+		updates = append(updates, u)
+	}
+	calls := 0
+	renameFile = func(from, to string) error {
+		if calls++; calls == 2 {
+			return errors.New("rename failed")
+		}
+		return os.Rename(from, to)
+	}
+	t.Cleanup(func() { renameFile = os.Rename })
+	err := commitConfigUpdates(updates)
+	require.ErrorContains(t, err, "rename failed")
+	require.ErrorContains(t, err, updates[0].path+" (backup: "+updates[0].backup+")")
+	require.NotContains(t, err.Error(), updates[1].path)
+	for _, u := range updates {
+		u.discard()
+	}
+	backup, err := os.ReadFile(updates[0].backup)
+	require.NoError(t, err)
+	require.Equal(t, "a = 1\n", string(backup))
+	require.Equal(t, map[string]string{"config.toml": "a = 2\n", "app.toml": "a = 1\n", filepath.Base(updates[0].backup): "a = 1\n"}, readConfigDir(t, home))
 }

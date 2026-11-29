@@ -136,8 +136,8 @@ func readChainHashes(t *testing.T, path string) [][]byte {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	var hashes [][]byte
-	for _, line := range strings.Split(string(data), "\n") {
+	hashes := make([][]byte, 0, strings.Count(string(data), "\n")+1)
+	for line := range strings.SplitSeq(string(data), "\n") {
 		h, err := hex.DecodeString(line)
 		require.NoError(t, err)
 		hashes = append(hashes, h)
