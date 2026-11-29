@@ -306,6 +306,32 @@ stop-node-on-err = true
 # implementations.
 max-txs = -1
 
+# Speedups that never change the app hash, events or gas. A missing key means true.
+[performance]
+
+# Cache decoded validators and params during block execution.
+execution-caches = true
+
+# Write, hash and commit the stores in parallel.
+parallel-commit = true
+
+# Prune old IAVL versions in the background instead of inside Commit.
+async-pruning = true
+
+# When IAVL nodes are written: "sync" keeps them in memory while the node is
+# catching up and writes them every deferred-flush-interval blocks, "always"
+# does so at the tip too (prunes the DB to one version on start), "off" never.
+# While a DB holds deferred writes, an app-state rollback is refused.
+# "sync" turns on only for IAVL trees holding a single version (a fresh,
+# state-synced or deferred-written DB). A DB written with pruning keep-recent
+# above zero keeps its history and syncs without it; use pruning = "everything"
+# for a fast sync from genesis.
+deferred-persistence = "sync"
+
+# Blocks between flushes in deferred mode (0 uses the default). The node replays at most this many
+# blocks after a crash; unflushed nodes are capped at about 4 million (1-2 GB).
+deferred-flush-interval = 100
+
 [fast-recheck]
 
 # Enable replays a mempool tx's recorded ante writes on recheck when every value they read is unchanged.
