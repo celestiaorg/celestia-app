@@ -2,14 +2,16 @@
 
 This guide is for operators who sync a node from genesis (or from a bootstrapped state) with the multiplexer build of `celestia-appd`. Syncing replays every app version era through the embedded binaries, so the settings below matter much more than they do at the tip.
 
-> **Status: draft.** Measured speeds are marked `TODO` and will be filled in from measurements before this guide is final. The sync speedup options, the storage settings and the [hybrid path](#hybrid-path-verified-changesets) describe open pull requests and can change before release.
+> **Status: draft.** Measured speeds are marked `TODO` and will be filled in from measurements before this guide is final.
+>
+> **Unreleased.** No released `celestia-appd` has the `config fast-genesis-sync` command, the `[performance]` speedup options, the new `[storage]` and `[blocksync]` settings, or the [hybrid path](#hybrid-path-verified-changesets). They exist only in builds from the `prototype/fast-genesis-sync` branches (celestia-app, celestia-core, cosmos-sdk) and can change before release. With a released build, apply the settings that build knows by hand (see [Set the values by hand](#set-the-values-by-hand)); a released build ignores the keys it does not define.
 
 ## Quick checklist
 
-1. Before the first start, run `celestia-appd config fast-genesis-sync` (see [Recommended config](#recommended-config)).
+1. Before the first start, run `celestia-appd config fast-genesis-sync` (see [Recommended config](#recommended-config)), or set the same values by hand.
 2. Run the node under systemd with `KillMode=mixed` (see [Run under systemd](#run-under-systemd)). The `db_wal_fsync` default, `"auto"`, picks the safe mode for a validator by itself (see [Storage settings while catching up](#storage-settings-while-catching-up)).
-3. Keep block retention off until the node is past the v4 upgrade, or start from an empty blockstore (see [Block retention](#block-retention)). The command turns retention off.
-4. Once the node has caught up, the speedups turn themselves off (see [Catch-up only by default](#catch-up-only-by-default)). Restore the settings the command lists (pruning, retention, snapshots, indexer).
+3. Decide how to handle block retention before the node reaches the v4 upgrade (see [Block retention](#block-retention)). The command turns retention off, so the node keeps every block it replays.
+4. Once the node has caught up, the speedups turn themselves off (see [Catch-up only by default](#catch-up-only-by-default)). Restore the settings the command lists (pruning, snapshots, indexer, and retention as described in [Block retention](#block-retention)). If the network still runs v4 to v8, also set `inter-block-cache = "off"` and restart (see [Inter-block cache](#inter-block-cache)).
 
 ## Catch-up only by default
 
@@ -29,7 +31,8 @@ The speedups run while the node is catching up and turn off once it has caught u
 | Pebble tuning and shared cache | On | **On** (see below) |
 | Async pruning (v4 and later) | On | **On** (see below) |
 | ed25519 verification cache (v3 child only) | On | On while the v3 child runs; no off switch, and the v3 child never runs at the tip of a network on v4 or later |
-| `max_requesters`, sync-only inter-block cache | Block sync only | Not used |
+| `max_requesters` | Block sync only | Not used |
+| Sync-only inter-block cache (v4 to v8 children) | On while a v4 to v8 child runs | **Stays on, and no queries or transactions are served,** while a v4 to v8 child runs. Nothing changes once the node is past v8. If the network itself is on v4 to v8, set `inter-block-cache = "off"` and restart once caught up (see [Inter-block cache](#inter-block-cache)) |
 
 `speedups = "always"` (in `[performance]` or `[blocksync]`) keeps them on at the tip, as earlier drafts did; `"off"` never runs them, and in `app.toml` also turns deferred persistence off. The per-feature keys (`parallel-commit`, `execution-caches`, `signature-preverify`, `delivertx-batch`, `parallel_commit_verify`) still turn a single speedup off.
 
@@ -52,38 +55,63 @@ It sets:
 | File | Setting | Value |
 | --- | --- | --- |
 | `config.toml` | `[storage] db_wal_fsync` | `"auto"`; an explicit `"catchup"` written by older builds is replaced (and reported), an explicit `"always"` is kept |
-| `config.toml` | `[blocksync] speedups`, `parallel_commit_verify` | `"catchup"`, `true` |
+| `config.toml` | `[blocksync] speedups` | `"catchup"` |
+| `config.toml` | `parallel_commit_verify` (top level) | `true` |
 | `config.toml` | `[blocksync] max_requesters` | `160` |
 | `config.toml` | `[tx_index] indexer` | `"null"` |
-| `app.toml` | `pruning`, `min-retain-blocks` | `"everything"`, `0` |
-| `app.toml` | `[state-sync] snapshot-interval`, `iavl-disable-fastnode` | `0`, `true` |
+| `app.toml` | `pruning`, `min-retain-blocks`, `iavl-disable-fastnode` (top level) | `"everything"`, `0`, `true` |
+| `app.toml` | `[state-sync] snapshot-interval` | `0` |
 | `app.toml` | `[performance] speedups`, `deferred-persistence` | `"catchup"`, `"sync"` |
 | `app.toml` | `[performance] execution-caches`, `parallel-commit`, `async-pruning`, `signature-preverify`, `delivertx-batch` | `true` |
 | `app.toml` | `[performance] inter-block-cache` | `"sync-only"` |
 
 Read [Inter-block cache](#inter-block-cache) before you keep `"sync-only"`: the node serves no queries or transactions while a v4 to v8 child runs. `max_requesters = 160` holds up to 160 blocks in memory. The command does not touch `log_level`. Files whose settings are already in place are left as they are, without a backup.
 
-To edit the files by hand instead, defaults for a freshly initialized node already set some of these, but an existing home directory keeps its old values, so check each one.
+### Set the values by hand
+
+Use this with a build that has no `config fast-genesis-sync` command, or if you prefer to edit the files yourself. A freshly initialized home directory already has most keys with their documentation; an existing one keeps its old values, so check each one. Edit each key where it already is. Top-level keys go before the first `[section]` header: TOML puts any key written below a header into that section, where the node does not read it. Skip the keys your build does not define (see the status note at the top).
 
 `config/config.toml`:
 
 ```toml
+# Top level (before the first [section]):
 log_level = "warn"
+parallel_commit_verify = true
+
+[blocksync]
+speedups = "catchup"
+max_requesters = 160
 
 [tx_index]
 indexer = "null"
+
+[storage]
+db_wal_fsync = "auto"   # keep an explicit "always"
 ```
 
 `config/app.toml`:
 
 ```toml
+# Top level (before the first [section]):
+pruning = "everything"
+min-retain-blocks = 0
+# Skip building IAVL's fast-node index.
+iavl-disable-fastnode = true
+
 # No state sync snapshots while syncing. Snapshots are expensive and a node
 # that is still catching up cannot usefully serve them.
 [state-sync]
 snapshot-interval = 0
 
-# Skip building IAVL's fast-node index. It is rebuilt only if you turn it back on.
-iavl-disable-fastnode = true
+[performance]
+speedups = "catchup"
+deferred-persistence = "sync"
+execution-caches = true
+parallel-commit = true
+async-pruning = true
+signature-preverify = true
+delivertx-batch = true
+inter-block-cache = "sync-only"   # read Inter-block cache first
 ```
 
 Notes:
@@ -91,7 +119,7 @@ Notes:
 - `log_level = "warn"` removes per-block logging, which is a measurable cost at tens of blocks per second.
 - A `null` indexer means transaction and block event queries (`/tx_search`, `/block_search`) return nothing for the synced range. Re-enable the indexer and reindex if you need those queries.
 - With `snapshot-interval = 0` the node cannot serve state sync snapshots until you restore a non-zero value. Remember to restore it after catching up (see [After the node has caught up](#after-the-node-has-caught-up)).
-- `iavl-disable-fastnode = true` only affects the speed of some reads. It does not change the app hash. Leave it on after catching up: turning it back off makes the node build the fast-node index for the whole state at the next start, which can take hours.
+- `iavl-disable-fastnode = true` only affects the speed of some reads. It does not change the app hash. Keep `iavl-disable-fastnode = true` after catching up: setting it back to `false` makes the node build the fast-node index for the whole state at the next start, which can take hours.
 
 ## Run under systemd
 
@@ -172,7 +200,7 @@ The default `min-retain-blocks` is 9750 (`2 * SnapshotInterval`, see [`pkg/appco
 
 Pick one:
 
-- **Retention off until past v4.** Set `min-retain-blocks = 0` in `config/app.toml` and restore it after the node has moved past the v4 upgrade height. Pruning then starts from a small backlog.
+- **Retention off.** Set `min-retain-blocks = 0` in `config/app.toml` (the command does this). The node then keeps every block it replays, and nothing is pruned during the sync. This only defers the cost: if you later restore a non-zero value, every block below the new retain height becomes prunable at once, and the parent prunes that whole backlog synchronously, so the node stalls for hours just as described above. Either keep retention off for good (the node keeps the full block history and needs the disk for it), or restore it once at a time when a long stall is acceptable, for example before the node serves anything, and let it finish.
 - **Start from an empty blockstore.** Bootstrap CometBFT at the height `H` of an application DB you already have (for example one built by the [hybrid path](#hybrid-path-verified-changesets)), instead of replaying history. The CometBFT state store and block store must be empty. Use either:
   - the stock command, `celestia-appd comet bootstrap-state --height H`. It verifies `H` with a light client configured in `config.toml` `[statesync]` (`rpc_servers`, `trust_height`, `trust_hash`, `trust_period`), so the trust root must be inside the trusting period;
   - `fsboot bootstrap` from `tools/fastsync` ([celestia-app#8808](https://github.com/celestiaorg/celestia-app/pull/8808), draft). It writes the same bytes as the stock command, checked against a verified header `H+1` from `fshdr`, so it needs no light client or trusting period. It requires at least two distinct `-rpc` servers that return identical values, unless you pass `-allow-single-source` or read from a node you run with `-src-data`.
@@ -208,6 +236,7 @@ inter-block-cache-size = 100000    # entries per store, read only in "sync-only"
 ```
 
 - While a v4 to v8 child runs in this mode it refuses CheckTx, ABCI queries (except peer filtering), every gRPC and REST request, Simulate and state sync. The node cannot accept transactions or answer queries until it is past v8. Block execution and `Info` are unchanged.
+- This mode does not turn off at the tip. If the network's live version is v4 to v8, catching up does not bring these services back: set `inter-block-cache = "off"` and restart the node once it has caught up.
 - Only patched v4 to v8 children read the key; v3, v9 and later, and unpatched children ignore it. The parent validates both keys at startup.
 - `"off"` leaves the current behaviour unchanged. This key is distinct from the SDK's top-level `inter-block-cache` bool, which the multiplexer keeps forcing to `false` for v4 to v8.
 - Results, events, gas and the app hash do not change. A prototype measured about 21% more blocks per second in the v6 era.
@@ -351,7 +380,7 @@ Once the node is at the tip the speedups turn off by themselves, and with `db_wa
 
 1. Restore `pruning` if you need historical state.
 2. Restore `snapshot-interval` and `snapshot-keep-recent` if you serve state sync snapshots.
-3. Restore `min-retain-blocks` if you turned retention off (the default is fine for most operators).
+3. Decide about `min-retain-blocks` if you turned retention off. Restoring a non-zero value prunes every replayed block below the retain height in one synchronous pass, which stalls the node for hours (see [Block retention](#block-retention)). Keep it at `0` if you want the full block history, or restore it when a long stall is acceptable.
 4. Re-enable the indexer if you need transaction or block event queries.
-5. Set `[performance] inter-block-cache = "off"` if you set `"sync-only"` and the network's live version is v4 to v8.
+5. Set `[performance] inter-block-cache = "off"` and restart if you set `"sync-only"` and the network's live version is v4 to v8. Until then the node serves no queries or transactions.
 6. Restore `log_level` to your usual value.
