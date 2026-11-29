@@ -174,7 +174,7 @@ db_wal_fsync = "auto"   # default (empty also means auto)
   2. re-sync from a state sync snapshot, keeping `priv_validator_state.json` (never delete or reset it);
   3. start once with `--accept_unsynced_db_crash` to try the handshake anyway.
 
-With `"auto"` a validator never takes this risk. Set `db_wal_fsync = "always"` if you cannot accept it on another node either. Sources: [celestia-core#3819](https://github.com/celestiaorg/celestia-core/pull/3819) (backport [celestia-core#3822](https://github.com/celestiaorg/celestia-core/pull/3822)).
+With `"auto"` a validator does not take this risk, with one exception: if its key joins the validator set while an embedded child is running, that child's application DB keeps the block-age rule until the next child start. Restart the node after the key joins the set to close that window. Set `db_wal_fsync = "always"` if you cannot accept it on another node either. Sources: [celestia-core#3819](https://github.com/celestiaorg/celestia-core/pull/3819) (backport [celestia-core#3822](https://github.com/celestiaorg/celestia-core/pull/3822)).
 
 ### Pebble tuning and shared cache
 
