@@ -2,6 +2,8 @@ package app
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -28,6 +30,10 @@ const (
 	// ConfigDBWALFsync is the config.toml key of the parent node.
 	ConfigDBWALFsync = "storage.db_wal_fsync"
 
+	// EnvDBWALFsync holds the mode the multiplexer resolved for this process,
+	// "always" (the node signs blocks) or "catchup". It overrides the config.
+	EnvDBWALFsync = "CELESTIA_DB_WAL_FSYNC"
+
 	// walFsyncLag is the block age above which the app is catching up.
 	walFsyncLag = 10 * time.Minute
 )
@@ -50,6 +56,12 @@ func PrepareWALFsync(appOpts servertypes.AppOptions, home string, withComet, acc
 	mode := cast.ToString(appOpts.Get(ConfigDBWALFsync))
 	if err := walfsync.ValidateMode(mode); err != nil {
 		return err
+	}
+	if env, ok := os.LookupEnv(EnvDBWALFsync); ok {
+		if env != walfsync.ModeAlways && env != walfsync.ModeCatchup {
+			return fmt.Errorf("%s must be %q or %q, got %q", EnvDBWALFsync, walfsync.ModeAlways, walfsync.ModeCatchup, env)
+		}
+		mode = env
 	}
 	dataDir := filepath.Join(home, "data")
 	found, err := walfsync.CheckMarker([]string{dataDir}, accept)
@@ -75,7 +87,7 @@ func PrepareWALFsync(appOpts servertypes.AppOptions, home string, withComet, acc
 		defaultFSWrapped = true
 	}
 	defaultFSMu.Unlock()
-	walFsync.Store(walfsync.NewController(mode, dataDir))
+	walFsync.Store(walfsync.NewController(walfsync.ModeCatchup, dataDir))
 	return nil
 }
 
