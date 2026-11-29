@@ -6,14 +6,64 @@ This guide is for operators who sync a node from genesis (or from a bootstrapped
 
 ## Quick checklist
 
-1. Edit the config files before the first start (see [Recommended config](#recommended-config)).
-2. Run the node under systemd with `KillMode=mixed` and decide on `db_wal_fsync` (see [Run under systemd](#run-under-systemd) and [Storage settings while catching up](#storage-settings-while-catching-up)).
-3. Keep block retention off until the node is past the v4 upgrade, or start from an empty blockstore (see [Block retention](#block-retention)).
-4. Switch to the normal tip configuration once the node has caught up.
+1. Before the first start, run `celestia-appd config fast-genesis-sync` (see [Recommended config](#recommended-config)).
+2. Run the node under systemd with `KillMode=mixed` (see [Run under systemd](#run-under-systemd)). The `db_wal_fsync` default, `"auto"`, picks the safe mode for a validator by itself (see [Storage settings while catching up](#storage-settings-while-catching-up)).
+3. Keep block retention off until the node is past the v4 upgrade, or start from an empty blockstore (see [Block retention](#block-retention)). The command turns retention off.
+4. Once the node has caught up, the speedups turn themselves off (see [Catch-up only by default](#catch-up-only-by-default)). Restore the settings the command lists (pruning, retention, snapshots, indexer).
+
+## Catch-up only by default
+
+The speedups run while the node is catching up and turn off once it has caught up, so a node at the tip runs the stock code paths. Each binary decides per block, at the start of the block, and never changes its mind in the middle of one. Both paths compute the same results; only speed and write timing differ.
+
+- **Parent (CometBFT and the v12 app).** Catching up means block sync is running (the consensus reactor's `WaitSync`). The multiplexer reads this once at the start of every `FinalizeBlock` and passes it to the v12 app and to DeliverTx batching. CometBFT turns parallel commit verification off before it switches to consensus. Blocks the node still catches up on after that switch, through the propagation reactor, run without the speedups.
+- **Embedded children (v1 to v11).** They run without CometBFT and judge by block age: catching up starts when a block is more than 10 minutes old and, on v4 and later, ends once blocks are less than a minute old (on v1 to v3, at the first block younger than 10 minutes).
+- Each binary logs every switch with its height (`speedups` in the children and the v12 app, `catch-up speedups` in the multiplexer).
+
+| Speedup | While catching up | At the tip |
+| --- | --- | --- |
+| Parallel commit, execution caches, signature pre-verification | On | Off (`[performance] speedups = "catchup"`) |
+| DeliverTx batching (v1 to v3) | On | Off (`[performance] speedups = "catchup"`, read by the parent) |
+| Parallel commit verification | On | Off (`[blocksync] speedups = "catchup"`) |
+| Deferred persistence | On | Off (already catch-up only) |
+| Database WAL fsync skipping | On for a non-validator | Off (`db_wal_fsync = "auto"`) |
+| Pebble tuning and shared cache | On | **On** (see below) |
+| Async pruning (v4 and later) | On | **On** (see below) |
+| ed25519 verification cache (v3 child only) | On | On while the v3 child runs; no off switch, and the v3 child never runs at the tip of a network on v4 or later |
+| `max_requesters`, sync-only inter-block cache | Block sync only | Not used |
+
+`speedups = "always"` (in `[performance]` or `[blocksync]`) keeps them on at the tip, as earlier drafts did; `"off"` never runs them, and in `app.toml` also turns deferred persistence off. The per-feature keys (`parallel-commit`, `execution-caches`, `signature-preverify`, `delivertx-batch`, `parallel_commit_verify`) still turn a single speedup off.
+
+Two speedups stay on at the tip because they are fixed when the node starts and are harmless or better there:
+
+- **Pebble tuning and the shared cache** change only cache sizes, bloom filters, block and file sizes and compaction concurrency. The on-disk format is unchanged, nothing a node computes depends on them, and a larger cache also helps at the tip. Memory stays bounded by `pebble_memory_reserve_mb`.
+- **Async pruning** only changes when pruning runs: the same versions are deleted by the same code, in the background instead of inside `Commit`. It never touches the latest version, the app hash or any state a block reads. A failed prune is logged and retried, as before.
 
 ## Recommended config
 
-Defaults for a freshly initialized node already set some of these, but an existing home directory keeps its old values, so check each one.
+`celestia-appd config fast-genesis-sync` writes the recommended sync settings into `config/config.toml` and `config/app.toml`. It keeps comments and every other setting, adds a missing key with its documentation, backs up each file it changes and prints every change. Run it with `--dry-run` first to see the changes without writing them, and with `--home` for another home directory.
+
+```sh
+celestia-appd config fast-genesis-sync --dry-run
+celestia-appd config fast-genesis-sync
+```
+
+It sets:
+
+| File | Setting | Value |
+| --- | --- | --- |
+| `config.toml` | `[storage] db_wal_fsync` | `"auto"`; an explicit `"catchup"` written by older builds is replaced (and reported), an explicit `"always"` is kept |
+| `config.toml` | `[blocksync] speedups`, `parallel_commit_verify` | `"catchup"`, `true` |
+| `config.toml` | `[blocksync] max_requesters` | `160` |
+| `config.toml` | `[tx_index] indexer` | `"null"` |
+| `app.toml` | `pruning`, `min-retain-blocks` | `"everything"`, `0` |
+| `app.toml` | `[state-sync] snapshot-interval`, `iavl-disable-fastnode` | `0`, `true` |
+| `app.toml` | `[performance] speedups`, `deferred-persistence` | `"catchup"`, `"sync"` |
+| `app.toml` | `[performance] execution-caches`, `parallel-commit`, `async-pruning`, `signature-preverify`, `delivertx-batch` | `true` |
+| `app.toml` | `[performance] inter-block-cache` | `"sync-only"` |
+
+Read [Inter-block cache](#inter-block-cache) before you keep `"sync-only"`: the node serves no queries or transactions while a v4 to v8 child runs. `max_requesters = 160` holds up to 160 blocks in memory. The command does not touch `log_level`. Files whose settings are already in place are left as they are, without a backup.
+
+To edit the files by hand instead, defaults for a freshly initialized node already set some of these, but an existing home directory keeps its old values, so check each one.
 
 `config/config.toml`:
 
@@ -41,7 +91,7 @@ Notes:
 - `log_level = "warn"` removes per-block logging, which is a measurable cost at tens of blocks per second.
 - A `null` indexer means transaction and block event queries (`/tx_search`, `/block_search`) return nothing for the synced range. Re-enable the indexer and reindex if you need those queries.
 - With `snapshot-interval = 0` the node cannot serve state sync snapshots until you restore a non-zero value. Remember to restore it after catching up (see [After the node has caught up](#after-the-node-has-caught-up)).
-- `iavl-disable-fastnode = true` only affects the speed of some reads. It does not change the app hash.
+- `iavl-disable-fastnode = true` only affects the speed of some reads. It does not change the app hash. Leave it on after catching up: turning it back off makes the node build the fast-node index for the whole state at the next start, which can take hours.
 
 ## Run under systemd
 
@@ -73,18 +123,22 @@ Use `Restart=on-failure` rather than `always` so that a deliberate stop or a `ha
 
 ## Storage settings while catching up
 
-These `config/config.toml` options are read by the parent's CometBFT, so they apply to every era. The embedded children also read `db_wal_fsync` for the application DB. They change only how the node's databases are written, never what is computed. Both are pebbledb only.
+These `config/config.toml` options are read by the parent's CometBFT, so they apply to every era. The embedded children also follow `db_wal_fsync` for the application DB. They change only how the node's databases are written, never what is computed. Both are pebbledb only.
 
 ### `[storage] db_wal_fsync`
 
 ```toml
 [storage]
-db_wal_fsync = "catchup"   # default; "always" restores stock behaviour
+db_wal_fsync = "auto"   # default (empty also means auto)
 ```
 
+- `"auto"` behaves as `"always"` on a validator and as `"catchup"` otherwise. The node counts as a validator when `priv_validator_laddr` is set (remote signer) or when its key is in the validator set. It checks at start and after every block it block syncs; once it finds it is a validator, it fsyncs every database WAL and keeps `"always"` until the process exits.
 - `"catchup"` skips the fsync of the database write-ahead logs (WAL) only while block syncing. Every write still reaches the kernel before it returns, so a process crash (panic, SIGKILL, OOM kill, a `TimeoutStopSec` kill) loses nothing.
+- `"always"` restores stock behaviour.
 - A WAL that skipped a sync is fsynced when it is closed, and every open WAL is fsynced before the node switches to consensus. At the tip the node fsyncs as stock does.
-- The embedded children (v1 to v11) apply the same setting to the application DB, judged differently: they skip the WAL fsync while the block they execute is more than 10 minutes old. At the first younger block they fsync every WAL and stop skipping. After a chain halt longer than 10 minutes, the first block after the restart can still be written with its WAL fsync skipped; the next block makes it durable. The child keeps its own marker, `data/app_db_wal_fsync_skipped`, which the parent also checks at start.
+- The embedded children (v1 to v11) apply the same setting to the application DB. Before it starts each child, the multiplexer resolves the mode and passes it in `CELESTIA_DB_WAL_FSYNC` (`always` or `catchup`). With `always` the child never skips. With `catchup`, or when the variable is missing, the child skips the WAL fsync while the block it executes is more than 10 minutes old; at the first younger block it fsyncs every WAL and stops skipping. After a chain halt longer than 10 minutes, the first block after the restart can still be written with its WAL fsync skipped; the next block makes it durable. The child keeps its own marker, `data/app_db_wal_fsync_skipped`, which the parent also checks at start.
+- A key that joins the validator set while a child is running takes effect for the application DB when the next child starts (at the next upgrade); the running child keeps its block-age rule, which already fsyncs at the tip.
+- Before `InitChain` the consensus validator set is empty (a Celestia genesis file sets the validators through gentxs), so CometBFT alone would resolve `always`. For a node with no saved state, the multiplexer then reads the genesis gentxs and exported staking validators: if the local consensus key is in neither, it passes `catchup` to the first child; if the key is there, the genesis cannot be parsed, or `priv_validator_laddr` is set, it passes `always`. While the node replays history it signs nothing: a key that joined the validator set later in the v1 to v3 history only signs at the tip, where the child's block-age rule already fsyncs every write. A restart resolves from the stored validator set, and later children get the running node's mode. Builds before `"auto"` wrote `db_wal_fsync = "catchup"` explicitly; `celestia-appd config fast-genesis-sync` replaces it with `"auto"`.
 - It does not touch the consensus WAL (`cs.wal`) or `priv_validator_state.json`.
 - Before the first skipped fsync the node writes `data/db_wal_fsync_skipped`, holding the OS boot ID. After a process crash (same boot) the node fsyncs the WALs, removes the marker and starts.
 - After a power loss or kernel crash during catch-up (different boot), the databases may be out of order with each other and the node refuses to start. Recover with one of:
@@ -92,7 +146,7 @@ db_wal_fsync = "catchup"   # default; "always" restores stock behaviour
   2. re-sync from a state sync snapshot, keeping `priv_validator_state.json` (never delete or reset it);
   3. start once with `--accept_unsynced_db_crash` to try the handshake anyway.
 
-Set `db_wal_fsync = "always"` if you cannot accept that risk. Sources: [celestia-core#3819](https://github.com/celestiaorg/celestia-core/pull/3819) (backport [celestia-core#3822](https://github.com/celestiaorg/celestia-core/pull/3822)).
+With `"auto"` a validator never takes this risk. Set `db_wal_fsync = "always"` if you cannot accept it on another node either. Sources: [celestia-core#3819](https://github.com/celestiaorg/celestia-core/pull/3819) (backport [celestia-core#3822](https://github.com/celestiaorg/celestia-core/pull/3822)).
 
 ### Pebble tuning and shared cache
 
@@ -103,7 +157,7 @@ pebble_cache_size_mb = 0          # 0 = automatic
 pebble_memory_reserve_mb = 20480  # default
 ```
 
-With `pebble_tuning = true` every node database shares one block cache and gets bloom filters, larger blocks and files, and `clamp(CPUs / 4, 2, 8)` concurrent compactions. The on-disk format is unchanged; `false` restores the engine defaults (8 MiB cache per database). With `pebble_cache_size_mb = 0` the cache is sized from the machine:
+Pebble tuning stays on at the tip (see [Catch-up only by default](#catch-up-only-by-default)). With `pebble_tuning = true` every node database shares one block cache and gets bloom filters, larger blocks and files, and `clamp(CPUs / 4, 2, 8)` concurrent compactions. The on-disk format is unchanged; `false` restores the engine defaults (8 MiB cache per database). With `pebble_cache_size_mb = 0` the cache is sized from the machine:
 
 ```text
 RAM   = min(MemTotal, smallest cgroup memory limit, v1 or v2)
@@ -160,7 +214,7 @@ inter-block-cache-size = 100000    # entries per store, read only in "sync-only"
 
 ## Sync speedups
 
-The sync speedups are on by default. The ones that carry risk have a config option to turn them off. None of them changes the app hash, events or gas; they only change how fast blocks are verified, executed and written. The option names below are taken from the open pull requests and can still change before release.
+The sync speedups are on by default while the node catches up and off at the tip (see [Catch-up only by default](#catch-up-only-by-default)). The ones that carry risk have a config option to turn them off. None of them changes the app hash, events or gas; they only change how fast blocks are verified, executed and written. The option names below are taken from the open pull requests and can still change before release.
 
 ### Which eras get which speedup
 
@@ -198,19 +252,22 @@ The multiplexer embeds release binaries by tag (`CELESTIA_V*_VERSION` in the `Ma
 
 | Option | Default | What it does | When to disable |
 | --- | --- | --- | --- |
-| `parallel_commit_verify` (top level) | `true` | Verifies the signatures of large commits on several cores. Results are identical to sequential verification. | If it causes CPU contention with other processes on the host. |
+| `parallel_commit_verify` (top level) | `true` | Verifies the signatures of large commits on several cores while block syncing. Results are identical to sequential verification. | If it causes CPU contention with other processes on the host. |
+| `[blocksync] speedups` | `"catchup"` | When `parallel_commit_verify` applies: `"catchup"` until the switch to consensus, `"always"`, or `"off"`. | Set `"off"` to run stock verification everywhere. |
 | `[blocksync] max_requesters` | `40` | Number of blocks requested ahead of the one being applied, in `[2, 1000]`; `0` means the default. Worst-case memory is `max_requesters` times the maximum block size. | Lower it on hosts with little memory. Raising it helps only when peers are slow. A prototype measured a gain with `160` between heights 3.5M and 4.7M; whether the default changes is decided by the speed measurements. |
 
 ### `config/app.toml`
 
 All keys are in the `[performance]` section. A missing key means its default, so an `app.toml` written by an older release gets the speedups without editing.
 
+`speedups` (default `"catchup"`) decides when `parallel-commit`, `execution-caches`, `signature-preverify` and `delivertx-batch` run: only while catching up, `"always"`, or `"off"`. The keys below turn each one off.
+
 | Option | Default | What it does | When to disable |
 | --- | --- | --- | --- |
 | `signature-preverify` | `true` | Verifies a block's secp256k1 signatures in parallel before executing it and caches the valid ones. v1 to v3 only. | If it causes CPU contention. |
 | `delivertx-batch` | `true` | The parent sends all transactions of a v1 to v3 block to the child in one call instead of one call per transaction. Used only when the child supports it; blocks over 64 MiB use per-transaction calls. Not written to a new `app.toml`; add the key to turn it off. | If the parent and the v3 child fail to communicate. |
 | `parallel-commit` | `true` | Writes, hashes and commits the stores in parallel. | If you suspect a store write problem. |
-| `async-pruning` | `true` | Prunes old IAVL versions in the background instead of inside `Commit`. v4 and later only. | If pruning falls behind or disk use grows. |
+| `async-pruning` | `true` | Prunes old IAVL versions in the background instead of inside `Commit`. v4 and later only. Not gated by `speedups`: it stays on at the tip. | If pruning falls behind or disk use grows. |
 | `execution-caches` | `true` | Caches decoded params and validators (and, on v1 to v3, bech32 addresses) during block execution. Gas and results are unchanged because the store is still read. | If you suspect stale cached data. |
 | `deferred-persistence` | `"sync"` | `"sync"` keeps new IAVL nodes in memory while the node is catching up and writes them every `deferred-flush-interval` blocks; at the tip it flushes and goes back to writing every block. `"off"` writes every block. See [Deferred persistence](#deferred-persistence). | If you need app-state rollback, or the host has little memory. |
 | `deferred-flush-interval` | `100` | Blocks between flushes in deferred mode. After a crash the node replays at most this many blocks. | Lower it to bound memory and replay after a crash. |
@@ -290,10 +347,11 @@ If you set `halt-height`, the node exits with a consensus failure when it reache
 
 ## After the node has caught up
 
-Once the node is at the tip:
+Once the node is at the tip the speedups turn off by themselves, and with `db_wal_fsync = "auto"` a validator already fsyncs every write. Then:
 
-1. Restore `snapshot-interval` and `snapshot-keep-recent` if you serve state sync snapshots.
-2. Restore `min-retain-blocks` if you turned retention off (the default is fine for most operators).
-3. Re-enable the indexer if you need transaction or block event queries.
-4. Restore `log_level` to your usual value.
-5. Review the sync speedup options above and keep the defaults unless you have a reason to change them.
+1. Restore `pruning` if you need historical state.
+2. Restore `snapshot-interval` and `snapshot-keep-recent` if you serve state sync snapshots.
+3. Restore `min-retain-blocks` if you turned retention off (the default is fine for most operators).
+4. Re-enable the indexer if you need transaction or block event queries.
+5. Set `[performance] inter-block-cache = "off"` if you set `"sync-only"` and the network's live version is v4 to v8.
+6. Restore `log_level` to your usual value.
