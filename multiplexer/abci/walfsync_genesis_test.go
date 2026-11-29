@@ -75,6 +75,16 @@ func TestFreshGenesisDBWALFsync(t *testing.T) {
 		{"consensus validators", walfsync.ModeAlways, genesis(gentxAppState(nil, nil), cmttypes.GenesisValidator{PubKey: other, Power: 1}), localKey, walfsync.ModeAlways},
 		{"core says catchup", walfsync.ModeCatchup, genesis(gentxAppState([]crypto.PubKey{local}, nil)), localKey, walfsync.ModeCatchup},
 		{"state already saved", walfsync.ModeAlways, nil, localKey, walfsync.ModeAlways},
+		{"genTxs alias", walfsync.ModeAlways, genesis(json.RawMessage(`{"genutil":{"genTxs":[]},"staking":{}}`)), localKey, walfsync.ModeAlways},
+		{"genutil extra field", walfsync.ModeAlways, genesis(json.RawMessage(`{"genutil":{"gen_txs":[],"x":1},"staking":{}}`)), localKey, walfsync.ModeAlways},
+		{"GENUTIL duplicate", walfsync.ModeAlways, genesis(json.RawMessage(`{"genutil":{"gen_txs":[]},"GENUTIL":{"gen_txs":[]},"staking":{}}`)), localKey, walfsync.ModeAlways},
+		{"Staking only", walfsync.ModeAlways, genesis(json.RawMessage(`{"genutil":{"gen_txs":[]},"Staking":{}}`)), localKey, walfsync.ModeAlways},
+		{"Validators in staking", walfsync.ModeAlways, genesis(json.RawMessage(`{"genutil":{"gen_txs":[]},"staking":{"Validators":[]}}`)), localKey, walfsync.ModeAlways},
+		{"consensusPubkey alias", walfsync.ModeAlways, genesis(json.RawMessage(`{"genutil":{"gen_txs":[]},"staking":{"validators":[{"consensusPubkey":{}}]}}`)), localKey, walfsync.ModeAlways},
+		{"Pubkey in gentx", walfsync.ModeAlways, genesis(json.RawMessage(`{"genutil":{"gen_txs":[{"body":{"messages":[{"@type":"` + typeMsgCreateValidator + `","PubKey":{}}]}}]},"staking":{}}`)), localKey, walfsync.ModeAlways},
+		{"Body in gentx", walfsync.ModeAlways, genesis(json.RawMessage(`{"genutil":{"gen_txs":[{"Body":{}}]},"staking":{}}`)), localKey, walfsync.ModeAlways},
+		{"canonical empty lists", walfsync.ModeAlways, genesis(json.RawMessage(`{"genutil":{"gen_txs":[]},"staking":{"validators":[]}}`)), localKey, walfsync.ModeCatchup},
+		{"canonical gen_txs and validators absent", walfsync.ModeAlways, genesis(json.RawMessage(`{"genutil":{},"staking":{}}`)), localKey, walfsync.ModeCatchup},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, freshGenesisDBWALFsync(tc.mode, tc.genDoc, tc.pubKey))

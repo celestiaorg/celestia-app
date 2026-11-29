@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/cometbft/cometbft/crypto"
 	"github.com/cometbft/cometbft/crypto/ed25519"
@@ -47,18 +48,87 @@ func freshGenesisDBWALFsync(mode string, genDoc *cmttypes.GenesisDoc, pubKey fun
 	return walfsync.ModeCatchup
 }
 
-// anyPubKey is a public key in proto JSON.
-type anyPubKey struct {
-	Type string `json:"@type"`
-	Key  string `json:"key"`
+// jsonObject is a decoded JSON object whose fields are read with field.
+type jsonObject map[string]json.RawMessage
+
+// decodeObject decodes a JSON object; null or a missing value is an error.
+func decodeObject(raw json.RawMessage, what string) (jsonObject, error) {
+	var obj jsonObject
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	if obj == nil {
+		return nil, fmt.Errorf("%s: missing", what)
+	}
+	return obj, nil
 }
 
-// ed25519Key returns the key bytes, or an error for any other key.
-func (k *anyPubKey) ed25519Key() ([]byte, error) {
-	if k == nil || k.Type != typeEd25519PubKey {
+// field returns the value of name, or nil if absent. Key spellings the SDK
+// may read differently (other case, or the proto camelCase alias) are an
+// error, so a field the SDK sees is never silently skipped here.
+func (o jsonObject) field(name, alias string) (json.RawMessage, error) {
+	for k := range o {
+		if k != name && (strings.EqualFold(k, name) || (alias != "" && strings.EqualFold(k, alias))) {
+			return nil, fmt.Errorf("non-canonical field %q", k)
+		}
+	}
+	return o[name], nil
+}
+
+// objectField returns field name of o as an object.
+func (o jsonObject) objectField(name, alias string) (jsonObject, error) {
+	raw, err := o.field(name, alias)
+	if err != nil {
+		return nil, err
+	}
+	return decodeObject(raw, name)
+}
+
+// arrayField returns field name of o as an array; absent or null is empty.
+func (o jsonObject) arrayField(name, alias string) ([]json.RawMessage, error) {
+	raw, err := o.field(name, alias)
+	if err != nil || raw == nil {
+		return nil, err
+	}
+	var arr []json.RawMessage
+	if err := json.Unmarshal(raw, &arr); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return arr, nil
+}
+
+// stringField returns field name of o as a string; absent is empty.
+func (o jsonObject) stringField(name string) (string, error) {
+	raw, err := o.field(name, "")
+	if err != nil || raw == nil {
+		return "", err
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	return str, nil
+}
+
+// ed25519Key returns the bytes of the proto JSON public key in field name of
+// o, or an error for any other key.
+func (o jsonObject) ed25519Key(name, alias string) ([]byte, error) {
+	k, err := o.objectField(name, alias)
+	if err != nil {
+		return nil, err
+	}
+	typ, err := k.stringField("@type")
+	if err != nil {
+		return nil, err
+	}
+	if typ != typeEd25519PubKey {
 		return nil, errors.New("not an ed25519 key")
 	}
-	b, err := base64.StdEncoding.DecodeString(k.Key)
+	key, err := k.stringField("key")
+	if err != nil {
+		return nil, err
+	}
+	b, err := base64.StdEncoding.DecodeString(key)
 	if err != nil || len(b) != ed25519.PubKeySize {
 		return nil, errors.New("invalid ed25519 key")
 	}
@@ -66,50 +136,69 @@ func (k *anyPubKey) ed25519Key() ([]byte, error) {
 }
 
 // genesisValidatorKeys returns the consensus keys of the genesis gentxs and
-// staking validators. It decodes only those fields and fails on anything it
-// does not recognise.
+// staking validators. It reads only those fields and fails on anything it
+// does not recognise, including non-canonical spellings of them.
 func genesisValidatorKeys(appState json.RawMessage) ([][]byte, error) {
-	var state struct {
-		Genutil *struct {
-			GenTxs []struct {
-				Body *struct {
-					Messages []struct {
-						Type   string     `json:"@type"`
-						Pubkey *anyPubKey `json:"pubkey"`
-					} `json:"messages"`
-				} `json:"body"`
-			} `json:"gen_txs"`
-		} `json:"genutil"`
-		Staking *struct {
-			Validators []struct {
-				ConsensusPubkey *anyPubKey `json:"consensus_pubkey"`
-			} `json:"validators"`
-		} `json:"staking"`
-	}
-	if err := json.Unmarshal(appState, &state); err != nil {
+	state, err := decodeObject(appState, "app_state")
+	if err != nil {
 		return nil, err
 	}
-	if state.Genutil == nil || state.Staking == nil {
-		return nil, errors.New("genesis has no genutil or staking state")
+	genutil, err := state.objectField("genutil", "")
+	if err != nil {
+		return nil, err
+	}
+	staking, err := state.objectField("staking", "")
+	if err != nil {
+		return nil, err
+	}
+	for k := range genutil {
+		if k != "gen_txs" {
+			return nil, fmt.Errorf("genutil: unexpected field %q", k)
+		}
+	}
+	txs, err := genutil.arrayField("gen_txs", "")
+	if err != nil {
+		return nil, err
 	}
 	var keys [][]byte
-	for i, tx := range state.Genutil.GenTxs {
-		if tx.Body == nil {
-			return nil, fmt.Errorf("gentx %d has no body", i)
+	for i, raw := range txs {
+		tx, err := decodeObject(raw, "gentx")
+		if err != nil {
+			return nil, fmt.Errorf("gentx %d: %w", i, err)
 		}
-		for _, msg := range tx.Body.Messages {
-			if msg.Type != typeMsgCreateValidator {
-				return nil, fmt.Errorf("gentx %d: unexpected message %q", i, msg.Type)
+		body, err := tx.objectField("body", "")
+		if err != nil {
+			return nil, fmt.Errorf("gentx %d: %w", i, err)
+		}
+		msgs, err := body.arrayField("messages", "")
+		if err != nil {
+			return nil, fmt.Errorf("gentx %d: %w", i, err)
+		}
+		for _, raw := range msgs {
+			msg, err := decodeObject(raw, "message")
+			if err != nil {
+				return nil, fmt.Errorf("gentx %d: %w", i, err)
 			}
-			k, err := msg.Pubkey.ed25519Key()
+			if typ, err := msg.stringField("@type"); err != nil || typ != typeMsgCreateValidator {
+				return nil, fmt.Errorf("gentx %d: unexpected message %q", i, typ)
+			}
+			k, err := msg.ed25519Key("pubkey", "")
 			if err != nil {
 				return nil, fmt.Errorf("gentx %d: %w", i, err)
 			}
 			keys = append(keys, k)
 		}
 	}
-	for i, v := range state.Staking.Validators {
-		k, err := v.ConsensusPubkey.ed25519Key()
+	vals, err := staking.arrayField("validators", "")
+	if err != nil {
+		return nil, err
+	}
+	for i, raw := range vals {
+		v, err := decodeObject(raw, "validator")
+		if err != nil {
+			return nil, fmt.Errorf("staking validator %d: %w", i, err)
+		}
+		k, err := v.ed25519Key("consensus_pubkey", "consensusPubkey")
 		if err != nil {
 			return nil, fmt.Errorf("staking validator %d: %w", i, err)
 		}
