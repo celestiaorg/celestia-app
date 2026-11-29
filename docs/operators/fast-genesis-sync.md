@@ -15,7 +15,7 @@ This guide is for operators who sync a node from genesis (or from a bootstrapped
 
 The speedups run while the node is catching up and turn off once it has caught up, so a node at the tip runs the stock code paths. Each binary decides per block, at the start of the block, and never changes its mind in the middle of one. Both paths compute the same results; only speed and write timing differ.
 
-- **Parent (CometBFT and the v12 app).** Catching up means block sync is running. The multiplexer reads this once at the start of every `FinalizeBlock` and passes it to the v12 app and to DeliverTx batching. CometBFT turns parallel commit verification off before it switches to consensus.
+- **Parent (CometBFT and the v12 app).** Catching up means block sync is running (the consensus reactor's `WaitSync`). The multiplexer reads this once at the start of every `FinalizeBlock` and passes it to the v12 app and to DeliverTx batching. CometBFT turns parallel commit verification off before it switches to consensus. Blocks the node still catches up on after that switch, through the propagation reactor, run without the speedups.
 - **Embedded children (v1 to v11).** They run without CometBFT and judge by block age: catching up starts when a block is more than 10 minutes old and, on v4 and later, ends once blocks are less than a minute old (on v1 to v3, at the first block younger than 10 minutes).
 - Each binary logs every switch with its height (`speedups` in the children and the v12 app, `catch-up speedups` in the multiplexer).
 
@@ -55,14 +55,13 @@ It sets:
 | `config.toml` | `[blocksync] speedups`, `parallel_commit_verify` | `"catchup"`, `true` |
 | `config.toml` | `[blocksync] max_requesters` | `160` |
 | `config.toml` | `[tx_index] indexer` | `"null"` |
-| `config.toml` | `[storage] pebble_tuning` | `true`, where the build has the key |
 | `app.toml` | `pruning`, `min-retain-blocks` | `"everything"`, `0` |
 | `app.toml` | `[state-sync] snapshot-interval`, `iavl-disable-fastnode` | `0`, `true` |
 | `app.toml` | `[performance] speedups`, `deferred-persistence` | `"catchup"`, `"sync"` |
 | `app.toml` | `[performance] execution-caches`, `parallel-commit`, `async-pruning`, `signature-preverify`, `delivertx-batch` | `true` |
 | `app.toml` | `[performance] inter-block-cache` | `"sync-only"` |
 
-Read [Inter-block cache](#inter-block-cache) before you keep `"sync-only"`: the node serves no queries or transactions while a v4 to v8 child runs. `max_requesters = 160` holds up to 160 blocks in memory. The command does not touch `log_level`.
+Read [Inter-block cache](#inter-block-cache) before you keep `"sync-only"`: the node serves no queries or transactions while a v4 to v8 child runs. `max_requesters = 160` holds up to 160 blocks in memory. The command does not touch `log_level`. Files whose settings are already in place are left as they are, without a backup.
 
 To edit the files by hand instead, defaults for a freshly initialized node already set some of these, but an existing home directory keeps its old values, so check each one.
 
@@ -92,7 +91,7 @@ Notes:
 - `log_level = "warn"` removes per-block logging, which is a measurable cost at tens of blocks per second.
 - A `null` indexer means transaction and block event queries (`/tx_search`, `/block_search`) return nothing for the synced range. Re-enable the indexer and reindex if you need those queries.
 - With `snapshot-interval = 0` the node cannot serve state sync snapshots until you restore a non-zero value. Remember to restore it after catching up (see [After the node has caught up](#after-the-node-has-caught-up)).
-- `iavl-disable-fastnode = true` only affects the speed of some reads. It does not change the app hash.
+- `iavl-disable-fastnode = true` only affects the speed of some reads. It does not change the app hash. Leave it on after catching up: turning it back off makes the node build the fast-node index for the whole state at the next start, which can take hours.
 
 ## Run under systemd
 
@@ -139,7 +138,7 @@ db_wal_fsync = "auto"   # default (empty also means auto)
 - A WAL that skipped a sync is fsynced when it is closed, and every open WAL is fsynced before the node switches to consensus. At the tip the node fsyncs as stock does.
 - The embedded children (v1 to v11) apply the same setting to the application DB. Before it starts each child, the multiplexer resolves the mode and passes it in `CELESTIA_DB_WAL_FSYNC` (`always` or `catchup`). With `always` the child never skips. With `catchup`, or when the variable is missing, the child skips the WAL fsync while the block it executes is more than 10 minutes old; at the first younger block it fsyncs every WAL and stops skipping. After a chain halt longer than 10 minutes, the first block after the restart can still be written with its WAL fsync skipped; the next block makes it durable. The child keeps its own marker, `data/app_db_wal_fsync_skipped`, which the parent also checks at start.
 - A key that joins the validator set while a child is running takes effect for the application DB when the next child starts (at the next upgrade); the running child keeps its block-age rule, which already fsyncs at the tip.
-- Before `InitChain` the validator set is empty (a Celestia genesis file sets the validators through gentxs), and the multiplexer then passes `always`. So a node that starts from genesis runs the v3 child with every app DB WAL fsync for the v1 to v3 era; later children get the node's resolved mode. Builds before `"auto"` wrote `db_wal_fsync = "catchup"` explicitly; `celestia-appd config fast-genesis-sync` replaces it with `"auto"`.
+- Before `InitChain` the consensus validator set is empty (a Celestia genesis file sets the validators through gentxs), so CometBFT alone would resolve `always`. For a node with no saved state, the multiplexer then reads the genesis gentxs and exported staking validators: if the local consensus key is in neither, it passes `catchup` to the first child; if the key is there, the genesis cannot be parsed, or `priv_validator_laddr` is set, it passes `always`. While the node replays history it signs nothing: a key that joined the validator set later in the v1 to v3 history only signs at the tip, where the child's block-age rule already fsyncs every write. A restart resolves from the stored validator set, and later children get the running node's mode. Builds before `"auto"` wrote `db_wal_fsync = "catchup"` explicitly; `celestia-appd config fast-genesis-sync` replaces it with `"auto"`.
 - It does not touch the consensus WAL (`cs.wal`) or `priv_validator_state.json`.
 - Before the first skipped fsync the node writes `data/db_wal_fsync_skipped`, holding the OS boot ID. After a process crash (same boot) the node fsyncs the WALs, removes the marker and starts.
 - After a power loss or kernel crash during catch-up (different boot), the databases may be out of order with each other and the node refuses to start. Recover with one of:
