@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"syscall"
 
 	"github.com/celestiaorg/celestia-app/v12/app"
 	"github.com/cosmos/cosmos-sdk/client/flags"
@@ -16,7 +15,6 @@ import (
 	"github.com/creachadair/tomledit/parser"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
 // fastGenesisSetting is one setting recommended for a sync from genesis.
@@ -27,8 +25,9 @@ type fastGenesisSetting struct {
 	doc string
 	// keep lists current values (TOML literals) that are left alone.
 	keep []string
-	// optional settings are skipped when the binary's template lacks the key.
-	optional bool
+	// note explains a change from a value in replaces (TOML literals).
+	note     string
+	replaces []string
 }
 
 // fastGenesisConsensus are the config.toml settings for a sync from genesis.
@@ -37,8 +36,10 @@ var fastGenesisConsensus = []fastGenesisSetting{
 	{key: "blocksync.speedups", value: `"catchup"`},
 	{key: "blocksync.max_requesters", value: "160"},
 	{key: "tx_index.indexer", value: `"null"`},
-	{key: "storage.db_wal_fsync", value: `"auto"`, keep: []string{`"always"`}},
-	{key: "storage.pebble_tuning", value: "true", optional: true},
+	{
+		key: "storage.db_wal_fsync", value: `"auto"`, keep: []string{`"always"`}, replaces: []string{`"catchup"`},
+		note: `replaces the default of older builds; "auto" fsyncs on validators and skips fsyncs only while a non-validator catches up`,
+	},
 }
 
 // fastGenesisApp are the app.toml settings for a sync from genesis.
@@ -72,18 +73,11 @@ Restore ` + fastGenesisRestore + ` after the node has caught up.`,
 		// Skip the root loader, which can create files even for a dry run.
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			executable, err := os.Executable()
+			home, err := configHome(cmd)
 			if err != nil {
 				return err
 			}
-			v := viper.New()
-			v.SetEnvPrefix(filepath.Base(executable))
-			v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
-			v.AutomaticEnv()
-			if err := v.BindPFlag(flags.FlagHome, cmd.Flags().Lookup(flags.FlagHome)); err != nil {
-				return err
-			}
-			return runFastGenesisSync(cmd.OutOrStdout(), v.GetString(flags.FlagHome), dryRun)
+			return runFastGenesisSync(cmd.OutOrStdout(), home, dryRun)
 		},
 	}
 	cmd.Flags().String(flags.FlagHome, app.NodeHome, "The application home directory")
@@ -119,19 +113,11 @@ func runFastGenesisSync(out io.Writer, home string, dryRun bool) error {
 	// Prepare every file first, so a broken one leaves the others untouched.
 	var results []result
 	for _, f := range files {
-		info, err := os.Lstat(f.path)
+		info, original, err := readConfigFile(f.path)
 		if os.IsNotExist(err) {
 			fmt.Fprintf(out, "%s not found at %s, skipping\n", filepath.Base(f.path), f.path)
 			continue
 		} else if err != nil {
-			return err
-		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !info.Mode().IsRegular() || !ok || stat.Nlink != 1 {
-			return fmt.Errorf("config must be a regular file without links: %s", f.path)
-		}
-		original, err := os.ReadFile(f.path)
-		if err != nil {
 			return err
 		}
 		updated, changes, err := applyFastGenesisSettings(original, f.reference, f.settings)
@@ -146,6 +132,29 @@ func runFastGenesisSync(out io.Writer, home string, dryRun bool) error {
 	if len(results) == 0 {
 		return fmt.Errorf("no config files found")
 	}
+	// Write every new file and backup, then check that neither file changed
+	// before renaming either into place.
+	var updates []*configUpdate
+	defer func() {
+		for _, u := range updates {
+			u.discard()
+		}
+	}()
+	backups := make(map[string]string)
+	for _, r := range results {
+		if dryRun || bytes.Equal(r.original, r.updated) {
+			continue
+		}
+		u, err := prepareConfigUpdate(r.path, r.original, r.updated, r.info)
+		if err != nil {
+			return err
+		}
+		updates = append(updates, u)
+		backups[r.path] = u.backup
+	}
+	if err := commitConfigUpdates(updates); err != nil {
+		return err
+	}
 	for _, r := range results {
 		name := filepath.Base(r.path)
 		switch {
@@ -159,14 +168,9 @@ func runFastGenesisSync(out io.Writer, home string, dryRun bool) error {
 		for _, c := range r.changes {
 			fmt.Fprintf(out, "  %s\n", c)
 		}
-		if dryRun || bytes.Equal(r.original, r.updated) {
-			continue
+		if backup, ok := backups[r.path]; ok {
+			fmt.Fprintf(out, "Backup: %s\n", backup)
 		}
-		backup, err := replaceConfigFile(r.path, r.original, r.updated, r.info)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "Backup: %s\n", backup)
 	}
 	fmt.Fprintf(out, "Restore %s after the node has caught up.\n", fastGenesisRestore)
 	return nil
@@ -174,23 +178,17 @@ func runFastGenesisSync(out io.Writer, home string, dryRun bool) error {
 
 // applyFastGenesisSettings sets settings in original, adding missing keys with
 // the reference's documentation, and returns the result and one line per
-// setting that changed, was kept or was skipped.
+// setting that changed or was kept. If no setting was added or changed it
+// returns original unchanged.
 func applyFastGenesisSettings(original, reference []byte, settings []fastGenesisSetting) ([]byte, []string, error) {
 	documented, err := tomledit.Parse(bytes.NewReader(reference))
 	if err != nil {
 		return nil, nil, err
 	}
 	var changes []string
-	var active []fastGenesisSetting
-	for _, s := range settings {
-		if s.optional && findEntry(documented, s.key) == nil {
-			changes = append(changes, s.key+": not supported by this build, skipped")
-			continue
-		}
-		active = append(active, s)
-	}
+	modified := false
 	// Add missing keys, with their recommended values, through the sync merge.
-	merged, added, err := mergeConfig(original, fastGenesisReference(documented, active))
+	merged, added, err := mergeConfig(original, fastGenesisReference(documented, settings))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -202,9 +200,10 @@ func applyFastGenesisSettings(original, reference []byte, settings []fastGenesis
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, s := range active {
+	for _, s := range settings {
 		if wasAdded[strings.ToLower(s.key)] {
 			changes = append(changes, fmt.Sprintf("%s = %s (added)", s.key, s.value))
+			modified = true
 			continue
 		}
 		entry := findEntry(doc, s.key)
@@ -215,7 +214,7 @@ func applyFastGenesisSettings(original, reference []byte, settings []fastGenesis
 		if sameTOMLValue(current, s.value) {
 			continue
 		}
-		if keepValue(current, s.keep) {
+		if anyTOMLValue(current, s.keep) {
 			changes = append(changes, fmt.Sprintf("%s = %s kept", s.key, current))
 			continue
 		}
@@ -225,20 +224,21 @@ func applyFastGenesisSettings(original, reference []byte, settings []fastGenesis
 		}
 		entry.Value.X = value.X
 		change := fmt.Sprintf("%s: %s -> %s", s.key, current, s.value)
-		if s.key == "storage.db_wal_fsync" && sameTOMLValue(current, `"catchup"`) {
-			change += ` (replaces the default of older builds; "auto" fsyncs on validators and skips fsyncs only while a non-validator catches up)`
+		if s.note != "" && anyTOMLValue(current, s.replaces) {
+			change += " (" + s.note + ")"
 		}
 		changes = append(changes, change)
+		modified = true
+	}
+	if !modified {
+		return original, changes, nil
 	}
 	var result bytes.Buffer
 	if err := tomledit.Format(&result, doc); err != nil {
 		return nil, nil, err
 	}
-	if err := checkFastGenesisResult(original, result.Bytes(), active); err != nil {
+	if err := checkFastGenesisResult(original, result.Bytes(), settings); err != nil {
 		return nil, nil, err
-	}
-	if len(changes) == 0 {
-		return original, nil, nil
 	}
 	return result.Bytes(), changes, nil
 }
@@ -310,8 +310,9 @@ func sameTOMLValue(a, b string) bool {
 	return okX && okY && reflect.DeepEqual(x, y)
 }
 
-func keepValue(current string, keep []string) bool {
-	for _, k := range keep {
+// anyTOMLValue reports whether current equals one of the literals.
+func anyTOMLValue(current string, literals []string) bool {
+	for _, k := range literals {
 		if sameTOMLValue(current, k) {
 			return true
 		}
@@ -319,8 +320,8 @@ func keepValue(current string, keep []string) bool {
 	return false
 }
 
-// checkFastGenesisResult checks that only the settings changed and that each
-// has its recommended (or kept) value.
+// checkFastGenesisResult checks that each setting has its recommended (or
+// kept) value in updated and that no other value changed.
 func checkFastGenesisResult(original, updated []byte, settings []fastGenesisSetting) error {
 	var before, after map[string]any
 	if err := toml.Unmarshal(original, &before); err != nil {
@@ -331,6 +332,9 @@ func checkFastGenesisResult(original, updated []byte, settings []fastGenesisSett
 	}
 	for _, s := range settings {
 		path := strings.Split(s.key, ".")
+		if !hasValue(after, path, append([]string{s.value}, s.keep...)) {
+			return fmt.Errorf("config update did not set %s", s.key)
+		}
 		deleteKey(before, path)
 		deleteKey(after, path)
 	}
@@ -338,6 +342,30 @@ func checkFastGenesisResult(original, updated []byte, settings []fastGenesisSett
 		return fmt.Errorf("config update would change other values")
 	}
 	return nil
+}
+
+// hasValue reports whether a dotted key, matched case-insensitively, has one
+// of the values (TOML literals).
+func hasValue(values map[string]any, path []string, literals []string) bool {
+	for k, v := range values {
+		if !strings.EqualFold(k, path[0]) {
+			continue
+		}
+		if len(path) > 1 {
+			table, ok := v.(map[string]any)
+			return ok && hasValue(table, path[1:], literals)
+		}
+		if s, ok := v.(string); ok {
+			v = strings.ToLower(strings.TrimSpace(s))
+		}
+		for _, l := range literals {
+			if want, ok := decodeTOMLValue(l); ok && reflect.DeepEqual(v, want) {
+				return true
+			}
+		}
+		return false
+	}
+	return false
 }
 
 // deleteKey removes a dotted key from decoded TOML, matching case-insensitively.

@@ -1,5 +1,4 @@
 Changed config.toml:
-  storage.pebble_tuning: not supported by this build, skipped
   blocksync.max_requesters = 160 (added)
   tx_index.indexer: "kv" -> "null"
   storage.db_wal_fsync: "catchup" -> "auto" (replaces the default of older builds; "auto" fsyncs on validators and skips fsyncs only while a non-validator catches up)

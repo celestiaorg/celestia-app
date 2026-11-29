@@ -36,15 +36,8 @@ func syncConfigCmd() *cobra.Command {
 		// Skip the root loader, which can create files even for a dry run.
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			executable, err := os.Executable()
+			home, err := configHome(cmd)
 			if err != nil {
-				return err
-			}
-			v := viper.New()
-			v.SetEnvPrefix(filepath.Base(executable))
-			v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
-			v.AutomaticEnv()
-			if err := v.BindPFlag(flags.FlagHome, cmd.Flags().Lookup(flags.FlagHome)); err != nil {
 				return err
 			}
 			fibreHome, err := cmd.Flags().GetString(flagFibreHome)
@@ -66,7 +59,6 @@ func syncConfigCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			home := v.GetString(flags.FlagHome)
 			files := []configFile{
 				{path: filepath.Join(home, "config", "config.toml"), reference: consensus},
 				{path: filepath.Join(home, "config", "app.toml"), reference: appReference},
@@ -119,6 +111,23 @@ func syncConfigCmd() *cobra.Command {
 }
 
 const flagFibreHome = "fibre-home"
+
+// configHome returns the --home flag, or the <binary>_HOME environment
+// variable when the flag is not set.
+func configHome(cmd *cobra.Command) (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	v := viper.New()
+	v.SetEnvPrefix(filepath.Base(executable))
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
+	v.AutomaticEnv()
+	if err := v.BindPFlag(flags.FlagHome, cmd.Flags().Lookup(flags.FlagHome)); err != nil {
+		return "", err
+	}
+	return v.GetString(flags.FlagHome), nil
+}
 
 func renderConsensusConfig() ([]byte, error) {
 	var reference bytes.Buffer
@@ -275,16 +284,26 @@ func configKey(values map[string]any, key string) (string, bool, error) {
 	return actual, found, nil
 }
 
-func syncConfigFile(path string, reference []byte, dryRun bool) ([]string, string, error) {
+// readConfigFile reads a config file that must be a regular file without
+// other links. A missing file gives an error satisfying os.IsNotExist.
+func readConfigFile(path string) (os.FileInfo, []byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !info.Mode().IsRegular() || !ok || stat.Nlink != 1 {
-		return nil, "", fmt.Errorf("config must be a regular file without links: %s", path)
+		return nil, nil, fmt.Errorf("config must be a regular file without links: %s", path)
 	}
-	original, err := os.ReadFile(path)
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	return info, contents, nil
+}
+
+func syncConfigFile(path string, reference []byte, dryRun bool) ([]string, string, error) {
+	info, original, err := readConfigFile(path)
 	if err != nil {
 		return nil, "", err
 	}
@@ -300,38 +319,99 @@ func isReadOnly(info os.FileInfo) bool {
 	return info.Mode().Perm()&0o222 == 0
 }
 
-func replaceConfigFile(path string, original, updated []byte, info os.FileInfo) (string, error) {
-	stat := info.Sys().(*syscall.Stat_t)
+// configUpdate is a config rewrite whose new contents and backup are written
+// next to the file, ready to be checked and renamed into place.
+type configUpdate struct {
+	path, temp, backup string
+	original           []byte
+	info               os.FileInfo
+	committed          bool
+}
+
+func prepareConfigUpdate(path string, original, updated []byte, info os.FileInfo) (*configUpdate, error) {
 	if isReadOnly(info) {
-		return "", fmt.Errorf("config is read-only: %s", path)
+		return nil, fmt.Errorf("config is read-only: %s", path)
 	}
 	temp, err := writeConfigTemp(path, ".tmp-*", updated, info)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	defer os.Remove(temp)
 	backup, err := writeConfigTemp(path, ".backup-*", original, info)
 	if err != nil {
-		return "", err
+		os.Remove(temp)
+		return nil, err
 	}
-	// Do not overwrite an operator edit made while preparing the update.
-	current, err := os.Lstat(path)
+	return &configUpdate{path: path, temp: temp, backup: backup, original: original, info: info}, nil
+}
+
+// checkUnchanged rejects the update if the file changed since it was read, so
+// an operator edit made while preparing the update is not overwritten.
+func (u *configUpdate) checkUnchanged() error {
+	stat := u.info.Sys().(*syscall.Stat_t)
+	current, err := os.Lstat(u.path)
 	if err != nil {
-		return "", err
+		return err
 	}
-	contents, err := os.ReadFile(path)
+	contents, err := os.ReadFile(u.path)
 	if err != nil {
-		return "", err
+		return err
 	}
 	currentStat, ok := current.Sys().(*syscall.Stat_t)
 	if !ok || currentStat.Nlink != 1 || currentStat.Uid != stat.Uid || currentStat.Gid != stat.Gid ||
-		!os.SameFile(info, current) || info.Mode() != current.Mode() || !info.ModTime().Equal(current.ModTime()) || !bytes.Equal(original, contents) {
-		return "", fmt.Errorf("config changed while preparing update: %s", path)
+		!os.SameFile(u.info, current) || u.info.Mode() != current.Mode() || !u.info.ModTime().Equal(current.ModTime()) || !bytes.Equal(u.original, contents) {
+		return fmt.Errorf("config changed while preparing update: %s", u.path)
 	}
-	if err := os.Rename(temp, path); err != nil {
+	return nil
+}
+
+// discard removes the files of an update that was not renamed into place.
+func (u *configUpdate) discard() {
+	if !u.committed {
+		os.Remove(u.temp)
+		os.Remove(u.backup)
+	}
+}
+
+// commitConfigUpdates checks that no file changed, then renames each new file
+// into place and syncs its directory.
+func commitConfigUpdates(updates []*configUpdate) error {
+	for _, u := range updates {
+		if err := u.checkUnchanged(); err != nil {
+			return err
+		}
+	}
+	for _, u := range updates {
+		if err := os.Rename(u.temp, u.path); err != nil {
+			return err
+		}
+		u.committed = true
+		if err := syncDir(filepath.Dir(u.path)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// replaceConfigFile replaces path with updated and returns the backup of original.
+func replaceConfigFile(path string, original, updated []byte, info os.FileInfo) (string, error) {
+	u, err := prepareConfigUpdate(path, original, updated, info)
+	if err != nil {
 		return "", err
 	}
-	return backup, nil
+	defer u.discard()
+	if err := commitConfigUpdates([]*configUpdate{u}); err != nil {
+		return "", err
+	}
+	return u.backup, nil
 }
 
 func writeConfigTemp(path, suffix string, contents []byte, info os.FileInfo) (name string, err error) {

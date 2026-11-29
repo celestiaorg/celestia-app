@@ -126,13 +126,58 @@ func TestFastGenesisSyncKeepsAlways(t *testing.T) {
 	require.Contains(t, string(updated), "max_requesters = 160")
 }
 
-// A setting the binary does not know is reported as skipped, not written.
-func TestFastGenesisSyncSkipsUnsupported(t *testing.T) {
-	settings := []fastGenesisSetting{{key: "storage.no_such_key", value: "true", optional: true}}
-	updated, changes, err := applyFastGenesisSettings([]byte("[storage]\n"), []byte("[storage]\n"), settings)
+// A hand-formatted file that already has every value, or keeps one, is not
+// rewritten or backed up.
+func TestFastGenesisSyncNoRewriteWithoutChanges(t *testing.T) {
+	reference, err := renderConsensusConfig()
 	require.NoError(t, err)
-	require.Equal(t, []string{"storage.no_such_key: not supported by this build, skipped"}, changes)
-	require.Equal(t, "[storage]\n", string(updated))
+	for _, wal := range []string{`"auto"`, `'always'`} {
+		original := []byte("parallel_commit_verify=true   # mine\n[blocksync]\nspeedups='catchup'\nmax_requesters   =   160\n" +
+			"[tx_index]\nindexer = \"null\"\n[storage]\ndb_wal_fsync=" + wal + "\n")
+		updated, changes, err := applyFastGenesisSettings(original, reference, fastGenesisConsensus)
+		require.NoError(t, err)
+		require.Equal(t, string(original), string(updated))
+
+		home := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(home, "config"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config", "config.toml"), original, 0o600))
+		var out bytes.Buffer
+		require.NoError(t, runFastGenesisSync(&out, home, false))
+		require.Contains(t, out.String(), "config.toml already has the recommended settings")
+		for _, c := range changes {
+			require.Contains(t, out.String(), c)
+		}
+		require.Equal(t, map[string]string{"config.toml": string(original)}, readConfigDir(t, home), "no rewrite and no backup")
+	}
+}
+
+// Both files are checked for concurrent edits before either is replaced.
+func TestCommitConfigUpdatesChecksAllFirst(t *testing.T) {
+	dir := t.TempDir()
+	var updates []*configUpdate
+	for _, name := range []string{"config.toml", "app.toml"} {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte("a = 1\n"), 0o600))
+		info, original, err := readConfigFile(path)
+		require.NoError(t, err)
+		u, err := prepareConfigUpdate(path, original, []byte("a = 2\n"), info)
+		require.NoError(t, err)
+		updates = append(updates, u)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.toml"), []byte("a = 3\n"), 0o600))
+	require.ErrorContains(t, commitConfigUpdates(updates), "config changed while preparing update")
+	for _, u := range updates {
+		u.discard()
+	}
+	files := make(map[string]string)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		require.NoError(t, err)
+		files[e.Name()] = string(data)
+	}
+	require.Equal(t, map[string]string{"config.toml": "a = 1\n", "app.toml": "a = 3\n"}, files, "neither file replaced, no leftovers")
 }
 
 func TestFastGenesisSyncErrors(t *testing.T) {
