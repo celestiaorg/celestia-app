@@ -36,6 +36,9 @@ const (
 	// version, which the multiplexer runs in the v3 child. The genesis sync
 	// node is killed inside this era, in [1/2, 5/6) of it.
 	knobsBaseEraBlocks = 300
+	// knobsTipBlocks is how many blocks past the synced range are compared,
+	// so the comparison spans the switch from catching up to the tip.
+	knobsTipBlocks = 20
 )
 
 // knobsAppTOML returns the [performance] keys of app.toml with every sync
@@ -80,6 +83,27 @@ func withKnobs(on bool, appExtra map[string]map[string]string) []func(context.Co
 	})
 }
 
+// fastGenesisConfig runs celestia-appd config fast-genesis-sync on the node's
+// home, as an operator would before a sync from genesis, and logs its report.
+func fastGenesisConfig(t *testing.T) func(context.Context, *cosmos.ChainNode) error {
+	return func(ctx context.Context, node *cosmos.ChainNode) error {
+		out, errOut, err := node.Exec(ctx, []string{"celestia-appd", "config", "fast-genesis-sync", "--home", node.HomeDir()}, nil)
+		t.Logf("%s: config fast-genesis-sync:\n%s%s", node.Name(), out, errOut)
+		return err
+	}
+}
+
+// withSpeedups sets [performance] speedups and [blocksync] speedups.
+func withSpeedups(mode string) func(context.Context, *cosmos.ChainNode) error {
+	return func(ctx context.Context, node *cosmos.ChainNode) error {
+		v := map[string]string{"speedups": strconv.Quote(mode)}
+		if err := editTOML(ctx, node, "config/app.toml", "performance", v); err != nil {
+			return err
+		}
+		return editTOML(ctx, node, "config/config.toml", "blocksync", v)
+	}
+}
+
 // editTOML sets keys of one table in a node's config file without decoding it
 // into this module's config structs, which would drop the keys they lack.
 func editTOML(ctx context.Context, node *cosmos.ChainNode, path, section string, values map[string]string) error {
@@ -96,10 +120,12 @@ func editTOML(ctx context.Context, node *cosmos.ChainNode, path, section string,
 // the latest. A third node then block syncs the whole history from genesis
 // with every speedup on, pruning "everything" (so deferred persistence is
 // active for blocks older than deferredCatchUpLag) and a SIGKILL inside the
-// base era, which the v3 child runs. All
-// nodes must agree on the block and app hash of every height and return
-// identical /block_results (tx results, gas, events, validator and consensus
-// param updates).
+// base era, which the v3 child runs. It is configured with celestia-appd
+// config fast-genesis-sync, so its speedups are catch-up only. Two more nodes
+// sync from genesis with the same config and speedups "always" and "off". All
+// nodes must agree on the block and app hash of every height, through the
+// switch from catching up to the tip, and return identical /block_results
+// (tx results, gas, events, validator and consensus param updates).
 //
 // Set CELESTIA_IMAGE and CELESTIA_TAG to a multiplexer image that contains the
 // speedups. On an image without them the knob keys are ignored and the test
@@ -162,12 +188,12 @@ func (s *CelestiaTestSuite) TestSyncKnobsDeterminism() {
 	crashFrom, crashTo := int64(knobsBaseEraBlocks/2), int64(knobsBaseEraBlocks*5/6)
 	s.waitForDeferredLag(ctx, validator, targetHeight)
 
-	// Pruning "everything" rejects state sync snapshots, so turn them off too.
-	syncNode := s.addKnobsNode(ctx, chain, withKnobs(true, map[string]map[string]string{
-		"":           {"pruning": `"everything"`, "min-retain-blocks": "0"},
-		"state-sync": {"snapshot-interval": "0"},
-	}))
+	// The command sets pruning "everything", retention and snapshots off and
+	// the catch-up-only speedups.
+	syncNode := s.addKnobsNode(ctx, chain, append(withKnobs(true, nil), fastGenesisConfig(t)))
 	syncClient := s.rpcClient(syncNode)
+	alwaysNode := s.addKnobsNode(ctx, chain, append(withKnobs(true, nil), fastGenesisConfig(t), withSpeedups("always")))
+	offSyncNode := s.addKnobsNode(ctx, chain, append(withKnobs(true, nil), fastGenesisConfig(t), withSpeedups("off")))
 
 	// Crash the node in the base era, while the v3 child defers its writes,
 	// and restart it on the same data.
@@ -185,10 +211,36 @@ func (s *CelestiaTestSuite) TestSyncKnobsDeterminism() {
 	s.Require().NoError(err, "sync node did not catch up to height %d", targetHeight)
 	s.logDeferredLines(ctx, syncNode, "after the restart")
 
-	nodes := cosmos.ChainNodes{validator, offNode, syncNode}
-	s.Require().NoError(internal.CheckRange(ctx, rpcNodes(nodes), 1, targetHeight))
-	s.requireSameBlockResults(ctx, nodes, 1, targetHeight)
-	t.Logf("Speedups on, off and a genesis block sync agreed on heights 1 to %d", targetHeight)
+	// Compare past the switch to the tip on every node.
+	nodes := cosmos.ChainNodes{validator, offNode, syncNode, alwaysNode, offSyncNode}
+	endHeight := targetHeight + knobsTipBlocks
+	for _, n := range nodes {
+		err := s.WaitForSync(ctx, s.rpcClient(n), knobsSyncTimeout, func(info rpctypes.SyncInfo) bool {
+			return !info.CatchingUp && info.LatestBlockHeight >= endHeight
+		})
+		s.Require().NoError(err, "%s did not reach height %d", n.Name(), endHeight)
+	}
+	for _, n := range nodes[2:] {
+		s.logSpeedupLines(ctx, n)
+	}
+	s.Require().NoError(internal.CheckRange(ctx, rpcNodes(nodes), 1, endHeight))
+	s.requireSameBlockResults(ctx, nodes, 1, endHeight)
+	t.Logf("Speedups on, off, catch-up only, always and off from genesis agreed on heights 1 to %d (synced range ends at %d)", endHeight, targetHeight)
+}
+
+// logSpeedupLines logs the node's catch-up switches and db_wal_fsync modes.
+func (s *CelestiaTestSuite) logSpeedupLines(ctx context.Context, node *cosmos.ChainNode) {
+	var lines []string
+	for line := range strings.SplitSeq(s.containerLogs(ctx, node.Name()), "\n") {
+		l := strings.ToLower(line)
+		if strings.Contains(l, "speedups") || strings.Contains(l, "wal fsync mode") || strings.Contains(l, "switching to consensus") {
+			lines = append(lines, line)
+		}
+	}
+	s.T().Logf("%s: %d speedup and WAL fsync mode log lines", node.Name(), len(lines))
+	for _, line := range lines[:min(len(lines), 60)] {
+		s.T().Log(line)
+	}
 }
 
 // addKnobsNode adds a full node with the given post-init functions and
