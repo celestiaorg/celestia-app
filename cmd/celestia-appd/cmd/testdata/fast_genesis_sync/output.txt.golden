@@ -1,0 +1,20 @@
+Changed config.toml:
+  storage.pebble_tuning: not supported by this build, skipped
+  blocksync.max_requesters = 160 (added)
+  tx_index.indexer: "kv" -> "null"
+  storage.db_wal_fsync: "catchup" -> "auto" (replaces the default of older builds; "auto" fsyncs on validators and skips fsyncs only while a non-validator catches up)
+Backup: <backup>
+Changed app.toml:
+  pruning: "default" -> "everything"
+  iavl-disable-fastnode: false -> true
+  state-sync.snapshot-interval: 1500 -> 0
+  performance.speedups = "catchup" (added)
+  performance.execution-caches = true (added)
+  performance.parallel-commit = true (added)
+  performance.async-pruning = true (added)
+  performance.deferred-persistence = "sync" (added)
+  performance.signature-preverify = true (added)
+  performance.delivertx-batch = true (added)
+  performance.inter-block-cache = "sync-only" (added)
+Backup: <backup>
+Restore pruning, min-retain-blocks, state-sync.snapshot-interval and tx_index.indexer after the node has caught up.

@@ -126,7 +126,7 @@ func initRootCommand(rootCommand *cobra.Command, capp *app.App) {
 	)
 
 	configCmd := confixcmd.ConfigCommand()
-	configCmd.AddCommand(syncConfigCmd())
+	configCmd.AddCommand(syncConfigCmd(), fastGenesisSyncCmd())
 	genesisCmd := genutilcli.Commands(capp.GetTxConfig(), capp.BasicManager, app.NodeHome)
 	genesisCmd.AddCommand(genesisFromExportCmd(capp))
 	rootCommand.AddCommand(
