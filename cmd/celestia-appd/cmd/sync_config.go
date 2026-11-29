@@ -372,8 +372,12 @@ func (u *configUpdate) discard() {
 	}
 }
 
+// renameFile is os.Rename, replaceable in tests.
+var renameFile = os.Rename
+
 // commitConfigUpdates checks that no file changed, then renames each new file
-// into place and syncs its directory.
+// into place and syncs its directory. On failure the error lists the files
+// already replaced and their backups.
 func commitConfigUpdates(updates []*configUpdate) error {
 	for _, u := range updates {
 		if err := u.checkUnchanged(); err != nil {
@@ -381,15 +385,30 @@ func commitConfigUpdates(updates []*configUpdate) error {
 		}
 	}
 	for _, u := range updates {
-		if err := os.Rename(u.temp, u.path); err != nil {
-			return err
+		err := renameFile(u.temp, u.path)
+		if err == nil {
+			u.committed = true
+			err = syncDir(filepath.Dir(u.path))
 		}
-		u.committed = true
-		if err := syncDir(filepath.Dir(u.path)); err != nil {
-			return err
+		if err != nil {
+			return withReplacedFiles(err, updates)
 		}
 	}
 	return nil
+}
+
+// withReplacedFiles adds the replaced files and their backups to err.
+func withReplacedFiles(err error, updates []*configUpdate) error {
+	var replaced []string
+	for _, u := range updates {
+		if u.committed {
+			replaced = append(replaced, fmt.Sprintf("%s (backup: %s)", u.path, u.backup))
+		}
+	}
+	if len(replaced) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w; already replaced, restore from backup if needed: %s", err, strings.Join(replaced, ", "))
 }
 
 func syncDir(dir string) error {
