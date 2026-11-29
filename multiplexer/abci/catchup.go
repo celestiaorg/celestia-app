@@ -1,13 +1,15 @@
 package abci
 
 import (
-	"fmt"
+	"os"
 
 	"github.com/celestiaorg/celestia-app/v12/multiplexer/appd"
 	"github.com/celestiaorg/celestia-app/v12/multiplexer/internal"
 	cmtcfg "github.com/cometbft/cometbft/config"
+	"github.com/cometbft/cometbft/libs/walfsync"
 	"github.com/cometbft/cometbft/node"
 	pvm "github.com/cometbft/cometbft/privval"
+	cmttypes "github.com/cometbft/cometbft/types"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	"github.com/spf13/cast"
 	"github.com/spf13/viper"
@@ -42,13 +44,21 @@ func (m *Multiplexer) setDBWALFsyncEnv(a *appd.Appd) error {
 	if m.svrCtx == nil || m.isGrpcOnly() {
 		return nil // no node writes blocks; the app keeps its own rule
 	}
-	mode, err := m.dbWALFsyncMode()
-	if err != nil {
-		return fmt.Errorf("resolve db_wal_fsync for the embedded app: %w", err)
-	}
+	mode := m.childDBWALFsync()
 	m.logger.Info("embedded app database WAL fsync mode", "app", a.Version(), "db_wal_fsync", mode)
 	a.SetExtraEnv(envDBWALFsync + "=" + mode)
 	return nil
+}
+
+// childDBWALFsync returns the db_wal_fsync mode for an embedded app, or
+// "always" if it cannot be resolved: never skipping an fsync is the safe side.
+func (m *Multiplexer) childDBWALFsync() string {
+	mode, err := m.dbWALFsyncMode()
+	if err != nil {
+		m.logger.Error("cannot resolve db_wal_fsync for the embedded app; using always", "err", err)
+		return walfsync.ModeAlways
+	}
+	return mode
 }
 
 // dbWALFsyncMode resolves [storage] db_wal_fsync to "always" or "catchup".
@@ -59,7 +69,17 @@ func (m *Multiplexer) dbWALFsyncMode() (string, error) {
 		return n.CurrentDBWALFsync()
 	}
 	cfg := m.svrCtx.Config
-	return node.ResolveDBWALFsync(cfg, m.filePV(), internal.GetGenDocProvider(cfg), cmtcfg.DefaultDBProvider)
+	var pv cmttypes.PrivValidator
+	if walfsync.ResolvedMode() == "" && walfsync.IsAuto(cfg.Storage.DBWALFsync) && cfg.PrivValidatorListenAddr == "" {
+		// Loading the key creates it if missing, as the node does, but panics
+		// without a config directory; a home without a genesis file is not
+		// a node home.
+		if _, err := os.Stat(cfg.GenesisFile()); err != nil {
+			return "", err
+		}
+		pv = m.filePV()
+	}
+	return node.ResolveDBWALFsync(cfg, pv, internal.GetGenDocProvider(cfg), cmtcfg.DefaultDBProvider)
 }
 
 // catchingUp reports whether CometBFT is block syncing. Without a node (gRPC

@@ -77,7 +77,8 @@ func TestDBWALFsyncModeBeforeNode(t *testing.T) {
 			got, err := m.dbWALFsyncMode()
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
-			require.NotNil(t, m.pv, "the file PV is loaded and kept for the node")
+			needsKey := walfsync.IsAuto(tc.mode) && tc.remoteSigner == ""
+			require.Equal(t, needsKey, m.pv != nil, "the file PV is loaded only to check the validator set, and kept for the node")
 		})
 	}
 }
@@ -90,6 +91,19 @@ func TestDBWALFsyncModeReusesNodeResolution(t *testing.T) {
 	got, err := m.dbWALFsyncMode()
 	require.NoError(t, err)
 	require.Equal(t, walfsync.ModeAlways, got)
+}
+
+// A home that cannot be resolved (here, no genesis file) gives the embedded
+// app "always" instead of failing its start.
+func TestChildDBWALFsyncFailsSafe(t *testing.T) {
+	walfsync.SetResolvedMode("")
+	svrCtx := server.NewDefaultContext()
+	svrCtx.Config.SetRoot(t.TempDir())
+	m := &Multiplexer{svrCtx: svrCtx, logger: log.NewNopLogger()}
+	_, err := m.dbWALFsyncMode()
+	require.Error(t, err)
+	require.Equal(t, walfsync.ModeAlways, m.childDBWALFsync())
+	require.Nil(t, m.pv, "no key is created outside a node home")
 }
 
 func TestSpeedupsMode(t *testing.T) {
