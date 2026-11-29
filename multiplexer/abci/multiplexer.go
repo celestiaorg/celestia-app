@@ -316,9 +316,7 @@ func (m *Multiplexer) startApp() error {
 
 		// start an embedded app.
 		m.logger.Debug("starting embedded app", "app_version", currentVersion.AppVersion, "args", programArgs)
-		if err := m.setDBWALFsyncEnv(currentVersion.Appd); err != nil {
-			return err
-		}
+		m.setDBWALFsyncEnv(currentVersion.Appd)
 		if err := currentVersion.Appd.Start(programArgs...); err != nil {
 			return fmt.Errorf("failed to start app: %w", err)
 		}
@@ -735,9 +733,7 @@ func (m *Multiplexer) startEmbeddedApp(version Version) error {
 		programArgs := version.GetStartArgs(m.startFlags)
 
 		m.logger.Info("Starting app for version", "app_version", version.AppVersion, "args", programArgs)
-		if err := m.setDBWALFsyncEnv(version.Appd); err != nil {
-			return err
-		}
+		m.setDBWALFsyncEnv(version.Appd)
 		if err := version.Appd.Start(programArgs...); err != nil {
 			return fmt.Errorf("failed to start app for version %d: %w", m.appVersion, err)
 		}

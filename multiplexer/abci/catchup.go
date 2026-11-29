@@ -40,14 +40,13 @@ func (m *Multiplexer) filePV() *pvm.FilePV {
 
 // setDBWALFsyncEnv passes the resolved db_wal_fsync mode to an embedded app
 // about to start, in CELESTIA_DB_WAL_FSYNC.
-func (m *Multiplexer) setDBWALFsyncEnv(a *appd.Appd) error {
+func (m *Multiplexer) setDBWALFsyncEnv(a *appd.Appd) {
 	if m.svrCtx == nil || m.isGrpcOnly() {
-		return nil // no node writes blocks; the app keeps its own rule
+		return // no node writes blocks; the app keeps its own rule
 	}
 	mode := m.childDBWALFsync()
 	m.logger.Info("embedded app database WAL fsync mode", "app", a.Version(), "db_wal_fsync", mode)
 	a.SetExtraEnv(envDBWALFsync + "=" + mode)
-	return nil
 }
 
 // childDBWALFsync returns the db_wal_fsync mode for an embedded app, or
@@ -112,11 +111,7 @@ func (m *Multiplexer) applyCatchUp(height int64, catchingUp bool, app any) {
 
 	switch a := app.(type) {
 	case *RemoteABCIClientV1:
-		mode := m.speedups
-		if mode == "" {
-			mode = baseapp.SpeedupsCatchUp
-		}
-		on := mode == baseapp.SpeedupsAlways || (mode == baseapp.SpeedupsCatchUp && catchingUp)
+		on := m.speedups == baseapp.SpeedupsAlways || (m.speedups == baseapp.SpeedupsCatchUp && catchingUp)
 		a.deliverTxBatch = m.deliverTxBatch && on
 	case catchingUpSetter:
 		a.SetCatchingUp(catchingUp)

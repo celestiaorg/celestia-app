@@ -142,7 +142,6 @@ func TestDeliverTxBatchCatchUpGate(t *testing.T) {
 	}{
 		{baseapp.SpeedupsCatchUp, true, true, true},
 		{baseapp.SpeedupsCatchUp, true, false, false},
-		{"", true, true, true},
 		{baseapp.SpeedupsAlways, true, false, true},
 		{baseapp.SpeedupsOff, true, true, false},
 		{baseapp.SpeedupsAlways, false, true, false},
