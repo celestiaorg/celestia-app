@@ -54,7 +54,7 @@ These binaries were tuned for the tip, where a block arrives every few seconds. 
 4. Ship the hybrid path as operator tooling in `tools/fastsync`, outside the state machine. It trusts one root and checks everything else.
 5. Test determinism end to end with a docker test that compares a node with every speedup on against a node with every speedup off.
 6. One command, `celestia-appd config fast-genesis-sync`, writes every recommended sync setting into `config.toml` and `app.toml`.
-7. Deliver the work on `feature/fast-genesis-sync*` branches. Maintainers merge them later.
+7. Deliver the work on `prototype/fast-genesis-sync*` branches. Maintainers merge them later.
 
 ## Detailed Design
 
@@ -191,8 +191,8 @@ For INV-2, INV-4 and INV-5: config values are validated at startup, caches have 
 
 ### Rollout
 
-1. Every Ready change moves to `feature/fast-genesis-sync` (with a `-<line>` suffix where a repo has several lines) in each repo. These branches are being created now.
-2. The celestia-app feature branch, with every pin on a feature branch, must pass the docker e2e test. Then the original PRs are closed with a comment naming the branch and commit. Maintainers merge the feature branches later.
+1. Every reviewed change is on `prototype/fast-genesis-sync` (with a `-<line>` suffix where a repo has several lines) in each repo: celestia-app, celestia-core, cosmos-sdk, iavl and rsmt2d. These branches hold the exact commits the pins use, so every pseudo-version stays valid.
+2. The celestia-app prototype branch, with every pin on a prototype branch, passes the docker e2e test. The original PRs are closed with a comment naming the branch and commit. Maintainers merge the prototype branches later.
 3. Tag the iavl fork, the SDK lines and the core lines, replace every pseudo-version pin, release the patched children and point the `Makefile` at them. Until then releases embed unpatched children, which ignore the new options.
 
 Excluded: `blocksync-events-off` (it changes `/block_results`), the block sync pipeline (celestia-core #3802, #3798; no gain shown), celestia-core #3800, rsmt2d #473 and iavl [#4](https://github.com/celestiaorg/iavl/pull/4).
@@ -234,7 +234,7 @@ Excluded: `blocksync-events-off` (it changes `/block_results`), the block sync p
 
 ## Open Questions
 
-- **Merge gate.** Proposed: a mainnet replay with the feature branches compared with a stock node on `/block_results`, plus e2e coverage of `db_wal_fsync`, the sync-only cache and the recorder.
+- **Merge gate.** Proposed: a mainnet replay with the prototype branches compared with a stock node on `/block_results`, plus e2e coverage of `db_wal_fsync`, the sync-only cache and the recorder.
 - **Phase 2 mainnet test.** A full mainnet sync with recording on and a real v3 to v4 switch is still to be run.
 - **Speed table.** The final code is not measured yet, so the guide's speed table stays empty, and the `max_requesters` default waits for it.
 - **Hosting.** Undecided; [#8830](https://github.com/celestiaorg/celestia-app/pull/8830) compares the options. The prototype bundle stays in a private bucket for now. The manifest signer and key distribution are undecided too.
