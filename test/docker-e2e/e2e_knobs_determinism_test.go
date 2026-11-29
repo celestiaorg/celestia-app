@@ -192,8 +192,6 @@ func (s *CelestiaTestSuite) TestSyncKnobsDeterminism() {
 	// the catch-up-only speedups.
 	syncNode := s.addKnobsNode(ctx, chain, append(withKnobs(true, nil), fastGenesisConfig(t)))
 	syncClient := s.rpcClient(syncNode)
-	alwaysNode := s.addKnobsNode(ctx, chain, append(withKnobs(true, nil), fastGenesisConfig(t), withSpeedups("always")))
-	offSyncNode := s.addKnobsNode(ctx, chain, append(withKnobs(true, nil), fastGenesisConfig(t), withSpeedups("off")))
 
 	// Crash the node in the base era, while the v3 child defers its writes,
 	// and restart it on the same data.
@@ -204,6 +202,11 @@ func (s *CelestiaTestSuite) TestSyncKnobsDeterminism() {
 	t.Logf("Killed the sync node at height %d of %d", crashHeight, targetHeight)
 	s.Require().NoError(syncNode.Restart(ctx), "failed to restart sync node after SIGKILL")
 	syncClient = s.rpcClient(syncNode)
+
+	// Added only now: starting them earlier gives the sync node time to pass
+	// the crash window.
+	alwaysNode := s.addKnobsNode(ctx, chain, append(withKnobs(true, nil), fastGenesisConfig(t), withSpeedups("always")))
+	offSyncNode := s.addKnobsNode(ctx, chain, append(withKnobs(true, nil), fastGenesisConfig(t), withSpeedups("off")))
 
 	err = s.WaitForSync(ctx, syncClient, knobsSyncTimeout, func(info rpctypes.SyncInfo) bool {
 		return !info.CatchingUp && info.LatestBlockHeight >= targetHeight
