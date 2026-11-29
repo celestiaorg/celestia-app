@@ -136,6 +136,7 @@ func (m *Multiplexer) FinalizeBlock(_ context.Context, req *abci.RequestFinalize
 	if err != nil {
 		return nil, fmt.Errorf("failed to get app for version %d: %w", m.appVersion, err)
 	}
+	m.applyCatchUp(req.Height, m.catchingUp(), app)
 
 	resp, err := app.FinalizeBlock(req)
 	if err != nil {

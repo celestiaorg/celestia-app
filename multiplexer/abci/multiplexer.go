@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"cosmossdk.io/log"
@@ -86,6 +87,13 @@ type Multiplexer struct {
 	nextAppVersion uint64
 	// deliverTxBatch is app.toml performance.delivertx-batch, read at startup.
 	deliverTxBatch bool
+	// speedups is app.toml performance.speedups, read at startup. With
+	// "catchup" DeliverTx batching runs only while the node block syncs.
+	speedups string
+	// lastCatchingUp is the catch-up signal of the previous block, for
+	// logging transitions; catchUpLogged is set after the first block.
+	// Guarded by mu.
+	lastCatchingUp, catchUpLogged bool
 	// v1BatchProbe caches the running v1 child's DeliverTx batch support; it is
 	// replaced whenever an embedded app is started.
 	v1BatchProbe *batchProbe
@@ -122,6 +130,11 @@ type Multiplexer struct {
 	// cmNode is the comet node which has been created. A reference is required in order to establish
 	// a local connection to it.
 	cmNode *node.Node
+	// node is the comet node from creation on, before cmNode is set; read by
+	// the ABCI goroutine for the catch-up signal and the db_wal_fsync mode.
+	node atomic.Pointer[node.Node]
+	// pv is the node's file private validator; see filePV.
+	pv *pvm.FilePV
 	// pendingSequencer is cmNode's mempool, which the native app reads in QuerySequence.
 	pendingSequencer mempool.PendingSequencer
 	// versions is a list of versions which contain all embedded binaries.
@@ -155,6 +168,10 @@ func NewMultiplexer(svrCtx *server.Context, svrCfg serverconfig.Config, clientCt
 	if err != nil {
 		return nil, err
 	}
+	speedups, err := speedupsMode(svrCtx.Viper)
+	if err != nil {
+		return nil, err
+	}
 	syncOnly, err := interBlockCacheSyncOnly(svrCtx.Viper)
 	if err != nil {
 		return nil, err
@@ -176,6 +193,7 @@ func NewMultiplexer(svrCtx *server.Context, svrCfg serverconfig.Config, clientCt
 		appVersion:     applicationVersion,
 		nextAppVersion: applicationVersion,
 		deliverTxBatch: deliverTxBatch,
+		speedups:       speedups,
 	}
 
 	return mp, nil
@@ -298,6 +316,9 @@ func (m *Multiplexer) startApp() error {
 
 		// start an embedded app.
 		m.logger.Debug("starting embedded app", "app_version", currentVersion.AppVersion, "args", programArgs)
+		if err := m.setDBWALFsyncEnv(currentVersion.Appd); err != nil {
+			return err
+		}
 		if err := currentVersion.Appd.Start(programArgs...); err != nil {
 			return fmt.Errorf("failed to start app: %w", err)
 		}
@@ -714,6 +735,9 @@ func (m *Multiplexer) startEmbeddedApp(version Version) error {
 		programArgs := version.GetStartArgs(m.startFlags)
 
 		m.logger.Info("Starting app for version", "app_version", version.AppVersion, "args", programArgs)
+		if err := m.setDBWALFsyncEnv(version.Appd); err != nil {
+			return err
+		}
 		if err := version.Appd.Start(programArgs...); err != nil {
 			return fmt.Errorf("failed to start app for version %d: %w", m.appVersion, err)
 		}
@@ -751,7 +775,7 @@ func (m *Multiplexer) startCmtNode() error {
 	cmNode, err := node.NewNodeWithContext(
 		m.ctx,
 		cfg,
-		pvm.LoadOrGenFilePV(cfg.PrivValidatorKeyFile(), cfg.PrivValidatorStateFile()),
+		m.filePV(),
 		nodeKey,
 		proxy.NewConnSyncLocalClientCreator(m),
 		internal.GetGenDocProvider(cfg),
@@ -770,6 +794,7 @@ func (m *Multiplexer) startCmtNode() error {
 		m.mu.Unlock()
 	}
 
+	m.node.Store(cmNode)
 	if err := cmNode.Start(); err != nil {
 		return err
 	}

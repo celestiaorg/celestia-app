@@ -46,6 +46,9 @@ type Appd struct {
 	exited chan error
 	// extractMu guards path during lazy extraction.
 	extractMu sync.Mutex
+	// extraEnv is appended to the environment of the next started process,
+	// after the inherited variables, so it overrides them.
+	extraEnv []string
 }
 
 // New returns a new Appd instance.
@@ -121,7 +124,14 @@ func mptcpDisableEnv() []string {
 // but once set to a non-nil slice it uses ONLY that slice.
 func (a *Appd) getEnv() []string {
 	env := append(os.Environ(), a.telemetryDisableEnv()...)
-	return append(env, mptcpDisableEnv()...)
+	env = append(env, mptcpDisableEnv()...)
+	return append(env, a.extraEnv...)
+}
+
+// SetExtraEnv sets KEY=VALUE variables for the processes Start starts from
+// now on. They override inherited variables of the same name.
+func (a *Appd) SetExtraEnv(env ...string) {
+	a.extraEnv = env
 }
 
 // Start starts the appd binary with the given arguments.

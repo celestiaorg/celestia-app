@@ -35,3 +35,13 @@ func TestChildEnvDisablesMPTCP(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, cmd.Env, "GODEBUG=multipathtcp=0")
 }
+
+// SetExtraEnv variables come last, so they override inherited ones.
+func TestChildEnvExtraOverrides(t *testing.T) {
+	t.Setenv("CELESTIA_DB_WAL_FSYNC", "catchup")
+	a := &Appd{path: "/bin/true"}
+	a.SetExtraEnv("CELESTIA_DB_WAL_FSYNC=always")
+	env := a.getEnv()
+	require.Equal(t, "CELESTIA_DB_WAL_FSYNC=always", env[len(env)-1])
+	require.Contains(t, env, "CELESTIA_DB_WAL_FSYNC=catchup")
+}
