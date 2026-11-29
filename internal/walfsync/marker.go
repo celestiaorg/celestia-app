@@ -23,6 +23,10 @@ const (
 	ModeCatchup = "catchup"
 	// ModeAlways fsyncs the WAL on every synced write, as stock pebble does.
 	ModeAlways = "always"
+	// ModeAuto is the node's default: "always" on a validator, "catchup"
+	// otherwise. The multiplexer passes the resolved mode in the environment;
+	// without it the app runs auto as catchup.
+	ModeAuto = "auto"
 
 	// MarkerFile is the name of the crash marker in the data directory. It
 	// exists while WAL fsyncs may be skipped and holds the boot ID. The node
@@ -36,10 +40,10 @@ const (
 // ValidateMode checks a db_wal_fsync setting. The empty string means the default.
 func ValidateMode(mode string) error {
 	switch mode {
-	case "", ModeCatchup, ModeAlways:
+	case "", ModeAuto, ModeCatchup, ModeAlways:
 		return nil
 	}
-	return fmt.Errorf("db_wal_fsync must be %q or %q, got %q", ModeCatchup, ModeAlways, mode)
+	return fmt.Errorf("db_wal_fsync must be %q, %q or %q, got %q", ModeAuto, ModeCatchup, ModeAlways, mode)
 }
 
 // ErrUnsyncedCrash is returned by CheckMarker when the operating system went
