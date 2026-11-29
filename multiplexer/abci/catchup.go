@@ -78,7 +78,19 @@ func (m *Multiplexer) dbWALFsyncMode() (string, error) {
 		}
 		pv = m.filePV()
 	}
-	return node.ResolveDBWALFsync(cfg, pv, internal.GetGenDocProvider(cfg), cmtcfg.DefaultDBProvider)
+	// CometBFT reads the genesis only when the state store has no saved
+	// state, so a captured genesis means the node starts fresh.
+	var genDoc *cmttypes.GenesisDoc
+	genDocProvider := internal.GetGenDocProvider(cfg)
+	mode, err := node.ResolveDBWALFsync(cfg, pv, func() (*cmttypes.GenesisDoc, error) {
+		doc, err := genDocProvider()
+		genDoc = doc
+		return doc, err
+	}, cmtcfg.DefaultDBProvider)
+	if err != nil || pv == nil {
+		return mode, err
+	}
+	return freshGenesisDBWALFsync(mode, genDoc, pv.GetPubKey), nil
 }
 
 // catchingUp reports whether CometBFT is block syncing. Without a node (gRPC
