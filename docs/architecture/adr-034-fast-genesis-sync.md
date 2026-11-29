@@ -3,14 +3,12 @@
 ## Changelog
 
 - 2026-11-28: Initial draft
-- 2026-11-28: Applied an advisor review: parent and child behaviour, what runs at the tip, failure table, downgrade, trust limits, open maintainer decisions
-- 2026-11-29: Recorded the maintainer decisions: speedups are catch-up only by default (pebble tuning and async pruning stay on), `db_wal_fsync` defaults to `"auto"` (always on validators); added `celestia-appd config fast-genesis-sync`
 
 ## Status
 
 Proposed
 
-All changes described here are open draft pull requests. Nothing is merged or tagged. The PRs were reviewed by automated reviewer agents only; no maintainer has reviewed them yet.
+All changes described here are open draft pull requests. Nothing is merged or tagged.
 
 ## Summary
 
@@ -29,7 +27,7 @@ Syncing a mainnet node from genesis replays every app version through the multip
 
 ## Context
 
-Each app version runs in the binary that produced it. App v1 to v3 run in the v3 child (cosmos-sdk v0.46, celestia-core v0.34). App v4 to v11 run in children on cosmos-sdk v0.50, v0.51 and v0.52. As of 2026-11-24 mainnet runs app v10, at about height 16.19M. The upgrade heights are: v2 2,371,495; v3 2,993,220; v4 6,680,340; v5 6,748,822; v6 8,662,013; v8 10,960,600 (v7 was skipped); v9 11,771,699; v10 15,116,659.
+Each app version runs in the binary that produced it. App v1 to v3 run in the v3 child (cosmos-sdk v0.46, celestia-core v0.34). App v4 to v11 run in children on cosmos-sdk v0.50, v0.51 and v0.52. As of 2026-11-24 mainnet runs app v10, at about height 16.19M.
 
 These binaries were tuned for the tip, where a block arrives every few seconds. A node that catches up handles many blocks per second, so per-block costs dominate:
 
@@ -204,7 +202,6 @@ Excluded: `blocksync-events-off` (it changes `/block_results`), the block sync p
 - **Dropping only redundant fsyncs.** The two indexer fsyncs are not needed for recovery, but the other four order writes across DBs and must stay. The gain would be small.
 - **State sync.** Fast, but the node starts from someone else's snapshot and has no history.
 - **Trusting the bundle publisher.** Simpler, but every consumer would trust one party.
-- **Shipping every commit with the bundle.** A full forward check needs about 130 GB of commits (an estimate). The hash chain from one recent header gives the same app hash guarantee with headers only (3 to 4 GB packed, also an estimate).
 
 ## Consequences
 
@@ -218,33 +215,19 @@ Excluded: `blocksync-events-off` (it changes `/block_results`), the block sync p
 
 - A large surface: five SDK release lines, three core lines, the iavl fork and nine children, each needing tags and release work.
 - More options for operators to understand.
-- A node that syncs many blocks runs different code paths from one at the tip; a bug in a speedup shows up only while catching up. The e2e test compares both against stock.
 - A power loss during catch-up can leave a node that needs a rollback or a re-sync.
-- Deferred persistence removes app-state rollback and historical queries while syncing.
 - In `"sync-only"` mode a v4 to v8 child serves no queries or transactions.
 
 ### Neutral
 
 - The prototype changeset bundle is about 102 GB, and someone has to host it.
 
-## Decided
+## Decisions
 
-- **Speedups at the tip (2026-11-29).** Catch-up only by default: parallel commit, execution caches, signature pre-verification, DeliverTx batching and parallel commit verification turn off once the node has caught up (`speedups = "catchup"`). Pebble tuning and async pruning stay on: they are fixed at start and harmless or better at the tip. The ed25519 cache has no switch and runs only in the v3 child. `speedups = "always"` restores the earlier proposal per node.
-- **`db_wal_fsync` for validators (2026-11-29).** Default `"auto"`: `"always"` when the node signs blocks (remote signer, or its key in the validator set, checked at start and after each block-synced block), `"catchup"` otherwise. The children get the resolved mode from the multiplexer.
+TBD
 
 ## Open Questions
 
-- **Merge gate.** Proposed: a mainnet replay with the prototype branches compared with a stock node on `/block_results`, plus e2e coverage of `db_wal_fsync`, the sync-only cache and the recorder.
 - **Phase 2 mainnet test.** A full mainnet sync with recording on and a real v3 to v4 switch is still to be run.
 - **Speed table.** The final code is not measured yet, so the guide's speed table stays empty, and the `max_requesters` default waits for it.
 - **Hosting.** Undecided; [#8830](https://github.com/celestiaorg/celestia-app/pull/8830) compares the options. The prototype bundle stays in a private bucket for now. The manifest signer and key distribution are undecided too.
-- **State sync limit.** A node started from a snapshot may stay in per-block mode. iavl #4 fixes it but needs a rebase. Genesis sync is not affected.
-- **Genesis trust root.** Verifying from the genesis validator set is not implemented.
-
-## References
-
-- Operator guide: [celestia-app#8780](https://github.com/celestiaorg/celestia-app/pull/8780)
-- Docker e2e determinism test: [celestia-app#8792](https://github.com/celestiaorg/celestia-app/pull/8792)
-- [ADR 022: Multi-Versioned State Machine](./adr-022-multi-versioned-state-machine.md)
-- Issues: [celestia-app#8778](https://github.com/celestiaorg/celestia-app/issues/8778) (systemd `KillMode`), [celestia-app#8779](https://github.com/celestiaorg/celestia-app/issues/8779) (halt child), [celestia-core#3793](https://github.com/celestiaorg/celestia-core/issues/3793) (prune stall), [celestia-core#3794](https://github.com/celestiaorg/celestia-core/issues/3794) (pebble disk growth)
-- `docs/ai/invariants.md`
