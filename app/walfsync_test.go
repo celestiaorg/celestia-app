@@ -106,3 +106,37 @@ func TestWALFsyncCatchUp(t *testing.T) {
 	require.NoError(t, app.Close())
 	require.NoFileExists(t, marker, "Close finishes the catch-up")
 }
+
+// TestPrepareWALFsyncEnv checks that the mode the multiplexer passes in
+// CELESTIA_DB_WAL_FSYNC overrides the config: "always" never skips fsyncs,
+// "catchup" (or no variable) keeps the block-age rule.
+func TestPrepareWALFsyncEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, env string
+		setEnv, wired   bool
+	}{
+		{name: "auto, no env", mode: "auto", wired: true},
+		{name: "auto, env always", mode: "auto", env: "always", setEnv: true},
+		{name: "auto, env catchup", mode: "auto", env: "catchup", setEnv: true, wired: true},
+		{name: "default, env always", env: "always", setEnv: true},
+		{name: "always, no env", mode: "always"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetWALFsync(t)
+			if tc.setEnv {
+				t.Setenv(EnvDBWALFsync, tc.env)
+			} else {
+				os.Unsetenv(EnvDBWALFsync)
+			}
+			opts := walFsyncOpts{ConfigDBWALFsync: tc.mode, "app-db-backend": "pebbledb"}
+			require.NoError(t, PrepareWALFsync(opts, t.TempDir(), false, false, log.NewNopLogger()))
+			require.Equal(t, tc.wired, walFsync.Load() != nil)
+		})
+	}
+	t.Run("invalid env", func(t *testing.T) {
+		resetWALFsync(t)
+		t.Setenv(EnvDBWALFsync, "auto")
+		opts := walFsyncOpts{"app-db-backend": "pebbledb"}
+		require.ErrorContains(t, PrepareWALFsync(opts, t.TempDir(), false, false, log.NewNopLogger()), EnvDBWALFsync)
+	})
+}
