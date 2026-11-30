@@ -53,8 +53,9 @@ func NewAnteHandler(
 		ante.NewExtensionOptionsDecorator(nil),
 		// Ensure the tx passes ValidateBasic.
 		ante.NewValidateBasicDecorator(),
-		// Ensure the tx has not reached a height timeout.
-		ante.NewTxTimeoutHeightDecorator(),
+		// Ensure the tx's timeout height is not lower than the height of the
+		// earliest block that can include the tx.
+		NewTxTimeoutHeightDecorator(),
 		// Ensure the tx memo <= max memo characters.
 		ante.NewValidateMemoDecorator(accountKeeper),
 		// Ensure the tx's gas limit is > the gas consumed based on the tx size.
