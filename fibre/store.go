@@ -487,9 +487,7 @@ func (s *Store) pruneBefore(ctx context.Context, before time.Time, after []byte)
 		}
 		selectedBytes += size
 		candidates = append(candidates, pruneCandidate{
-			markedShard: markedShard{
-				id: shardID{commitment: commitment, promiseHash: promiseHash}, marker: markerData,
-			},
+			id: shardID{commitment: commitment, promiseHash: promiseHash}, marker: markerData,
 			key: lastSelected, size: size,
 		})
 	}

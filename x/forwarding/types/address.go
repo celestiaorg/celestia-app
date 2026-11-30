@@ -54,15 +54,17 @@ var zeroHookID [HookIDLength]byte
 // TokenIDLength bytes, and ErrInvalidHookID if a non-empty hookID is not HookIDLength bytes.
 func DeriveForwardingAddress(destDomain uint32, destRecipient, tokenID, hookID, hookMetadata []byte) ([]byte, error) {
 	if len(destRecipient) != RecipientLength {
-		return nil, fmt.Errorf("%w: expected %d bytes, got %d", ErrInvalidRecipient, RecipientLength, len(destRecipient))
+		// error(...) keeps Go 1.27 vet happy: %w rejects a *errors.Error operand.
+		// Don't switch to Wrapf here, that changes the ABCI code of the tx result.
+		return nil, fmt.Errorf("%w: expected %d bytes, got %d", error(ErrInvalidRecipient), RecipientLength, len(destRecipient))
 	}
 
 	if len(tokenID) != TokenIDLength {
-		return nil, fmt.Errorf("%w: expected %d bytes, got %d", ErrInvalidTokenID, TokenIDLength, len(tokenID))
+		return nil, fmt.Errorf("%w: expected %d bytes, got %d", error(ErrInvalidTokenID), TokenIDLength, len(tokenID))
 	}
 
 	if len(hookID) != 0 && len(hookID) != HookIDLength {
-		return nil, fmt.Errorf("%w: expected %d bytes, got %d", ErrInvalidHookID, HookIDLength, len(hookID))
+		return nil, fmt.Errorf("%w: expected %d bytes, got %d", error(ErrInvalidHookID), HookIDLength, len(hookID))
 	}
 
 	hookIsSet := len(hookID) != 0 && !bytes.Equal(hookID, zeroHookID[:])

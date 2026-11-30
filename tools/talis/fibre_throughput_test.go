@@ -22,7 +22,7 @@ import (
 
 func TestFibreThroughputSuccessfulOnly(t *testing.T) {
 	encCfg := encoding.MakeConfig(app.ModuleEncodingRegisters...)
-	block := &tmtypes.Block{Header: tmtypes.Header{Height: 10}}
+	block := &tmtypes.Block{Height: 10}
 	for i, size := range []uint32{100, 200, 400} {
 		msgs := []sdk.Msg{&fibretypes.MsgPayForFibre{
 			PaymentPromise: fibretypes.PaymentPromise{BlobSize: size},

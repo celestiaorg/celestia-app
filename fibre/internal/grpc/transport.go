@@ -363,7 +363,7 @@ func probePlaintext(ctx context.Context, raw net.Conn) (*plaintextConn, error) {
 	if err := raw.SetDeadline(time.Time{}); err != nil {
 		return nil, err
 	}
-	return &plaintextConn{prefixConn: prefixConn{Conn: raw, prefix: hdr[:]}, skip: len(http2Preface)}, nil
+	return &plaintextConn{Conn: raw, prefix: hdr[:], skip: len(http2Preface)}, nil
 }
 
 // plaintextConn is the dialer's result for a server that answered the plaintext

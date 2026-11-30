@@ -82,10 +82,8 @@ func NewAWSClient(cfg Config) (*AWSClient, error) {
 		return nil, fmt.Errorf("failed to read SSH public key at %s: %w", cfg.SSHPubKeyPath, err)
 	}
 	return &AWSClient{
-		ClientInfo: ClientInfo{
-			sshKey: sshKey,
-			cfg:    cfg,
-		},
+		sshKey:        sshKey,
+		cfg:           cfg,
 		defaultRegion: cfg.AWSRegion,
 	}, nil
 }

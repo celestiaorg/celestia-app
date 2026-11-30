@@ -98,7 +98,7 @@ func TestFailedFinalizeBlockLeavesNextAppVersionUnchanged(t *testing.T) {
 	t.Run("halt height reached", func(t *testing.T) {
 		native := &fakeApp{upgradeTo: 4}
 		m := newActivationTestMultiplexer(native, 3)
-		m.svrCfg = serverconfig.Config{BaseConfig: serverconfig.BaseConfig{HaltHeight: 5}}
+		m.svrCfg = serverconfig.Config{HaltHeight: 5}
 
 		_, err := m.FinalizeBlock(context.Background(), &abci.RequestFinalizeBlock{Height: 5})
 		require.ErrorContains(t, err, "halting node per configuration at height 5")

@@ -79,7 +79,9 @@ func (m msgServer) Forward(goCtx context.Context, msg *types.MsgForward) (*types
 		return nil, fmt.Errorf("failed to derive forwarding address: %w", err)
 	}
 	if !forwardAddr.Equals(sdk.AccAddress(expectedAddr)) {
-		return nil, fmt.Errorf("%w: provided=%s derived=%s", types.ErrAddressMismatch, forwardAddr.String(), sdk.AccAddress(expectedAddr).String())
+		// error(...) keeps Go 1.27 vet happy: %w rejects a *errors.Error operand.
+		// Don't switch to Wrapf here, that changes the ABCI code of the tx result.
+		return nil, fmt.Errorf("%w: provided=%s derived=%s", error(types.ErrAddressMismatch), forwardAddr.String(), sdk.AccAddress(expectedAddr).String())
 	}
 
 	signerAddr, err := sdk.AccAddressFromBech32(msg.Signer)
@@ -105,7 +107,7 @@ func (m msgServer) Forward(goCtx context.Context, msg *types.MsgForward) (*types
 
 	messageID, err := m.forwardToken(ctx, forwardAddr, signerAddr, hypToken, balance, msg.DestDomain, destRecipient, msg.MaxIgpFee, customHookId, customHookMetadata)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s:%s (%s)", types.ErrForwardFailed, balance.Denom, balance.Amount.String(), err)
+		return nil, fmt.Errorf("%w: %s:%s (%s)", error(types.ErrForwardFailed), balance.Denom, balance.Amount.String(), err)
 	}
 
 	EmitTokenForwardedEvent(ctx, msg.ForwardAddr, msg.TokenId, balance.Denom, messageID.String(), balance.Amount)
@@ -150,7 +152,7 @@ func (m msgServer) forwardToken(
 			return util.HexAddress{}, fmt.Errorf("max_igp_fee denom mismatch: provided %s, required %s", maxIgpFee.Denom, quotedFee.Denom)
 		}
 		if maxIgpFee.Amount.LT(quotedFee.Amount) {
-			return util.HexAddress{}, fmt.Errorf("%w: provided %s, required %s", types.ErrInsufficientIgpFee, maxIgpFee, quotedFee)
+			return util.HexAddress{}, fmt.Errorf("%w: provided %s, required %s", error(types.ErrInsufficientIgpFee), maxIgpFee, quotedFee)
 		}
 	}
 

@@ -26,8 +26,8 @@ type UploadCodec struct {
 
 func NewUploadCodec(retain func() bool, release func()) *UploadCodec {
 	return &UploadCodec{
-		pooledCodec: pooledCodec{pool: mem.DefaultBufferPool()},
-		rows:        rowOwner{retain: retain, release: release},
+		pool: mem.DefaultBufferPool(),
+		rows: rowOwner{retain: retain, release: release},
 	}
 }
 

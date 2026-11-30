@@ -378,9 +378,9 @@ func (c *blockingCloseClient) Close() error {
 
 func TestClientCacheClose_WaitsForConcurrentClose(t *testing.T) {
 	client := &blockingCloseClient{
-		lifetimeClient: lifetimeClient{closed: make(chan struct{})},
-		started:        make(chan struct{}),
-		finish:         make(chan struct{}),
+		closed:  make(chan struct{}),
+		started: make(chan struct{}),
+		finish:  make(chan struct{}),
 	}
 	cache := grpc.NewClientCache(func(context.Context, *core.Validator) (grpc.Client, error) {
 		return client, nil
@@ -413,9 +413,9 @@ func TestClientCacheClose_WaitsForRetiredConnection(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			stale := &blockingCloseClient{
-				lifetimeClient: lifetimeClient{closed: make(chan struct{})},
-				started:        make(chan struct{}),
-				finish:         make(chan struct{}),
+				closed:  make(chan struct{}),
+				started: make(chan struct{}),
+				finish:  make(chan struct{}),
 			}
 			dials := 0
 			cache := grpc.NewClientCache(func(context.Context, *core.Validator) (grpc.Client, error) {
