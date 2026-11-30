@@ -12,11 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/celestiaorg/celestia-app/v12/fibre"
 	pebbledb "github.com/cockroachdb/pebble/v2"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -231,6 +233,79 @@ func TestStoreCmdsReportPackedMarkers(t *testing.T) {
 	require.Regexp(t, `(?m)^packed\s+20\s+.*/shard/`+commitment+`/02\s+`+packID+`\s*$`, output.String())
 	require.Contains(t, output.String(), "/shard/"+commitment+"/03")
 	require.NotContains(t, output.String(), "/shard/"+commitment+"/01")
+}
+
+func TestStoreDropMarkersRequiresYesToApply(t *testing.T) {
+	home := t.TempDir()
+	db, err := pebbledb.Open(home, &pebbledb.Options{})
+	require.NoError(t, err)
+	key := []byte("/shard/" + strings.Repeat("01", 32) + "/" + strings.Repeat("02", 32))
+	require.NoError(t, db.Set(key, []byte{1}, pebbledb.Sync))
+	require.NoError(t, db.Close())
+
+	for _, step := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--backend", "invalid"}, "Dry run: 1"},
+		{[]string{"--backend", "invalid", "--yes"}, "Dropped: 1"},
+		{[]string{"--backend", "invalid"}, "Dry run: 0"},
+	} {
+		cmd := newRootCmd()
+		cmd.PersistentPreRunE = func(*cobra.Command, []string) error { return errors.New("root setup must not run") }
+		cmd.PersistentPostRunE = func(*cobra.Command, []string) error { return errors.New("root teardown must not run") }
+		cmd.SetArgs(append([]string{"--home", home, "store", "drop-markers"}, step.args...))
+		var output bytes.Buffer
+		cmd.SetOut(&output)
+		require.NoError(t, cmd.ExecuteContext(t.Context()))
+		require.Contains(t, output.String(), step.want)
+	}
+}
+
+func TestStoreDropMarkersErrorReport(t *testing.T) {
+	closeErr := errors.New("closing marker cleanup store: I/O error")
+	for _, tt := range []struct {
+		name   string
+		apply  bool
+		report fibre.DropMarkersReport
+	}{
+		{
+			name:  "committed cleanup",
+			apply: true,
+			report: fibre.DropMarkersReport{
+				Markers:      1,
+				EmptiedPacks: []string{"pack-id"},
+			},
+		},
+		{name: "failed apply", apply: true},
+		{name: "failed preview", report: fibre.DropMarkersReport{Markers: 1}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := newStoreDropMarkersCmdWithDrop(func(context.Context, string, fibre.DropMarkersOptions, time.Time) (fibre.DropMarkersReport, error) {
+				return tt.report, closeErr
+			})
+			cmd.PersistentPreRunE = nil
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			cmd.Flags().String(flagHome, t.TempDir(), "")
+			args := []string{"--backend", "packed"}
+			if tt.apply {
+				args = append(args, "--yes")
+			}
+			cmd.SetArgs(args)
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			err := cmd.ExecuteContext(t.Context())
+			require.ErrorIs(t, err, closeErr)
+			if tt.apply && tt.report.Markers > 0 {
+				require.ErrorContains(t, err, "cleanup committed; closing marker cleanup store")
+				require.Contains(t, output.String(), "Dropped: 1 packed markers")
+				require.Contains(t, output.String(), "emptied pack ID: pack-id")
+			} else {
+				require.NotContains(t, err.Error(), "cleanup committed")
+				require.Empty(t, output.String())
+			}
+		})
+	}
 }
 
 func markerValue(backend byte, size uint64) []byte {
