@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"testing"
 	"time"
@@ -191,6 +192,120 @@ func TestDropStoreMarkersDoesNotEmptyPackWithUnindexedReference(t *testing.T) {
 	require.Zero(t, report.Markers)
 	require.Empty(t, report.EmptiedPacks)
 	checkDropRecords(t, path, true, marker, prune, packMetaKey(pack))
+}
+
+func TestDropStoreMarkersScanAndValueLimits(t *testing.T) {
+	const scanLimit = 250_000
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	c, hash := Commitment{1}, make([]byte, sha256.Size)
+	marker, prune, promise := shardKey(c, hash), pruneKey(now.Add(-time.Minute), c, hash), promiseKey(hash)
+	opts := DropMarkersOptions{Backend: "invalid", Apply: true}
+
+	for _, tt := range []struct {
+		name, prefix, want string
+		filler             int
+		extraValue         []byte
+	}{
+		{"prune scan", "/prune/", "/prune/ scan exceeds 250000 entries", scanLimit - 1, nil},
+		{"shard scan", "/shard/", "/shard/ scan exceeds 250000 entries", scanLimit - 1, nil},
+		{"marker value", "/shard/", "value exceeds 1024 bytes", 0, make([]byte, 1025)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := t.TempDir()
+			db, err := pebbledb.Open(path, &pebbledb.Options{})
+			require.NoError(t, err)
+			batch := db.NewBatch()
+			require.NoError(t, batch.Set(marker, make([]byte, 1024), nil))
+			require.NoError(t, batch.Set(prune, nil, nil))
+			require.NoError(t, batch.Set(promise, []byte{1}, nil))
+			for i := range tt.filler {
+				key := binary.BigEndian.AppendUint32([]byte(tt.prefix+"z"), uint32(i))
+				require.NoError(t, batch.Set(key, nil, nil))
+			}
+			extra := []byte(tt.prefix + "zz")
+			require.NoError(t, batch.Set(extra, tt.extraValue, nil))
+			require.NoError(t, batch.Commit(pebbledb.Sync))
+			require.NoError(t, batch.Close())
+			require.NoError(t, db.Close())
+
+			checkDropLimitLeavesStoreUnchanged(t, path, opts, now, tt.want)
+
+			db, err = pebbledb.Open(path, &pebbledb.Options{})
+			require.NoError(t, err)
+			require.NoError(t, db.Delete(extra, pebbledb.Sync))
+			require.NoError(t, db.Close())
+			report, err := DropStoreMarkers(t.Context(), path, opts, now)
+			require.NoError(t, err)
+			require.Equal(t, 1, report.Markers)
+			checkDropRecords(t, path, false, marker, prune, promise)
+		})
+	}
+}
+
+func TestDropStoreMarkersBatchLimit(t *testing.T) {
+	path := t.TempDir()
+	db, err := pebbledb.Open(path, &pebbledb.Options{})
+	require.NoError(t, err)
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	expiry := now.Add(-time.Minute)
+	var hash [sha256.Size]byte
+	batch := db.NewBatch()
+	// Three canonical deletions per marker exceed 32 MiB before either scan reaches its cap.
+	for i := range 100_000 {
+		binary.BigEndian.PutUint32(hash[:], uint32(i))
+		require.NoError(t, batch.Set(shardKey(Commitment{1}, hash[:]), []byte{1}, nil))
+		require.NoError(t, batch.Set(pruneKey(expiry, Commitment{1}, hash[:]), nil, nil))
+		require.NoError(t, batch.Set(promiseKey(hash[:]), []byte{1}, nil))
+	}
+	require.NoError(t, batch.Commit(pebbledb.Sync))
+	require.NoError(t, batch.Close())
+	require.NoError(t, db.Close())
+	checkDropLimitLeavesStoreUnchanged(t, path, DropMarkersOptions{Backend: "invalid", Apply: true}, now, "cleanup batch exceeds 33554432 bytes")
+}
+
+func TestStageDropRecordBatchBoundary(t *testing.T) {
+	const limit = 32 << 20
+	const recordOverhead = 11
+	var batch pebbledb.Batch
+	defer func() { require.NoError(t, batch.Close()) }()
+	key := []byte("key")
+	atLimit := limit - batch.Len() - len(key) - recordOverhead
+	value := make([]byte, atLimit+1)
+	require.ErrorContains(t, stageDropRecord(&batch, key, value), "cleanup batch exceeds 33554432 bytes")
+	require.Zero(t, batch.Count())
+	require.NoError(t, stageDropRecord(&batch, key, value[:atLimit]))
+	require.EqualValues(t, 1, batch.Count())
+}
+
+func checkDropLimitLeavesStoreUnchanged(t *testing.T, path string, opts DropMarkersOptions, now time.Time, want string) {
+	t.Helper()
+	before := dropStoreDigest(t, path)
+	report, err := DropStoreMarkers(t.Context(), path, opts, now)
+	require.ErrorContains(t, err, want)
+	require.Equal(t, DropMarkersReport{}, report)
+	require.Equal(t, before, dropStoreDigest(t, path))
+}
+
+func dropStoreDigest(t *testing.T, path string) []byte {
+	t.Helper()
+	db, err := pebbledb.Open(path, &pebbledb.Options{ReadOnly: true})
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close()) }()
+	iter, err := db.NewIter(nil)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, iter.Close()) }()
+	h := sha256.New()
+	var size [binary.MaxVarintLen64]byte
+	for iter.First(); iter.Valid(); iter.Next() {
+		value, err := iter.ValueAndErr()
+		require.NoError(t, err)
+		for _, data := range [][]byte{iter.Key(), value} {
+			h.Write(binary.AppendUvarint(size[:0], uint64(len(data))))
+			h.Write(data)
+		}
+	}
+	require.NoError(t, iter.Error())
+	return h.Sum(nil)
 }
 
 func checkDropRecords(t *testing.T, path string, present bool, keys ...[]byte) {
