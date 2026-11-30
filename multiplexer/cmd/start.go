@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"strings"
 
+	"cosmossdk.io/log"
 	"github.com/celestiaorg/celestia-app/v11/multiplexer/abci"
+	"github.com/celestiaorg/celestia-app/v11/multiplexer/appd"
 	"github.com/celestiaorg/celestia-app/v11/multiplexer/internal"
 	dbm "github.com/cometbft/cometbft-db"
 	cmtcfg "github.com/cometbft/cometbft/config"
@@ -31,6 +33,7 @@ func start(versions abci.Versions, svrCtx *server.Context, clientCtx client.Cont
 	}
 
 	svrCtx.Logger.Info("initializing multiplexer", "app_version", appVersion, "chain_id", chainID)
+	pruneStaleBinaries(versions, appVersion, svrCtx.Logger)
 
 	multiplexer, err := abci.NewMultiplexer(svrCtx, svrCfg, clientCtx, appCreator, versions, chainID, appVersion, startFlags)
 	if err != nil {
@@ -49,6 +52,20 @@ func start(versions abci.Versions, svrCtx *server.Context, clientCtx client.Cont
 	}
 
 	return nil
+}
+
+// pruneStaleBinaries removes extracted binaries the node no longer runs: those
+// no longer embedded and those used only by app versions below appVersion.
+// Lazy extraction recreates a removed binary if a rollback or passthrough
+// needs it.
+func pruneStaleBinaries(versions abci.Versions, appVersion uint64, logger log.Logger) {
+	removed, err := appd.PruneStaleBinaries(binariesToKeep(versions, appVersion))
+	if err != nil {
+		logger.Warn("failed to remove stale embedded binaries", "err", err)
+	}
+	for _, dir := range removed {
+		logger.Info("removed stale embedded binary", "dir", dir)
+	}
 }
 
 // getState opens the db and fetches the existing state.
@@ -117,4 +134,17 @@ func getAndValidateConfig(svrCtx *server.Context) (serverconfig.Config, error) {
 
 func openDBM(cfg *cmtcfg.Config) (dbm.DB, error) {
 	return dbm.NewDB("state", dbm.BackendType(cfg.DBBackend), cfg.DBDir())
+}
+
+// binariesToKeep returns the embedded binaries used by appVersion or a later
+// app version. A binary shared by several app versions is kept while any of
+// them is at or above appVersion.
+func binariesToKeep(versions abci.Versions, appVersion uint64) []string {
+	keep := make([]string, 0, len(versions))
+	for _, version := range versions {
+		if version.Appd != nil && version.AppVersion >= appVersion {
+			keep = append(keep, version.Appd.Version())
+		}
+	}
+	return keep
 }
