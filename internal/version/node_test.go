@@ -49,7 +49,7 @@ func TestReadConfig(t *testing.T) {
 			if tc.interval == "30s" {
 				require.Equal(t, 30*time.Second, cfg.interval)
 			} else {
-				require.Equal(t, time.Minute, cfg.interval)
+				require.Equal(t, time.Hour, cfg.interval)
 			}
 		})
 	}

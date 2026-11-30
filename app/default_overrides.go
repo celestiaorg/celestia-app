@@ -318,7 +318,7 @@ enable = true
 endpoint = ""
 
 # Check eligibility and report immediately after startup, then at this interval.
-interval = "1m"
+interval = "1h"
 `
 
 func DefaultAppConfig() *serverconfig.Config {

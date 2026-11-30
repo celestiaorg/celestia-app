@@ -537,7 +537,7 @@ func TestSyncAppConfigFile(t *testing.T) {
 	require.Empty(t, added)
 	sctx := startContext(t, home)
 	require.Empty(t, sctx.Viper.GetString("version-reporting.endpoint"))
-	require.Equal(t, "1m", sctx.Viper.GetString("version-reporting.interval"))
+	require.Equal(t, "1h", sctx.Viper.GetString("version-reporting.interval"))
 
 	t.Log("dry run reports an older app.toml's missing settings and writes nothing")
 	path := filepath.Join(t.TempDir(), "app.toml")

@@ -4,18 +4,19 @@
 //
 //	[version-reporting]
 //	endpoint = "https://collector.example.com"
-//	interval = "1m"
+//	interval = "1h"
 //
 // An empty endpoint disables reporting. The endpoint is a base URL; /v1/metrics
 // is appended while preserving any path prefix. The interval defaults to one
-// minute. Run celestia-appd config sync to add these settings to an existing file.
+// hour. Run celestia-appd config sync to add these settings to an existing file.
 //
 // Eligibility is checked at startup and on each interval using core's local
 // status. Reports are sent only when the node is caught up and its consensus
 // address has positive voting power in the active set. Membership changes take
 // effect without a restart. Collector failures do not stop the node; the next
-// interval retries. Reporting uses a private metrics provider, independent of
-// --otel-endpoint and telemetry.enabled.
+// interval retries. Reporting is independent of --otel-endpoint and
+// telemetry.enabled. It does not inherit OTEL exporter authentication headers,
+// TLS certificates, or resource attributes from the environment.
 //
 // Each report contains celestia_validator_build_info (value 1) and
 // celestia_validator_report_timestamp_seconds (report-generation Unix time).
