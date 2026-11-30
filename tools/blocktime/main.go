@@ -13,7 +13,8 @@ import (
 
 func main() {
 	if err := Run(); err != nil {
-		fmt.Printf("ERROR: %s\n", err.Error())
+		fmt.Fprintf(os.Stderr, "ERROR: %s\n", err)
+		os.Exit(1)
 	}
 }
 
@@ -21,6 +22,18 @@ func Run() error {
 	if len(os.Args) < 2 {
 		fmt.Printf("Usage: %s <node_rpc> [query_range]\n", os.Args[0])
 		return nil
+	}
+
+	queryRange := 100
+	if len(os.Args) == 3 {
+		var err error
+		queryRange, err = strconv.Atoi(os.Args[2])
+		if err != nil {
+			return fmt.Errorf("invalid query_range: %w", err)
+		}
+	}
+	if queryRange < 2 {
+		return fmt.Errorf("query_range must be at least 2, got %d", queryRange)
 	}
 
 	url := os.Args[1]
@@ -34,16 +47,12 @@ func Run() error {
 	}
 	fmt.Printf("Connected to %s\n", url)
 	lastHeight := resp.SyncInfo.LatestBlockHeight
-	chainID := resp.NodeInfo.Network
-	queryRange := 100
-	if len(os.Args) == 3 {
-		queryRange, err = strconv.Atoi(os.Args[2])
-		if err != nil {
-			return err
-		}
+	earliestHeight := max(resp.SyncInfo.EarliestBlockHeight, 1)
+	if lastHeight <= earliestHeight {
+		return fmt.Errorf("at least two blocks are required to calculate block time (earliest height: %d, latest height: %d)", resp.SyncInfo.EarliestBlockHeight, lastHeight)
 	}
-	blockTimes := make([]time.Time, 0, queryRange)
-	firstHeight := max(lastHeight-int64(queryRange)+1, 1)
+	firstHeight := max(lastHeight-int64(queryRange)+1, earliestHeight)
+	blockTimes := make([]time.Time, 0, lastHeight-firstHeight+1)
 	for height := firstHeight; height <= lastHeight; height++ {
 		resp, err := c.Commit(context.Background(), &height)
 		if err != nil {
@@ -61,7 +70,7 @@ Block Time (from %d to %d):
 	Max: %.2fs
 	Standard Deviation: %.3fs
 
-`, chainID,
+`, resp.NodeInfo.Network,
 		firstHeight,
 		lastHeight,
 		avgTime/1000,
