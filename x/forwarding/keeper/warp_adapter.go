@@ -67,3 +67,7 @@ func (a *WarpKeeperAdapter) HasEnrolledRouter(ctx context.Context, tokenId uint6
 func (a *WarpKeeperAdapter) GetEnrolledRouter(ctx context.Context, tokenId uint64, domain uint32) (warptypes.RemoteRouter, error) {
 	return a.keeper.EnrolledRouters.Get(ctx, collections.Join(tokenId, domain))
 }
+
+func (a *WarpKeeperAdapter) QuoteRemoteTransfer(ctx context.Context, request *warptypes.QueryQuoteRemoteTransferRequest) (*warptypes.QueryQuoteRemoteTransferResponse, error) {
+	return warpkeeper.NewQueryServerImpl(*a.keeper).QuoteRemoteTransfer(ctx, request)
+}
