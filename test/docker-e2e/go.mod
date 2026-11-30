@@ -1,6 +1,6 @@
 module celestiaorg/celestia-app/test/docker-e2e
 
-go 1.27.0
+go 1.26.11
 
 require (
 	cosmossdk.io/math v1.5.3
@@ -86,7 +86,7 @@ require (
 	github.com/celestiaorg/go-square/v2 v2.3.3 // indirect
 	github.com/celestiaorg/merkletree v0.0.0-20210714075610-a84dc3ddbbe4 // indirect
 	github.com/celestiaorg/nmt v0.24.5 // indirect
-	github.com/celestiaorg/rsmt2d v0.15.4 // indirect
+	github.com/celestiaorg/rsmt2d v0.15.5 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/chzyer/readline v1.5.1 // indirect

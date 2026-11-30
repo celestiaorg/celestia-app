@@ -65,11 +65,13 @@ type Validator struct {
 func NewDefaultValidator(name string) Validator {
 	r := mrand.New(mrand.NewSource(time.Now().UnixNano()))
 	return Validator{
-		Name:          name,
-		InitialTokens: DefaultInitialBalance,
-		Stake:         DefaultInitialBalance / 2, // save some tokens for fees
-		ConsensusKey:  GenerateEd25519(NewSeed(r)),
-		NetworkKey:    GenerateEd25519(NewSeed(r)),
+		KeyringAccount: KeyringAccount{
+			Name:          name,
+			InitialTokens: DefaultInitialBalance,
+		},
+		Stake:        DefaultInitialBalance / 2, // save some tokens for fees
+		ConsensusKey: GenerateEd25519(NewSeed(r)),
+		NetworkKey:   GenerateEd25519(NewSeed(r)),
 	}
 }
 

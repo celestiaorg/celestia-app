@@ -31,8 +31,10 @@ import (
 
 func testObjectStorageConfig() ObjectStorageConfig {
 	return ObjectStorageConfig{
-		Endpoint: "https://account.r2.cloudflarestorage.com",
-		Bucket:   "fibre-shards", Prefix: "fibre",
+		objectNamespace: objectNamespace{
+			Endpoint: "https://account.r2.cloudflarestorage.com",
+			Bucket:   "fibre-shards", Prefix: "fibre",
+		},
 		Region:         "auto",
 		RequestTimeout: defaultObjectRequestTimeout,
 	}
@@ -120,7 +122,7 @@ func TestObjectStorageEndpointHost(t *testing.T) {
 		{"https://%", ""},
 	} {
 		t.Run(tc.endpoint, func(t *testing.T) {
-			cfg := ObjectStorageConfig{Endpoint: tc.endpoint}
+			cfg := ObjectStorageConfig{objectNamespace: objectNamespace{Endpoint: tc.endpoint}}
 			require.Equal(t, tc.host, cfg.endpointHost())
 		})
 	}

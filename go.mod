@@ -1,6 +1,6 @@
 module github.com/celestiaorg/celestia-app/v12
 
-go 1.27.0
+go 1.26.11
 
 // Plain TCP listeners: MPTCP is unused and adds kernel attack surface.
 godebug multipathtcp=0
@@ -33,7 +33,7 @@ require (
 	github.com/celestiaorg/go-square/v3 v3.0.2
 	github.com/celestiaorg/go-square/v4 v4.3.1
 	github.com/celestiaorg/nmt v0.24.5
-	github.com/celestiaorg/rsmt2d v0.15.4
+	github.com/celestiaorg/rsmt2d v0.15.5
 	github.com/cockroachdb/pebble/v2 v2.1.7
 	github.com/cometbft/cometbft v1.0.1
 	github.com/cometbft/cometbft-db v1.0.4

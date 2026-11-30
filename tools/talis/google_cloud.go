@@ -76,8 +76,10 @@ func NewGCClient(cfg Config) (*GCClient, error) {
 	}
 
 	return &GCClient{
-		sshKey:  sshKey,
-		cfg:     cfg,
+		ClientInfo: ClientInfo{
+			sshKey: sshKey,
+			cfg:    cfg,
+		},
 		project: cfg.GoogleCloudProject,
 	}, nil
 }

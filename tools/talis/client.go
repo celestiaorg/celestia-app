@@ -69,8 +69,10 @@ func NewDOClient(cfg Config) (*DOClient, error) {
 	}
 
 	return &DOClient{
-		sshKey:   sshKey,
-		cfg:      cfg,
+		ClientInfo: ClientInfo{
+			sshKey: sshKey,
+			cfg:    cfg,
+		},
 		do:       client,
 		doSSHKey: key,
 	}, nil
