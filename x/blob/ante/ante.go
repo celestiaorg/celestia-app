@@ -22,10 +22,6 @@ func NewMinGasPFBDecorator() MinGasPFBDecorator {
 // if the transaction contains a MsgPayForBlobs and if so, checks that
 // the transaction has allocated enough gas.
 func (d MinGasPFBDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
-	if ctx.IsReCheckTx() {
-		return next(ctx, tx, simulate)
-	}
-
 	// Skip gas checks during genesis initialization
 	if ctx.BlockHeight() == 0 {
 		return next(ctx, tx, simulate)
