@@ -503,7 +503,6 @@ func newApp(
 	app.ForwardingKeeper = forwardingkeeper.NewKeeper(
 		app.BankKeeper,
 		forwardingkeeper.NewWarpKeeperAdapter(&app.WarpKeeper),
-		&app.HyperlaneKeeper,
 	)
 
 	app.ValAddrKeeper = valaddrkeeper.NewKeeper(
