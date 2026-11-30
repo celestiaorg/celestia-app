@@ -3,7 +3,6 @@ package ante_test
 import (
 	"testing"
 
-	storetypes "cosmossdk.io/store/types"
 	"github.com/celestiaorg/celestia-app/v12/app/ante"
 	"github.com/celestiaorg/celestia-app/v12/app/encoding"
 	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
@@ -50,8 +49,7 @@ func TestTxTimeoutHeightDecorator(t *testing.T) {
 			builder.SetTimeoutHeight(tc.timeoutHeight)
 
 			ctx := sdk.NewContext(nil, tmproto.Header{Height: lastCommittedHeight}, tc.isCheckTx, nil).
-				WithIsReCheckTx(tc.isReCheckTx).
-				WithGasMeter(storetypes.NewInfiniteGasMeter())
+				WithIsReCheckTx(tc.isReCheckTx)
 
 			nextCalled := false
 			next := func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) {
