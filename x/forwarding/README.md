@@ -142,7 +142,7 @@ The relayer (signer) pays these fees as part of `MsgForward`.
 
 1. Relayer queries `QuoteForwardingFee` to estimate the required IGP fee
 2. Relayer submits `MsgForward` with `max_igp_fee >= quoted fee`
-3. Module quotes actual fee via Hyperlane's `QuoteDispatch`
+3. Module quotes actual fee via Warp's `QuoteRemoteTransfer`
 4. IGP fee sent directly from relayer to `forwardAddr`
 5. Warp executes from `forwardAddr` (which pays the IGP fee)
 6. Any excess IGP fee is refunded from `forwardAddr` back to relayer
