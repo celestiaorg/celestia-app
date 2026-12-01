@@ -57,7 +57,7 @@ func FuzzForwardingAddressQueryMsgParity(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, recipient, hook, metadata, otherHook, otherMetadata string) {
 		s := newTestIGPSetup(t)
-		query := keeper.NewQueryServerImpl(keeper.NewKeeper(s.bankKeeper, s.warpKeeper, s.hyperlaneKeeper))
+		query := keeper.NewQueryServerImpl(keeper.NewKeeper(s.bankKeeper, s.warpKeeper))
 		forward := func(addr, hook, metadata string) error {
 			msg := types.NewMsgForward(s.signer.String(), addr, s.destDomain, recipient, s.tokenID,
 				sdk.NewCoin(appconsts.BondDenom, math.NewInt(100)))
@@ -154,9 +154,9 @@ func FuzzForwardIGPFee(f *testing.F) {
 		}
 		s.bankKeeper.Locked[fwd] = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, locked))
 		s.bankKeeper.Balances[signer] = sdk.NewCoins(sdk.NewCoin(feeDenom, signerBal))
-		s.hyperlaneKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(feeDenom, quoted))
+		s.warpKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(feeDenom, quoted))
 		if multiDenom {
-			s.hyperlaneKeeper.QuotedFee = s.hyperlaneKeeper.QuotedFee.Add(sdk.NewCoin("uthird", math.OneInt()))
+			s.warpKeeper.QuotedFee = s.warpKeeper.QuotedFee.Add(sdk.NewCoin("uthird", math.OneInt()))
 		}
 		spendable := math.MaxInt(deposit.Sub(locked), math.ZeroInt())
 		s.warpKeeper.OnTransfer = func(sender string, fee sdk.Coin) {
@@ -172,7 +172,7 @@ func FuzzForwardIGPFee(f *testing.F) {
 			}
 		}
 
-		query := keeper.NewQueryServerImpl(keeper.NewKeeper(s.bankKeeper, s.warpKeeper, s.hyperlaneKeeper))
+		query := keeper.NewQueryServerImpl(keeper.NewKeeper(s.bankKeeper, s.warpKeeper))
 		quote, err := query.QuoteForwardingFee(s.ctx, &types.QueryQuoteForwardingFeeRequest{DestDomain: s.destDomain, TokenId: s.tokenID})
 		switch {
 		case multiDenom:

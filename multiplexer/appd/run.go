@@ -316,6 +316,13 @@ func ensureBinaryDecompressed(version string, binary []byte) error {
 		return fmt.Errorf("failed to create staging directory: %w", err)
 	}
 	defer os.RemoveAll(stagingDirectory)
+	// Keep the staging directory open so its inode cannot be reused while
+	// publishStaging checks that the directory was not replaced.
+	staging, err := os.Open(stagingDirectory)
+	if err != nil {
+		return fmt.Errorf("failed to open staging directory: %w", err)
+	}
+	defer staging.Close()
 
 	// extract all files from the tar archive to the directory
 	tarReader := tar.NewReader(gzipReader)
@@ -370,7 +377,7 @@ func ensureBinaryDecompressed(version string, binary []byte) error {
 		}
 	}
 
-	if err := os.Rename(stagingDirectory, targetDirectory); err != nil {
+	if err := publishStaging(staging, targetDirectory); err != nil {
 		// Another instance sharing this node home may have published the same
 		// version first. Its directory is a complete extraction, so accept it
 		// rather than failing the caller.
@@ -381,6 +388,26 @@ func ensureBinaryDecompressed(version string, binary []byte) error {
 	}
 
 	return nil
+}
+
+// publishStaging renames the open staging directory to target, but only if its
+// path still names that directory. If the extraction was frozen long enough for
+// PruneStaleBinaries to remove it as abandoned, writing the next tar entry
+// recreates the directory without the earlier entries, and publishing it would
+// make a partial extraction look complete.
+func publishStaging(staging *os.File, target string) error {
+	opened, err := staging.Stat()
+	if err != nil {
+		return err
+	}
+	current, err := os.Stat(staging.Name())
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(opened, current) {
+		return fmt.Errorf("staging directory %s was replaced during extraction", staging.Name())
+	}
+	return os.Rename(staging.Name(), target)
 }
 
 // isBinaryDecompressed returns true if the binary for the given version
