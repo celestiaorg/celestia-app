@@ -70,7 +70,8 @@ func Listen(listenAddr string, maxConnections, maxConcurrentStreams int) (*Serve
 	}
 	// Cap total connections so a peer cannot dodge the per-connection stream cap
 	// by opening many connections.
-	listener = netutil.LimitListener(listener, maxConnections)
+	// The write deadline wraps the limiter so a stalled connection frees its slot.
+	listener = stallListener{Listener: netutil.LimitListener(listener, maxConnections)}
 	return &Server{listener: listener, maxConcurrentStreams: uint32(maxConcurrentStreams)}, nil
 }
 
