@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"crypto/tls"
 	"io"
 	"net"
 	"runtime"
@@ -9,8 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/celestiaorg/celestia-app/v11/fibre/internal/tlsid"
+	"github.com/celestiaorg/celestia-app/v11/fibre/validator"
 	"github.com/celestiaorg/celestia-app/v11/x/fibre/types"
-	"github.com/cometbft/cometbft/crypto/ed25519"
 	core "github.com/cometbft/cometbft/types"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/http2"
@@ -19,10 +21,17 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// stalledServer accepts one plaintext HTTP/2 connection, grants it the largest
+// staticHostRegistry resolves every validator to one address.
+type staticHostRegistry string
+
+func (r staticHostRegistry) GetHost(context.Context, *core.Validator) (validator.Host, error) {
+	return validator.Host(r), nil
+}
+
+// stalledServer accepts one TLS HTTP/2 connection, grants it the largest
 // flow-control windows, and stops reading once the first request starts,
 // closing stalled. The connection stays open and keeps sending PRIORITY frames.
-func stalledServer(t *testing.T) (lis net.Listener, stalled chan struct{}) {
+func stalledServer(t *testing.T, cert tls.Certificate) (lis net.Listener, stalled chan struct{}) {
 	t.Helper()
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -33,11 +42,16 @@ func stalledServer(t *testing.T) (lis net.Listener, stalled chan struct{}) {
 		_ = lis.Close()
 	})
 	go func() {
-		conn, err := lis.Accept()
+		raw, err := lis.Accept()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer raw.Close()
+		conn := tls.Server(raw, &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			NextProtos:   []string{"h2"},
+			MinVersion:   tls.VersionTLS13,
+		})
 		if stallAfterHeaders(conn) != nil {
 			return
 		}
@@ -97,15 +111,22 @@ func stallAfterHeaders(conn net.Conn) error {
 // must close the connection so they are released, even though the peer keeps
 // sending frames.
 func TestUploadCodecReleasesRowsAfterConnectionStalls(t *testing.T) {
-	defer func(d time.Duration) { writeStallTimeout = d }(writeStallTimeout)
+	// Registered first so it runs after the connections are gone.
+	orig := writeStallTimeout
+	t.Cleanup(func() { writeStallTimeout = orig })
 	writeStallTimeout = 200 * time.Millisecond
-	lis, stalled := stalledServer(t)
+	const chainID = "test-chain"
+	signer := core.NewMockPV()
+	cert, err := tlsid.BuildServerCert(signer, chainID)
+	require.NoError(t, err)
+	lis, stalled := stalledServer(t, cert)
 
 	// More than the loopback socket buffers hold, so the writer blocks.
 	const rowSize, rowCount = 1 << 20, 64
-	pub := ed25519.GenPrivKey().PubKey()
+	pub, err := signer.GetPubKey()
+	require.NoError(t, err)
 	val := &core.Validator{Address: pub.Address(), PubKey: pub}
-	newClient := DefaultNewClientFn(staticHostRegistry(lis.Addr().String()), func() string { return "test-chain" }, 2*rowSize*rowCount, nil)
+	newClient := DefaultNewClientFn(staticHostRegistry(lis.Addr().String()), func() string { return chainID }, 2*rowSize*rowCount, nil)
 	client, err := newClient(t.Context(), val)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })

@@ -92,6 +92,8 @@ func DefaultNewClientFn(hostReg validator.HostRegistry, chainID func() string, m
 		conn, err := grpclib.NewClient(host.String(),
 			grpclib.WithIdleTimeout(20*time.Second),
 			grpclib.WithTransportCredentials(credentials.NewTLS(tlsCfg)),
+			// Close connections whose peer stops reading; see stallConn.
+			grpclib.WithContextDialer(dialStallConn),
 			grpclib.WithStatsHandler(otelgrpc.NewClientHandler()),
 			grpclib.WithDefaultCallOptions(
 				grpclib.MaxCallRecvMsgSize(maxMsgSize),

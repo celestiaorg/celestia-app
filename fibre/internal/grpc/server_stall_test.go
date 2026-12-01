@@ -13,6 +13,9 @@ import (
 	"golang.org/x/net/http2/hpack"
 )
 
+// http2Preface is the HTTP/2 client connection preface (RFC 9113 §3.4).
+const http2Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
 // bigShardServer answers every DownloadShard with a shard larger than the
 // loopback socket buffers hold.
 type bigShardServer struct {
@@ -34,7 +37,9 @@ func (s *bigShardServer) DownloadShard(context.Context, *types.DownloadShardRequ
 // requestDownloadAndStall sends one DownloadShard request on a raw HTTP/2
 // connection that grants the largest windows, then never reads and keeps
 // sending PRIORITY frames, which need no reply, until done is closed.
-func requestDownloadAndStall(t *testing.T, conn net.Conn, done <-chan struct{}) {
+// It closes the returned channel once a write fails, which means the server
+// closed the connection.
+func requestDownloadAndStall(t *testing.T, conn net.Conn, done <-chan struct{}) <-chan struct{} {
 	t.Helper()
 	const maxWindow = 1<<31 - 1
 	_, err := conn.Write([]byte(http2Preface))
@@ -59,8 +64,9 @@ func requestDownloadAndStall(t *testing.T, conn net.Conn, done <-chan struct{}) 
 	// An empty request: uncompressed, zero length.
 	require.NoError(t, fr.WriteData(1, true, []byte{0, 0, 0, 0, 0}))
 
+	closed := make(chan struct{})
 	go func() {
-		tick := time.NewTicker(100 * time.Millisecond)
+		tick := time.NewTicker(20 * time.Millisecond)
 		defer tick.Stop()
 		for {
 			select {
@@ -68,11 +74,13 @@ func requestDownloadAndStall(t *testing.T, conn net.Conn, done <-chan struct{}) 
 				return
 			case <-tick.C:
 				if fr.WritePriority(1, http2.PriorityParam{Weight: 15}) != nil {
+					close(closed)
 					return
 				}
 			}
 		}
 	}()
+	return closed
 }
 
 // A downloader that stops reading blocks the server's writer, which keeps the
@@ -80,10 +88,12 @@ func requestDownloadAndStall(t *testing.T, conn net.Conn, done <-chan struct{}) 
 // admission. The write deadline must close the connection, even though the
 // peer keeps sending frames.
 func TestServerClosesConnectionWhoseReaderStalls(t *testing.T) {
-	defer func(d time.Duration) { writeStallTimeout = d }(writeStallTimeout)
+	// Registered first so it runs after the connections are gone.
+	orig := writeStallTimeout
+	t.Cleanup(func() { writeStallTimeout = orig })
 	writeStallTimeout = 200 * time.Millisecond
 
-	srv, err := Listen("127.0.0.1:0", 0, DefaultMaxConcurrentStreams, testAdmission)
+	srv, err := Listen("127.0.0.1:0", 1, DefaultMaxConcurrentStreams)
 	require.NoError(t, err)
 	service := &bigShardServer{served: make(chan struct{})}
 	srv.Register(service)
@@ -95,14 +105,16 @@ func TestServerClosesConnectionWhoseReaderStalls(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })
-	requestDownloadAndStall(t, conn, done)
+	closed := requestDownloadAndStall(t, conn, done)
 
 	select {
 	case <-service.served:
 	case <-time.After(5 * time.Second):
 		t.Fatal("request never reached the handler")
 	}
-	require.Eventually(t, func() bool {
-		return srv.Stats().OpenConns == 0
-	}, 5*time.Second, 20*time.Millisecond, "stalled connection still open")
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stalled connection still open")
+	}
 }
