@@ -88,6 +88,16 @@ func delegateToValidator(t *testing.T, cctx *testnode.Context, txClient *user.Tx
 	delegateRes, err := txClient.SubmitTx(cctx.GoContext(), []types.Msg{delegateMsg}, user.SetGasLimit(200_000))
 	require.NoError(t, err)
 	require.Equal(t, abci.CodeTypeOK, delegateRes.Code)
+	waitForAppCommit(t, cctx, delegateRes.Height)
+}
+
+// waitForAppCommit waits until the app has committed height. SubmitTx returns
+// once CometBFT stores the tx result, which happens before the app commits the
+// block, so a gRPC query made right after SubmitTx can still read the previous
+// state.
+func waitForAppCommit(t *testing.T, cctx *testnode.Context, height int64) {
+	_, err := cctx.WaitForHeight(height)
+	require.NoError(t, err)
 }
 
 func verifyDelegationExists(t *testing.T, cctx *testnode.Context, stakingClient stakingtypes.QueryClient, delegatorAddress, validatorAddress string, delegationAmount math.Int) {
@@ -128,6 +138,7 @@ func undelegate(t *testing.T, cctx *testnode.Context, txClient *user.TxClient, d
 	undelegateRes, err := txClient.SubmitTx(cctx.GoContext(), []types.Msg{undelegateMsg}, user.SetGasLimit(200_000))
 	require.NoError(t, err)
 	require.Equal(t, abci.CodeTypeOK, undelegateRes.Code)
+	waitForAppCommit(t, cctx, undelegateRes.Height)
 }
 
 func verifyDelegationDoesNotExist(t *testing.T, cctx *testnode.Context, stakingClient stakingtypes.QueryClient, delegatorAddress, validatorAddress string) {
