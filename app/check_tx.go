@@ -288,9 +288,9 @@ func cosignersFromSignatures(sigTx authsigning.SigVerifiableTx, sigs []signing.S
 		return nil, nil
 	}
 
-	// A cosigner may leave its pubkey out of the tx, so take the addresses
-	// from the signers. The ante handler checked that the tx has one signature
-	// per signer, in the order of the signers.
+	// Take the addresses from the signers, so this never reads a pubkey that
+	// may be nil. The ante handler checked that the tx has one signature per
+	// signer, in the order of the signers.
 	signers, err := sigTx.GetSigners()
 	if err != nil {
 		return nil, err
