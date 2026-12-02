@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   smoke:
-    runs-on: arc-runners
+    runs-on: k8s-runners
     timeout-minutes: 20
     steps:
       - name: Host
