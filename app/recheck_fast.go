@@ -8,6 +8,7 @@ import (
 	"cosmossdk.io/collections"
 	"cosmossdk.io/math"
 	storetypes "cosmossdk.io/store/types"
+	"github.com/celestiaorg/celestia-app/v12/app/ante"
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	fibrekeeper "github.com/celestiaorg/celestia-app/v12/x/fibre/keeper"
 	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
@@ -220,7 +221,9 @@ func (f *fastRecheck) recheck(tx []byte) (*abci.ResponseCheckTx, bool) {
 // replay applies rec's writes to ctx's state if the full ante would read the
 // same values, and returns the response that pass would give.
 func (f *fastRecheck) replay(ctx sdk.Context, rec *fastRecord) (*abci.ResponseCheckTx, bool) {
-	if rec.timeoutHeight > 0 && uint64(ctx.BlockHeight()) > rec.timeoutHeight {
+	// Same comparison as the TxTimeoutHeightDecorator makes on a recheck.
+	inclusionHeight := ante.EarliestInclusionHeight(ctx, false)
+	if rec.timeoutHeight > 0 && uint64(inclusionHeight) > rec.timeoutHeight {
 		return nil, false
 	}
 	ms := ctx.MultiStore()
