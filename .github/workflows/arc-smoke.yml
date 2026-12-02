@@ -1,0 +1,35 @@
+name: arc-smoke
+# Throwaway: inventory what the ARC runner image provides. Not for merge.
+on:
+  push:
+    branches: [sysrex/arc-smoke]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: arc-runners
+    timeout-minutes: 20
+    steps:
+      - name: Host
+        run: |
+          uname -a; cat /etc/os-release | head -3
+          echo "nproc=$(nproc)"; free -g; df -h / /home/runner 2>/dev/null
+          id; echo "HOME=$HOME"
+      - name: Tooling inventory
+        run: |
+          for t in make git go docker buf curl wget jq unzip tar gcc cc python3 node sudo; do
+            if command -v "$t" >/dev/null 2>&1; then echo "OK      $t: $(command -v $t)"; else echo "MISSING $t"; fi
+          done
+          docker info 2>&1 | head -5 || true
+          sudo -n true 2>&1 | head -1 || true
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e #v7.0.0
+        with:
+          go-version-file: "go.mod"
+      - name: go env and cache
+        run: go version && go env GOCACHE GOMODCACHE GOFLAGS
+      - name: Build (no make dependency)
+        run: go build ./...
