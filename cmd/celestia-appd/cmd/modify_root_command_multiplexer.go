@@ -5,12 +5,12 @@ package cmd
 import (
 	"fmt"
 
-	"github.com/celestiaorg/celestia-app/v11/app"
-	"github.com/celestiaorg/celestia-app/v11/internal/embedding"
-	"github.com/celestiaorg/celestia-app/v11/multiplexer/abci"
-	"github.com/celestiaorg/celestia-app/v11/multiplexer/appd"
-	multiplexer "github.com/celestiaorg/celestia-app/v11/multiplexer/cmd"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/app"
+	"github.com/celestiaorg/celestia-app/v12/internal/embedding"
+	"github.com/celestiaorg/celestia-app/v12/multiplexer/abci"
+	"github.com/celestiaorg/celestia-app/v12/multiplexer/appd"
+	multiplexer "github.com/celestiaorg/celestia-app/v12/multiplexer/cmd"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/server"
 	"github.com/spf13/cobra"
@@ -18,8 +18,8 @@ import (
 
 // v2UpgradeHeight is the block height at which the v2 upgrade occurred.
 // this can be overridden at build time using ldflags:
-// -ldflags="-X 'github.com/celestiaorg/celestia-app/v11/cmd/celestia-appd/cmd.v2UpgradeHeight=2585031'" for mocha
-// -ldflags="-X 'github.com/celestiaorg/celestia-app/v11/cmd/celestia-appd/cmd.v2UpgradeHeight=2371495'" for mainnet
+// -ldflags="-X 'github.com/celestiaorg/celestia-app/v12/cmd/celestia-appd/cmd.v2UpgradeHeight=2585031'" for mocha
+// -ldflags="-X 'github.com/celestiaorg/celestia-app/v12/cmd/celestia-appd/cmd.v2UpgradeHeight=2371495'" for mainnet
 var v2UpgradeHeight = ""
 
 var defaultArgs = []string{
@@ -43,7 +43,7 @@ var interBlockCacheOnArgs = append([]string{"--inter-block-cache=true"}, default
 // against every current start flag and embedded binary when either changes.
 func unsupportedFlags(appVersion uint64) map[string]struct{} {
 	result := map[string]struct{}{}
-	if appVersion <= 10 {
+	if appVersion <= 11 {
 		result[DynamicTimeoutCommitFlag] = struct{}{}
 	}
 	if appVersion <= 9 {
@@ -147,6 +147,16 @@ func modifyRootCommand(rootCommand *cobra.Command) {
 		panic(err)
 	}
 
+	v11Tag, v11CompressedBinary, err := embedding.CelestiaAppV11()
+	if err != nil {
+		panic(err)
+	}
+
+	appdV11, err := appd.New(v11Tag, v11CompressedBinary)
+	if err != nil {
+		panic(err)
+	}
+
 	v3Args := interBlockCacheOnArgs
 	if v2UpgradeHeight != "" && v2UpgradeHeight != "0" {
 		v3Args = append(v3Args, "--v2-upgrade-height="+v2UpgradeHeight)
@@ -217,6 +227,11 @@ func modifyRootCommand(rootCommand *cobra.Command) {
 			Appd:        appdV10,
 			ABCIVersion: abci.ABCIClientVersion2,
 			AppVersion:  10,
+			StartArgs:   defaultArgs,
+		}, abci.Version{
+			Appd:        appdV11,
+			ABCIVersion: abci.ABCIClientVersion2,
+			AppVersion:  11,
 			StartArgs:   defaultArgs,
 		})
 	if err != nil {

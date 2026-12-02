@@ -10,10 +10,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v11/app"
-	"github.com/celestiaorg/celestia-app/v11/app/encoding"
-	blobtypes "github.com/celestiaorg/celestia-app/v11/x/blob/types"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v12/app"
+	"github.com/celestiaorg/celestia-app/v12/app/encoding"
+	blobtypes "github.com/celestiaorg/celestia-app/v12/x/blob/types"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cometbft/cometbft/rpc/client/http"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -123,7 +123,8 @@ func fibreThroughputCmd() *cobra.Command {
 			fmt.Printf("Fetch concurrency: %d\n", concurrency)
 
 			encCfg := encoding.MakeConfig(app.ModuleEncodingRegisters...)
-			txDecoder := encCfg.TxConfig.TxDecoder()
+			// Read committed blocks with QueryTxConfig, so older txs still decode.
+			txDecoder := encCfg.QueryTxConfig.TxDecoder()
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -217,7 +218,7 @@ func fibreThroughputCmd() *cobra.Command {
 			}
 
 			// Per-PFF gas records accumulated across the whole run for the
-			// end-of-run summary. At the 200 PFF/block cap this is ~20k small
+			// end-of-run summary. At the 500 PFF/block cap this is ~50k small
 			// structs per 100 blocks, so keeping them all is cheap.
 			var allPFFGas []pffGasTrace
 

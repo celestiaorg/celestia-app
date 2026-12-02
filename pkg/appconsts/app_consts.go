@@ -8,7 +8,7 @@ import (
 
 const (
 	// Version is the current application version.
-	Version uint64 = 11
+	Version uint64 = 12
 	// SquareSizeUpperBound imposes an upper bound on the max effective square size.
 	SquareSizeUpperBound int = 512
 	// SubtreeRootThreshold works as a target upper bound for the number of subtree
@@ -32,7 +32,7 @@ const (
 	GasPerBlobByte       uint32 = 8
 	MaxTxSize            int    = 8_388_608 // 8 MiB in bytes
 	// MaxExpectedTimePerBlock is the IBC connection parameter that should be
-	// 3-5x the expected block time. From v11 the dynamic timeout commit floors
+	// 3-5x the expected block time. From v12 the dynamic timeout commit floors
 	// the block interval at 800ms, so this value is 4 seconds (5x).
 	MaxExpectedTimePerBlock = 4 * time.Second
 
@@ -87,11 +87,10 @@ const (
 	// single request keeps a query priced like any other message.
 	MaxModuleQuerySafeRequests = 1
 
-	// GasPerAdditionalSDKMessage is charged for every message a tx counts
-	// against MaxSDKMessages beyond the first, so taking the whole per-block
-	// budget costs at least ~6M gas. It is below the ~36k gas a MsgSend uses,
-	// so multi-message txs pay well under twice their execution cost.
-	GasPerAdditionalSDKMessage uint64 = 10_000
+	// GasPerAdditionalSDKMessage is charged per message a tx counts against MaxSDKMessages beyond
+	// the first, so filling the whole budget costs (MaxSDKMessages-1) × this. It is below the
+	// ~60k fixed cost of a separate tx, so batching messages stays cheaper than splitting them.
+	GasPerAdditionalSDKMessage uint64 = 20_000
 )
 
 // MinCommissionRate is 20%.

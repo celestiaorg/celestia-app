@@ -5,9 +5,9 @@ import (
 
 	errorsmod "cosmossdk.io/errors"
 	"cosmossdk.io/math"
-	"github.com/celestiaorg/celestia-app/v11/fibre"
-	"github.com/celestiaorg/celestia-app/v11/fibre/validator"
-	"github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v12/fibre"
+	"github.com/celestiaorg/celestia-app/v12/fibre/validator"
+	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
@@ -176,6 +176,7 @@ func (ms msgServer) PayForFibre(goCtx context.Context, msg *types.MsgPayForFibre
 	processedPayment := types.ProcessedPayment{
 		PaymentPromiseHash: promiseHash,
 		ProcessedAt:        ctx.BlockTime(),
+		CreationTimestamp:  msg.PaymentPromise.CreationTimestamp,
 	}
 	ms.SetProcessedPayment(ctx, processedPayment)
 
@@ -272,11 +273,12 @@ func (ms msgServer) PaymentPromiseTimeout(goCtx context.Context, msg *types.MsgP
 	processedPayment := types.ProcessedPayment{
 		PaymentPromiseHash: promiseHash,
 		ProcessedAt:        ctx.BlockTime(),
+		CreationTimestamp:  msg.PaymentPromise.CreationTimestamp,
 	}
 	ms.SetProcessedPayment(ctx, processedPayment)
 
 	// Emit event
-	event := types.NewEventPaymentPromiseTimeout(msg.Signer, escrowSigner, promiseHash)
+	event := types.NewEventPaymentPromiseTimeout(msg.Signer, escrowSigner, promiseHash, msg.PaymentPromise.CreationTimestamp)
 	if err := ctx.EventManager().EmitTypedEvent(event); err != nil {
 		return nil, err
 	}

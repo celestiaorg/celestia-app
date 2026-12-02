@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"text/template"
 
-	"github.com/celestiaorg/celestia-app/v11/app"
-	"github.com/celestiaorg/celestia-app/v11/fibre"
+	"github.com/celestiaorg/celestia-app/v12/app"
+	"github.com/celestiaorg/celestia-app/v12/fibre"
 	cmtcfg "github.com/cometbft/cometbft/config"
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	serverconfig "github.com/cosmos/cosmos-sdk/server/config"
@@ -130,7 +130,7 @@ func renderConsensusConfig() ([]byte, error) {
 // the start command uses for settings missing from the file, so adding a
 // setting does not change the node's effective configuration.
 func renderAppConfig() ([]byte, error) {
-	tmpl, err := template.New("app.toml").Parse(serverconfig.DefaultConfigTemplate)
+	tmpl, err := template.New("app.toml").Parse(app.AppConfigTemplate)
 	if err != nil {
 		return nil, err
 	}

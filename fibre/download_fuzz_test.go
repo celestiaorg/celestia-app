@@ -7,12 +7,11 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v11/fibre/internal/row"
-	"github.com/celestiaorg/celestia-app/v11/fibre/validator"
-	"github.com/celestiaorg/celestia-app/v11/pkg/rsema1d"
-	"github.com/celestiaorg/celestia-app/v11/pkg/rsema1d/rlc"
-	"github.com/celestiaorg/celestia-app/v11/test/util/fuzzutil"
-	"github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v12/fibre/validator"
+	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d"
+	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d/rlc"
+	"github.com/celestiaorg/celestia-app/v12/test/util/fuzzutil"
+	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	cmted25519 "github.com/cometbft/cometbft/crypto/ed25519"
 	core "github.com/cometbft/cometbft/types"
 	"github.com/stretchr/testify/require"
@@ -115,7 +114,6 @@ func FuzzDownload(f *testing.F) {
 			MaxDataSize:  testK*testRowSize - blobHeaderLen,
 			MaxRowSize:   testRowSize,
 			Coder:        coder,
-			DataPool:     row.NewPool(testRowSize, testK),
 		}
 		d, err := newDownload(blobCfg, id, selected)
 		require.NoError(t, err)

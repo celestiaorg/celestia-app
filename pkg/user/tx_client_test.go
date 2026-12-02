@@ -10,16 +10,16 @@ import (
 	"time"
 
 	sdkmath "cosmossdk.io/math"
-	"github.com/celestiaorg/celestia-app/v11/app/encoding"
-	"github.com/celestiaorg/celestia-app/v11/app/grpc/gasestimation"
-	"github.com/celestiaorg/celestia-app/v11/app/grpc/tx"
-	"github.com/celestiaorg/celestia-app/v11/app/params"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v11/pkg/user"
-	"github.com/celestiaorg/celestia-app/v11/pkg/user/utils"
-	"github.com/celestiaorg/celestia-app/v11/test/util/blobfactory"
-	"github.com/celestiaorg/celestia-app/v11/test/util/random"
-	"github.com/celestiaorg/celestia-app/v11/test/util/testnode"
+	"github.com/celestiaorg/celestia-app/v12/app/encoding"
+	"github.com/celestiaorg/celestia-app/v12/app/grpc/gasestimation"
+	"github.com/celestiaorg/celestia-app/v12/app/grpc/tx"
+	"github.com/celestiaorg/celestia-app/v12/app/params"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/pkg/user"
+	"github.com/celestiaorg/celestia-app/v12/pkg/user/utils"
+	"github.com/celestiaorg/celestia-app/v12/test/util/blobfactory"
+	"github.com/celestiaorg/celestia-app/v12/test/util/random"
+	"github.com/celestiaorg/celestia-app/v12/test/util/testnode"
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cometbft/cometbft/rpc/core"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -576,6 +576,43 @@ func TestBroadcastTx_NonSequenceGasEstimationError(t *testing.T) {
 	require.Error(t, err, "BroadcastTx must return an error when gas estimation fails with a non-sequence error")
 	require.Nil(t, resp)
 	require.Contains(t, err.Error(), "connection refused")
+}
+
+// TestBroadcastTx_ResignKeepsTimeoutHeight verifies that the tx re-signed after
+// a sequence mismatch keeps the timeout height the caller set, so it cannot be
+// included after that height.
+func TestBroadcastTx_ResignKeepsTimeoutHeight(t *testing.T) {
+	const timeoutHeight = 1234
+	var broadcasts [][]byte
+	handler := func(_ context.Context, req *sdktx.BroadcastTxRequest) (*sdktx.BroadcastTxResponse, error) {
+		broadcasts = append(broadcasts, req.TxBytes)
+		if len(broadcasts) == 1 {
+			return &sdktx.BroadcastTxResponse{TxResponse: &sdk.TxResponse{
+				Code:   sdkerrors.ErrWrongSequence.ABCICode(),
+				RawLog: "account sequence mismatch, expected 7, got 0: incorrect account sequence",
+			}}, nil
+		}
+		return &sdktx.BroadcastTxResponse{TxResponse: &sdk.TxResponse{TxHash: "resigned", Code: abci.CodeTypeOK}}, nil
+	}
+	mockTxClient, conns := setupTxClientWithMockServers(t, []BroadcastHandler{handler}, nil)
+	defer conns[0].Close()
+
+	msg := bank.NewMsgSend(
+		mockTxClient.DefaultAddress(),
+		mockTxClient.DefaultAddress(),
+		sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, sdkmath.NewInt(1))),
+	)
+	_, err := mockTxClient.BroadcastTx(context.Background(), []sdk.Msg{msg},
+		user.SetGasLimit(100_000), user.SetFee(1_000), user.SetTimeoutHeight(timeoutHeight))
+	require.NoError(t, err)
+	require.Len(t, broadcasts, 2)
+
+	resigned, err := mockTxClient.Signer().DecodeTx(broadcasts[1])
+	require.NoError(t, err)
+	sigs, err := resigned.GetSignaturesV2()
+	require.NoError(t, err)
+	require.Equal(t, uint64(7), sigs[0].Sequence)
+	require.Equal(t, uint64(timeoutHeight), resigned.GetTimeoutHeight())
 }
 
 func (suite *TxClientTestSuite) TestGasPriceAndUsageEstimation() {

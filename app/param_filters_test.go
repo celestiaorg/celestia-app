@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"cosmossdk.io/errors"
-	"github.com/celestiaorg/celestia-app/v11/app/params"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/app/params"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	coretypes "github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -79,7 +79,7 @@ func TestBankParamFilter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := bankParamFilter(tt.params)
+			err := bankParamFilter(sdk.Context{}, tt.params)
 			if tt.expectedErr == nil {
 				require.NoError(t, err)
 			} else {
@@ -137,7 +137,7 @@ func TestStakingParamFilter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := stakingParamFilter(tt.params)
+			err := stakingParamFilter(sdk.Context{}, tt.params)
 			if tt.expectedErr == nil {
 				require.NoError(t, err)
 			} else {
@@ -213,7 +213,7 @@ func TestConsensusParamFilter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := consensusParamFilter(tt.msg)
+			err := consensusParamFilter(sdk.Context{}, tt.msg)
 			if tt.expectedErr == nil {
 				require.NoError(t, err)
 			} else {

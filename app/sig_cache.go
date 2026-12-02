@@ -1,7 +1,7 @@
 package app
 
 import (
-	"github.com/celestiaorg/celestia-app/v11/pkg/sigcache"
+	"github.com/celestiaorg/celestia-app/v12/pkg/sigcache"
 	servertypes "github.com/cosmos/cosmos-sdk/server/types"
 	"github.com/spf13/cast"
 )
@@ -70,4 +70,10 @@ func NewSigCache(mempoolMaxTxs int) *sigcache.Cache {
 // can assert what a path did and did not verify.
 func (app *App) HasVerifiedSignature(key sigcache.Key) bool {
 	return app.sigCache.Has(key)
+}
+
+// VerifiedSignatureCount returns the number of entries in the signature cache,
+// so tests can assert that a rejected tx admitted none.
+func (app *App) VerifiedSignatureCount() int {
+	return app.sigCache.Len()
 }

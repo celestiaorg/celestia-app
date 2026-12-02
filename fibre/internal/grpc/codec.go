@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	"google.golang.org/grpc/encoding"
 	_ "google.golang.org/grpc/encoding/proto" // standard codec, used for non-gogoproto messages
 	"google.golang.org/grpc/mem"
@@ -64,7 +64,7 @@ func (c *pooledCodec) Name() string { return codecName }
 
 func (c *pooledCodec) Marshal(v any) (mem.BufferSlice, error) {
 	if req, ok := v.(*types.UploadShardRequest); ok {
-		return marshalUploadShardRequestScatter(req)
+		return marshalUploadShardRequestScatter(req, c.pool, nil)
 	}
 	if resp, ok := v.(*types.DownloadShardResponse); ok {
 		return marshalDownloadShardResponseScatter(resp), nil

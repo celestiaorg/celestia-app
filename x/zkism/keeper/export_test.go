@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
-	"github.com/celestiaorg/celestia-app/v11/x/zkism/types"
+	"github.com/celestiaorg/celestia-app/v12/x/zkism/types"
 )
 
 // GetMerkleTreeState is a test func used for getting the merkle tree state of an ISM.
@@ -47,4 +47,35 @@ func (k *Keeper) GetIsm(ctx context.Context, ismId util.HexAddress) (types.Inter
 // SetIsm is a test func used for setting an ISM in the isms store collection.
 func (k *Keeper) SetIsm(ctx context.Context, ismId util.HexAddress, ism types.InterchainSecurityModule) error {
 	return k.isms.Set(ctx, ismId.GetInternalId(), ism)
+}
+
+// Verifier is a test func used for looking up the cached verifier of a verifying key.
+func (k *Keeper) Verifier(vkey []byte) (*types.SP1Groth16Verifier, error) {
+	return k.verifier(vkey)
+}
+
+// VerifierCacheLen is a test func used for counting the cached verifiers.
+func (k *Keeper) VerifierCacheLen() int {
+	return k.verifiers.Len()
+}
+
+// RecordVerdict is a test func used for recording err as the only verdict, for these exact inputs.
+func (k *Keeper) RecordVerdict(vkey, programVk, proof, publicValues []byte, err error) {
+	verdicts := map[proofInputs]error{newProofInputs(vkey, programVk, proof, publicValues): err}
+	k.verdicts.Store(&verdicts)
+}
+
+// HasVerdict is a test func used for checking whether a verdict is recorded for these exact inputs.
+func (k *Keeper) HasVerdict(vkey, programVk, proof, publicValues []byte) bool {
+	verdicts := k.verdicts.Load()
+	if verdicts == nil {
+		return false
+	}
+	_, ok := (*verdicts)[newProofInputs(vkey, programVk, proof, publicValues)]
+	return ok
+}
+
+// VerifyProof is a test func used for verifying a proof the way the handlers do.
+func (k *Keeper) VerifyProof(v *types.SP1Groth16Verifier, vkey, proof, programVk, publicValues []byte) error {
+	return k.verifyProof(v, vkey, proof, programVk, publicValues)
 }

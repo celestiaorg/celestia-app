@@ -8,11 +8,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	minttypes "github.com/celestiaorg/celestia-app/v11/x/mint/types"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	minttypes "github.com/celestiaorg/celestia-app/v12/x/mint/types"
 	cryptoenc "github.com/cometbft/cometbft/crypto/encoding"
 	cmttypes "github.com/cometbft/cometbft/types"
 	"github.com/cosmos/cosmos-sdk/codec"
+	"github.com/cosmos/cosmos-sdk/x/authz"
 	genutiltypes "github.com/cosmos/cosmos-sdk/x/genutil/types"
 )
 
@@ -43,6 +45,9 @@ func NewCandidate(cdc codec.JSONCodec, exp *Export, opts Options) (*Genesis, err
 	if err := checkMintTime(cdc, &exp.Genesis, genesisTime); err != nil {
 		return nil, err
 	}
+	if err := checkAuthz(cdc, &exp.Genesis, genesisTime); err != nil {
+		return nil, err
+	}
 
 	chainID := opts.ChainID
 	if chainID == "" {
@@ -52,8 +57,9 @@ func NewCandidate(cdc codec.JSONCodec, exp *Export, opts Options) (*Genesis, err
 	if !utf8.ValidString(chainID) {
 		return nil, &CheckError{Step: stepOptions, Field: "chain-id", Want: "valid UTF-8", Got: chainID}
 	}
-	if len(chainID) > cmttypes.MaxChainIDLen || chainID == legacyMochaChainID {
-		return nil, &CheckError{Step: stepOptions, Field: "chain-id", Want: fmt.Sprintf("at most %d bytes and not %s", cmttypes.MaxChainIDLen, legacyMochaChainID), Got: chainID}
+	// Fibre payment promises carry the chain-id and must match it.
+	if len(chainID) > fibretypes.MaxChainIDSize || chainID == legacyMochaChainID {
+		return nil, &CheckError{Step: stepOptions, Field: "chain-id", Want: fmt.Sprintf("at most %d bytes and not %s", fibretypes.MaxChainIDSize, legacyMochaChainID), Got: chainID}
 	}
 	knownNetwork := slices.Contains(appconsts.PublicNetworks, chainID) || chainID == appconsts.CortoChainID
 	if knownNetwork && chainID != exp.ChainID {
@@ -116,6 +122,31 @@ func checkMintTime(cdc codec.JSONCodec, g *Genesis, genesisTime time.Time) error
 	}
 	if gs.GenesisTime.After(genesisTime) {
 		return &CheckError{Step: stepOptions, Module: minttypes.ModuleName, Field: "genesis_time", Want: "<= " + formatTime(genesisTime), Got: formatTime(*gs.GenesisTime)}
+	}
+	return nil
+}
+
+// checkAuthz rejects grants that authz InitGenesis fails on: one expiring exactly
+// at G, as it skips only grants expiring before G, an invalid address or a
+// missing authorization.
+func checkAuthz(cdc codec.JSONCodec, g *Genesis, genesisTime time.Time) error {
+	var gs authz.GenesisState
+	if err := decodeModule(cdc, g, authz.ModuleName, &gs); err != nil {
+		return err
+	}
+	for i, a := range gs.Authorization {
+		if a.Expiration != nil && a.Expiration.Equal(genesisTime) {
+			return &CheckError{Step: stepOptions, Module: authz.ModuleName, Field: fmt.Sprintf("authorization[%d].expiration", i), Want: "not genesis-time " + formatTime(genesisTime) + "; choose another genesis-time", Got: fmt.Sprintf("granter %s, grantee %s", a.Granter, a.Grantee)}
+		}
+		if _, err := decodeAddr(accCodec, nil, authz.ModuleName, "authorization", i, "granter", a.Granter); err != nil {
+			return err
+		}
+		if _, err := decodeAddr(accCodec, nil, authz.ModuleName, "authorization", i, "grantee", a.Grantee); err != nil {
+			return err
+		}
+		if _, err := (authz.Grant{Authorization: a.Authorization}).GetAuthorization(); err != nil {
+			return &CheckError{Step: stepRecords, Module: authz.ModuleName, Field: fmt.Sprintf("authorization[%d].authorization", i), Want: "an authorization", Got: err.Error()}
+		}
 	}
 	return nil
 }

@@ -7,7 +7,7 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
-	"github.com/celestiaorg/celestia-app/v11/x/zkism/types"
+	"github.com/celestiaorg/celestia-app/v12/x/zkism/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 )
@@ -87,13 +87,13 @@ func (m msgServer) UpdateInterchainSecurityModule(ctx context.Context, msg *type
 		return nil, errorsmod.Wrapf(types.ErrAlreadyUpdatedInBlock, "state updated at height %d", height)
 	}
 
-	verifier, err := types.NewSP1Groth16Verifier(ism.Groth16Vkey)
+	verifier, err := m.verifier(ism.Groth16Vkey)
 	if err != nil {
 		return nil, err
 	}
 
 	sdk.UnwrapSDKContext(ctx).GasMeter().ConsumeGas(types.DefaultProofVerifyCostGroth16, "groth16 verify")
-	if err := verifier.VerifyProof(msg.Proof, ism.StateTransitionVkey, msg.PublicValues); err != nil {
+	if err := m.verifyProof(verifier, ism.Groth16Vkey, msg.Proof, ism.StateTransitionVkey, msg.PublicValues); err != nil {
 		return nil, err
 	}
 
@@ -172,13 +172,13 @@ func (m msgServer) SubmitMessages(ctx context.Context, msg *types.MsgSubmitMessa
 		return nil, errorsmod.Wrapf(types.ErrInvalidMerkleTreeAddress, "expected %x, got %x", ism.MerkleTreeAddress, publicValues.MerkleTreeAddress)
 	}
 
-	verifier, err := types.NewSP1Groth16Verifier(ism.Groth16Vkey)
+	verifier, err := m.verifier(ism.Groth16Vkey)
 	if err != nil {
 		return nil, err
 	}
 
 	sdk.UnwrapSDKContext(ctx).GasMeter().ConsumeGas(types.DefaultProofVerifyCostGroth16, "groth16 verify")
-	if err := verifier.VerifyProof(msg.Proof, ism.StateMembershipVkey, msg.PublicValues); err != nil {
+	if err := m.verifyProof(verifier, ism.Groth16Vkey, msg.Proof, ism.StateMembershipVkey, msg.PublicValues); err != nil {
 		return nil, err
 	}
 

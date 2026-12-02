@@ -3,10 +3,10 @@ package app
 import (
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v11/app/encoding"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v11/test/util/fuzzutil"
-	zkismtypes "github.com/celestiaorg/celestia-app/v11/x/zkism/types"
+	"github.com/celestiaorg/celestia-app/v12/app/encoding"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/test/util/fuzzutil"
+	zkismtypes "github.com/celestiaorg/celestia-app/v12/x/zkism/types"
 	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -239,11 +239,10 @@ func fuzzCountTxMsgs(t *testing.T, config encoding.Config, script, payload []byt
 		wantZK += z
 	}
 
-	ck := fakeChannelKeeper{encoding: enc}
-	if got := countExecutableMsgs(sdk.Context{}, ck, msgs); got <= appconsts.MaxSDKMessages {
+	if got := countExecutableMsgs(msgs); got <= appconsts.MaxSDKMessages {
 		require.GreaterOrEqual(t, got, wantMsgs, "message count undercounts execution")
 	}
-	if got := countZKProofMsgs(sdk.Context{}, ck, msgs); got <= appconsts.MaxZKProofMessages {
+	if got := countZKProofMsgs(msgs); got <= appconsts.MaxZKProofMessages {
 		require.GreaterOrEqual(t, got, wantZK, "ZK proof count undercounts execution")
 	}
 	return wantMsgs

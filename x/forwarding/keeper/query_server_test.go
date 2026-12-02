@@ -2,15 +2,16 @@ package keeper_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"cosmossdk.io/math"
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
 	warptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v11/x/forwarding/keeper"
-	"github.com/celestiaorg/celestia-app/v11/x/forwarding/types"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/x/forwarding/keeper"
+	"github.com/celestiaorg/celestia-app/v12/x/forwarding/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -74,7 +75,6 @@ func TestQueryDeriveForwardingAddressRequiresKnownTokenRoute(t *testing.T) {
 	ctx := createTestContext()
 	bankKeeper := NewMockBankKeeper()
 	warpKeeper := NewMockWarpKeeper()
-	hyperlaneKeeper := NewMockHyperlaneKeeper()
 
 	token := createTestHypToken(1, appconsts.BondDenom, warptypes.HYP_TOKEN_TYPE_COLLATERAL)
 	warpKeeper.Tokens = append(warpKeeper.Tokens, token)
@@ -82,7 +82,7 @@ func TestQueryDeriveForwardingAddressRequiresKnownTokenRoute(t *testing.T) {
 		42161: {Gas: math.NewInt(200000)},
 	}
 
-	queryServer := keeper.NewQueryServerImpl(keeper.NewKeeper(bankKeeper, warpKeeper, hyperlaneKeeper))
+	queryServer := keeper.NewQueryServerImpl(keeper.NewKeeper(bankKeeper, warpKeeper))
 
 	resp, err := queryServer.DeriveForwardingAddress(ctx, &types.QueryDeriveForwardingAddressRequest{
 		DestDomain:    42161,
@@ -115,7 +115,6 @@ func TestQueryDeriveForwardingAddressBindsCustomHook(t *testing.T) {
 	ctx := createTestContext()
 	bankKeeper := NewMockBankKeeper()
 	warpKeeper := NewMockWarpKeeper()
-	hyperlaneKeeper := NewMockHyperlaneKeeper()
 
 	token := createTestHypToken(1, appconsts.BondDenom, warptypes.HYP_TOKEN_TYPE_COLLATERAL)
 	warpKeeper.Tokens = append(warpKeeper.Tokens, token)
@@ -123,7 +122,7 @@ func TestQueryDeriveForwardingAddressBindsCustomHook(t *testing.T) {
 		42161: {Gas: math.NewInt(200000)},
 	}
 
-	queryServer := keeper.NewQueryServerImpl(keeper.NewKeeper(bankKeeper, warpKeeper, hyperlaneKeeper))
+	queryServer := keeper.NewQueryServerImpl(keeper.NewKeeper(bankKeeper, warpKeeper))
 	recipient := "0x000000000000000000000000deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 
 	base, err := queryServer.DeriveForwardingAddress(ctx, &types.QueryDeriveForwardingAddressRequest{
@@ -185,8 +184,7 @@ func TestQueryQuoteForwardingFeeRequiresExplicitToken(t *testing.T) {
 	ctx := createTestContext()
 	bankKeeper := NewMockBankKeeper()
 	warpKeeper := NewMockWarpKeeper()
-	hyperlaneKeeper := NewMockHyperlaneKeeper()
-	hyperlaneKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(77)))
+	warpKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(77)))
 
 	token := createTestHypToken(2, "uusdc", warptypes.HYP_TOKEN_TYPE_SYNTHETIC)
 	warpKeeper.Tokens = append(warpKeeper.Tokens, token)
@@ -194,7 +192,7 @@ func TestQueryQuoteForwardingFeeRequiresExplicitToken(t *testing.T) {
 		999: {Gas: math.NewInt(250000)},
 	}
 
-	queryServer := keeper.NewQueryServerImpl(keeper.NewKeeper(bankKeeper, warpKeeper, hyperlaneKeeper))
+	queryServer := keeper.NewQueryServerImpl(keeper.NewKeeper(bankKeeper, warpKeeper))
 
 	resp, err := queryServer.QuoteForwardingFee(ctx, &types.QueryQuoteForwardingFeeRequest{
 		DestDomain: 999,
@@ -228,8 +226,7 @@ func TestQueryQuoteForwardingFeeRoutesCustomHook(t *testing.T) {
 	ctx := createTestContext()
 	bankKeeper := NewMockBankKeeper()
 	warpKeeper := NewMockWarpKeeper()
-	hyperlaneKeeper := NewMockHyperlaneKeeper()
-	hyperlaneKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(55)))
+	warpKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(55)))
 
 	token := createTestHypToken(3, appconsts.BondDenom, warptypes.HYP_TOKEN_TYPE_COLLATERAL)
 	warpKeeper.Tokens = append(warpKeeper.Tokens, token)
@@ -237,7 +234,7 @@ func TestQueryQuoteForwardingFeeRoutesCustomHook(t *testing.T) {
 		888: {Gas: math.NewInt(123456)},
 	}
 
-	queryServer := keeper.NewQueryServerImpl(keeper.NewKeeper(bankKeeper, warpKeeper, hyperlaneKeeper))
+	queryServer := keeper.NewQueryServerImpl(keeper.NewKeeper(bankKeeper, warpKeeper))
 
 	customHook := "0x000000000000000000000000000000000000000000000000000000000000abcd"
 	expected, err := util.DecodeHexAddress(customHook)
@@ -254,10 +251,10 @@ func TestQueryQuoteForwardingFeeRoutesCustomHook(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "55", resp.Fee.Amount.String())
-	require.Equal(t, expected, hyperlaneKeeper.CapturedHook, "quote must route through the custom hook")
+	require.Equal(t, expected.String(), warpKeeper.CapturedQuote.CustomHookId, "quote must route through the custom hook")
 	expectedMeta, err := util.DecodeEthHex("0xabcdef")
 	require.NoError(t, err)
-	require.Equal(t, expectedMeta, hyperlaneKeeper.CapturedQuoteMeta, "quote must use the custom hook metadata")
+	require.Equal(t, util.EncodeEthHex(expectedMeta), warpKeeper.CapturedQuote.CustomHookMetadata, "quote must use the custom hook metadata")
 
 	// Invalid custom_hook_metadata => InvalidArgument.
 	_, err = queryServer.QuoteForwardingFee(ctx, &types.QueryQuoteForwardingFeeRequest{
@@ -274,7 +271,7 @@ func TestQueryQuoteForwardingFeeRoutesCustomHook(t *testing.T) {
 		TokenId:    token.Id.String(),
 	})
 	require.NoError(t, err)
-	require.Equal(t, util.NewZeroAddress(), hyperlaneKeeper.CapturedHook, "empty custom_hook_id must quote the default hook")
+	require.Equal(t, util.NewZeroAddress().String(), warpKeeper.CapturedQuote.CustomHookId, "empty custom_hook_id must quote the default hook")
 
 	// Invalid custom_hook_id => InvalidArgument.
 	_, err = queryServer.QuoteForwardingFee(ctx, &types.QueryQuoteForwardingFeeRequest{
@@ -284,4 +281,41 @@ func TestQueryQuoteForwardingFeeRoutesCustomHook(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
+func TestQuoteIgpFeeForTokenWarpResponse(t *testing.T) {
+	quoteErr := errors.New("hook quote failed")
+	for _, tc := range []struct {
+		name      string
+		coins     sdk.Coins
+		quoteErr  error
+		want      sdk.Coin
+		errorText string
+	}{
+		{name: "empty", want: sdk.NewInt64Coin(appconsts.BondDenom, 0)},
+		{name: "single denom", coins: sdk.NewCoins(sdk.NewInt64Coin("uusdc", 77)), want: sdk.NewInt64Coin("uusdc", 77)},
+		{name: "multiple denoms", coins: sdk.NewCoins(sdk.NewInt64Coin("uusdc", 1), sdk.NewInt64Coin(appconsts.BondDenom, 2)), errorText: "multi-denom"},
+		{name: "quote error", quoteErr: quoteErr, errorText: "hook quote failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			warp := NewMockWarpKeeper()
+			warp.QuotedFee, warp.QuoteErr = tc.coins, tc.quoteErr
+			k := keeper.NewKeeper(NewMockBankKeeper(), warp)
+			token := createTestHypToken(3, appconsts.BondDenom, warptypes.HYP_TOKEN_TYPE_COLLATERAL)
+			fee, err := k.QuoteIgpFeeForToken(createTestContext(), token, ^uint32(0), nil, []byte{0, 255})
+			if tc.errorText != "" {
+				require.ErrorContains(t, err, tc.errorText)
+				if tc.quoteErr != nil {
+					require.ErrorIs(t, err, tc.quoteErr)
+				}
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, tc.want, fee)
+			}
+			require.Equal(t, &warptypes.QueryQuoteRemoteTransferRequest{
+				Id: token.Id.String(), DestinationDomain: "4294967295",
+				CustomHookId: util.NewZeroAddress().String(), CustomHookMetadata: "0x00ff",
+			}, warp.CapturedQuote)
+		})
+	}
 }

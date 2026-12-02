@@ -1,12 +1,12 @@
 package keeper
 
 import (
-	"github.com/celestiaorg/celestia-app/v11/x/blob/types"
+	"github.com/celestiaorg/celestia-app/v12/x/blob/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
 // GetParams gets all parameters as types.Params. InitGenesis, the blob 2 -> 3
-// migration and the v11 upgrade (Migrator.EnsureParams) guarantee that the
+// migration and the v12 upgrade (Migrator.EnsureParams) guarantee that the
 // store has them.
 func (k Keeper) GetParams(ctx sdk.Context) types.Params {
 	store := ctx.KVStore(k.storeKey)

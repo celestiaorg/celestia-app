@@ -11,11 +11,11 @@ import (
 	"testing"
 
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
-	"github.com/celestiaorg/celestia-app/v11/app"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	testutil "github.com/celestiaorg/celestia-app/v11/test/util"
-	"github.com/celestiaorg/celestia-app/v11/x/zkism/keeper"
-	"github.com/celestiaorg/celestia-app/v11/x/zkism/types"
+	"github.com/celestiaorg/celestia-app/v12/app"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
+	"github.com/celestiaorg/celestia-app/v12/x/zkism/keeper"
+	"github.com/celestiaorg/celestia-app/v12/x/zkism/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	"github.com/cometbft/cometbft/proto/tendermint/version"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -34,6 +34,7 @@ type KeeperTestSuite struct {
 	suite.Suite
 
 	ctx         sdk.Context
+	app         *app.App
 	zkISMKeeper *keeper.Keeper
 }
 
@@ -45,6 +46,7 @@ func (suite *KeeperTestSuite) SetupTest() {
 	testApp, _ := testutil.SetupTestAppWithGenesisValSet(app.DefaultConsensusParams())
 	// Block heights start at 1, so height 0 keeps its meaning of "no proof accepted yet".
 	suite.ctx = testApp.NewUncachedContext(false, cmtproto.Header{Height: 1, Version: version.Consensus{App: appconsts.Version}})
+	suite.app = testApp
 	suite.zkISMKeeper = testApp.IsmKeeper
 }
 

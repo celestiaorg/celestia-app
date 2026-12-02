@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v11/app"
-	"github.com/celestiaorg/celestia-app/v11/fibre"
+	"github.com/celestiaorg/celestia-app/v12/app"
+	"github.com/celestiaorg/celestia-app/v12/fibre"
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/server"
 	serverconfig "github.com/cosmos/cosmos-sdk/server/config"
@@ -227,7 +227,7 @@ func TestSyncConfigDoesNotPersistFlagsOrEnvironment(t *testing.T) {
 				require.NoError(t, cmd.Flags().Set("rpc.max_concurrent_heavy_requests", "88"))
 				want = 88
 			}
-			sctx, err := server.InterceptConfigsAndCreateContext(cmd, "", app.DefaultAppConfig(), app.DefaultConsensusConfig())
+			sctx, err := server.InterceptConfigsAndCreateContext(cmd, app.AppConfigTemplate, app.DefaultAppConfig(), app.DefaultConsensusConfig())
 			require.NoError(t, err)
 			require.Equal(t, want, sctx.Config.RPC.MaxConcurrentHeavyRequests)
 			appPath := filepath.Join(home, "config", "app.toml")
@@ -530,11 +530,14 @@ func TestSyncAppConfigFile(t *testing.T) {
 	home := t.TempDir()
 	cmd := &cobra.Command{}
 	cmd.Flags().String("home", home, "")
-	_, err = server.InterceptConfigsAndCreateContext(cmd, serverconfig.DefaultConfigTemplate, app.DefaultAppConfig(), app.DefaultConsensusConfig())
+	_, err = server.InterceptConfigsAndCreateContext(cmd, app.AppConfigTemplate, app.DefaultAppConfig(), app.DefaultConsensusConfig())
 	require.NoError(t, err)
 	added, _, err := syncConfigFile(filepath.Join(home, "config", "app.toml"), reference, false)
 	require.NoError(t, err)
 	require.Empty(t, added)
+	sctx := startContext(t, home)
+	require.Empty(t, sctx.Viper.GetString("version-reporting.endpoint"))
+	require.Equal(t, "1h", sctx.Viper.GetString("version-reporting.interval"))
 
 	t.Log("dry run reports an older app.toml's missing settings and writes nothing")
 	path := filepath.Join(t.TempDir(), "app.toml")
@@ -543,6 +546,8 @@ func TestSyncAppConfigFile(t *testing.T) {
 	added, backup, err := syncConfigFile(path, reference, true)
 	require.NoError(t, err)
 	require.Contains(t, added, "streaming.abci.keys")
+	require.Contains(t, added, "version-reporting.endpoint")
+	require.Contains(t, added, "version-reporting.interval")
 	require.Empty(t, backup)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)

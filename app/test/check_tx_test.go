@@ -8,20 +8,20 @@ import (
 
 	sdkmath "cosmossdk.io/math"
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
-	"github.com/celestiaorg/celestia-app/v11/app"
-	"github.com/celestiaorg/celestia-app/v11/app/encoding"
-	apperr "github.com/celestiaorg/celestia-app/v11/app/errors"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v11/pkg/user"
-	testutil "github.com/celestiaorg/celestia-app/v11/test/util"
-	"github.com/celestiaorg/celestia-app/v11/test/util/blobfactory"
-	"github.com/celestiaorg/celestia-app/v11/test/util/random"
-	"github.com/celestiaorg/celestia-app/v11/test/util/testfactory"
-	"github.com/celestiaorg/celestia-app/v11/test/util/testnode"
-	blobtypes "github.com/celestiaorg/celestia-app/v11/x/blob/types"
-	fibrekeeper "github.com/celestiaorg/celestia-app/v11/x/fibre/keeper"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
-	zkismtypes "github.com/celestiaorg/celestia-app/v11/x/zkism/types"
+	"github.com/celestiaorg/celestia-app/v12/app"
+	"github.com/celestiaorg/celestia-app/v12/app/encoding"
+	apperr "github.com/celestiaorg/celestia-app/v12/app/errors"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/pkg/user"
+	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
+	"github.com/celestiaorg/celestia-app/v12/test/util/blobfactory"
+	"github.com/celestiaorg/celestia-app/v12/test/util/random"
+	"github.com/celestiaorg/celestia-app/v12/test/util/testfactory"
+	"github.com/celestiaorg/celestia-app/v12/test/util/testnode"
+	blobtypes "github.com/celestiaorg/celestia-app/v12/x/blob/types"
+	fibrekeeper "github.com/celestiaorg/celestia-app/v12/x/fibre/keeper"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	zkismtypes "github.com/celestiaorg/celestia-app/v12/x/zkism/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	"github.com/celestiaorg/go-square/v4/tx"
 	abci "github.com/cometbft/cometbft/abci/types"
@@ -1015,6 +1015,74 @@ func TestCheckTxPayForFibreVerifiesSignaturesOnlyAfterAdmission(t *testing.T) {
 				"a rejected tx must not have its certificate verified")
 			require.False(t, testApp.HasVerifiedSignature(decoded.PromiseKey),
 				"a rejected tx must not have its promise signature verified")
+		})
+	}
+}
+
+// TestCheckTxRejectedTxAdmitsNoSignatureCacheEntry checks that a tx whose own
+// signature verifies but which a later ante decorator rejects leaves no entry
+// in the signature cache.
+func TestCheckTxRejectedTxAdmitsNoSignatureCacheEntry(t *testing.T) {
+	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
+	accounts := testfactory.GenerateAccounts(3)
+	testApp, kr := testutil.SetupTestAppWithGenesisValSet(app.DefaultConsensusParams(), accounts...)
+	commitBlock(t, testApp)
+	infos := queryAccountInfo(testApp, accounts, kr)
+	newSigner := newSignerFactory(t, kr, enc.TxConfig, accounts, infos)
+	for _, account := range accounts {
+		seedFibreEscrow(t, testApp, testfactory.GetAddress(kr, account), 1_000_000)
+	}
+
+	namespace, err := share.NewV0Namespace(bytes.Repeat([]byte{1}, share.NamespaceVersionZeroIDSize))
+	require.NoError(t, err)
+
+	tests := map[string]struct {
+		txBytes   func(t *testing.T) []byte
+		wantLog   string
+		wantAdmit bool
+	}{
+		"PayForFibre with a forged certificate": {
+			txBytes: func(t *testing.T) []byte {
+				return newSignedPayForFibreTx(t, newSigner(0), accounts[0], false)
+			},
+			wantLog: "validator signature validation failed",
+		},
+		"PayForBlobs below MinGasPFB": {
+			txBytes: func(t *testing.T) []byte {
+				blobs := blobfactory.ManyBlobs(random.New(), []share.Namespace{namespace}, []int{100_000})
+				txBytes, _, err := newSigner(1).CreatePayForBlobs(accounts[1], blobs,
+					user.SetGasLimit(100_000), user.SetFee(4_000))
+				require.NoError(t, err)
+				return txBytes
+			},
+			wantLog: "not enough gas to pay for blobs",
+		},
+		// The control: an admitted tx does populate the cache.
+		"admitted PayForFibre": {
+			txBytes: func(t *testing.T) []byte {
+				return newSignedPayForFibreTx(t, newSigner(2), accounts[2], true)
+			},
+			wantAdmit: true,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			txBytes := tc.txBytes(t)
+			before := testApp.VerifiedSignatureCount()
+
+			resp, err := testApp.CheckTx(&abci.RequestCheckTx{Tx: txBytes, Type: abci.CheckTxType_New})
+			require.NoError(t, err)
+			if tc.wantAdmit {
+				require.Equal(t, abci.CodeTypeOK, resp.Code, resp.Log)
+				require.Greater(t, testApp.VerifiedSignatureCount(), before)
+				return
+			}
+
+			require.NotEqual(t, abci.CodeTypeOK, resp.Code)
+			require.Contains(t, resp.Log, tc.wantLog)
+			require.Equal(t, before, testApp.VerifiedSignatureCount(),
+				"a tx rejected by the ante chain must not admit a signature cache entry")
 		})
 	}
 }

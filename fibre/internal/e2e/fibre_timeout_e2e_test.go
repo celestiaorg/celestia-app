@@ -7,13 +7,13 @@ import (
 	"time"
 
 	sdkmath "cosmossdk.io/math"
-	"github.com/celestiaorg/celestia-app/v11/app"
-	"github.com/celestiaorg/celestia-app/v11/app/encoding"
-	"github.com/celestiaorg/celestia-app/v11/fibre"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v11/pkg/user"
-	"github.com/celestiaorg/celestia-app/v11/test/util/testnode"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v12/app"
+	"github.com/celestiaorg/celestia-app/v12/app/encoding"
+	"github.com/celestiaorg/celestia-app/v12/fibre"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/pkg/user"
+	"github.com/celestiaorg/celestia-app/v12/test/util/testnode"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
@@ -125,7 +125,7 @@ func (s *FibreTimeoutTestSuite) TestTimeoutSettlement() {
 
 	hash, err := signed.Hash()
 	require.NoError(t, err)
-	waitForPaymentProcessed(t, s.cctx, hash)
+	waitForPaymentProcessed(t, s.cctx, signed.CreationTimestamp, hash)
 
 	uploadSize := uint32(fibre.DefaultBlobConfigV0().UploadSize(len(data)))
 	wantDebit := fibretypes.PaymentAmount(uploadSize)

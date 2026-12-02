@@ -8,9 +8,9 @@ import (
 
 	"cosmossdk.io/log"
 	"cosmossdk.io/math/unsafe"
-	"github.com/celestiaorg/celestia-app/v11/app"
-	"github.com/celestiaorg/celestia-app/v11/app/encoding"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/app"
+	"github.com/celestiaorg/celestia-app/v12/app/encoding"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	coretypes "github.com/cometbft/cometbft/types"
 	dbm "github.com/cosmos/cosmos-db"
@@ -275,11 +275,11 @@ func (g *Genesis) ExportBytes() ([]byte, error) {
 			g.accounts,
 			g.GenesisTime,
 		)
-	case 4, 5, 6, 7, 8, 9, 10, 11:
+	case 4, 5, 6, 7, 8, 9, 10, 11, 12:
 		tempApp := app.New(log.NewNopLogger(), dbm.NewMemDB(), nil, 0, 0, simtestutil.EmptyAppOptions{})
 		mods := g.genOps
-		if g.appVersion < 11 {
-			// Older embedded binaries parse this genesis and reject fields
+		if g.appVersion < 12 {
+			// The embedded binaries (v3-v11) parse this genesis and reject fields
 			// their zkism, mint, distribution and ibc modules do not know. Apply
 			// the strips last so they also cover state set by earlier modifiers.
 			mods = append(append([]Modifier{}, mods...), StripZkismV11Fields(), StripMintGenesisFields(), StripForkGenesisFields())

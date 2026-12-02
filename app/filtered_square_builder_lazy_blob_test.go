@@ -7,9 +7,9 @@ import (
 	"cosmossdk.io/log"
 	"cosmossdk.io/store"
 	"cosmossdk.io/store/metrics"
-	"github.com/celestiaorg/celestia-app/v11/app/encoding"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	blobtypes "github.com/celestiaorg/celestia-app/v11/x/blob/types"
+	"github.com/celestiaorg/celestia-app/v12/app/encoding"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	blobtypes "github.com/celestiaorg/celestia-app/v12/x/blob/types"
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
@@ -42,7 +42,7 @@ func TestFillDoesNotDecodeBlobTxsPastCap(t *testing.T) {
 
 	fill := func(txs [][]byte) (kept [][]byte, malformedLogs int) {
 		alwaysPass := func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) { return ctx, nil }
-		fsb, err := NewFilteredSquareBuilder(alwaysPass, nil, txConfig, fakeChannelKeeper{}, appconsts.SquareSizeUpperBound, appconsts.SubtreeRootThreshold)
+		fsb, err := NewFilteredSquareBuilder(alwaysPass, nil, txConfig, appconsts.SquareSizeUpperBound, appconsts.SubtreeRootThreshold)
 		require.NoError(t, err)
 		fsb.validateBlobTx = func(bTx *blobtx.BlobTx) (bool, error) {
 			return false, blobtypes.ValidateBlobTx(txConfig, bTx, appconsts.SubtreeRootThreshold, appconsts.Version)

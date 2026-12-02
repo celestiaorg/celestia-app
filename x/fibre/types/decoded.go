@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 
-	"github.com/celestiaorg/celestia-app/v11/pkg/sigcache"
+	"github.com/celestiaorg/celestia-app/v12/pkg/sigcache"
 	squaretx "github.com/celestiaorg/go-square/v4/tx"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
@@ -15,7 +15,7 @@ type DecodedPayForFibre struct {
 	Raw []byte
 	Msg *MsgPayForFibre
 	// CertKey is the signature cache key of the validator certificate.
-	// CertKeyed is false when the certificate could not be keyed.
+	// CertKeyed is false when the certificate was not or could not be keyed.
 	CertKey   sigcache.Key
 	CertKeyed bool
 	// PromiseSignBytes is what the validators signed, PromiseKey the promise's cache key;

@@ -6,7 +6,7 @@ import (
 
 	"cosmossdk.io/log"
 	confixcmd "cosmossdk.io/tools/confix/cmd"
-	"github.com/celestiaorg/celestia-app/v11/app"
+	"github.com/celestiaorg/celestia-app/v12/app"
 	tmcli "github.com/cometbft/cometbft/libs/cli"
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/client"
@@ -16,7 +16,6 @@ import (
 	"github.com/cosmos/cosmos-sdk/client/keys"
 	"github.com/cosmos/cosmos-sdk/client/snapshot"
 	"github.com/cosmos/cosmos-sdk/server"
-	serverconfig "github.com/cosmos/cosmos-sdk/server/config"
 	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	"github.com/cosmos/cosmos-sdk/x/auth/types"
 	genutilcli "github.com/cosmos/cosmos-sdk/x/genutil/client/cli"
@@ -61,7 +60,8 @@ func NewRootCmd() *cobra.Command {
 	initClientContext := client.Context{}.
 		WithCodec(encodingConfig.Codec).
 		WithInterfaceRegistry(encodingConfig.InterfaceRegistry).
-		WithTxConfig(tempApp.GetTxConfig()).
+		// The CLI reads committed txs, which the strict decoder can reject.
+		WithTxConfig(encodingConfig.QueryTxConfig).
 		WithLegacyAmino(encodingConfig.Amino).
 		WithInput(os.Stdin).
 		WithAccountRetriever(types.AccountRetriever{}).
@@ -87,7 +87,7 @@ func NewRootCmd() *cobra.Command {
 				return err
 			}
 
-			appTemplate := serverconfig.DefaultConfigTemplate
+			appTemplate := app.AppConfigTemplate
 			appConfig := app.DefaultAppConfig()
 			tmConfig := app.DefaultConsensusConfig()
 
@@ -127,9 +127,11 @@ func initRootCommand(rootCommand *cobra.Command, capp *app.App) {
 
 	configCmd := confixcmd.ConfigCommand()
 	configCmd.AddCommand(syncConfigCmd())
+	genesisCmd := genutilcli.Commands(capp.GetTxConfig(), capp.BasicManager, app.NodeHome)
+	genesisCmd.AddCommand(genesisFromExportCmd(capp))
 	rootCommand.AddCommand(
 		InitCmd(capp),
-		genutilcli.Commands(capp.GetTxConfig(), capp.BasicManager, app.NodeHome),
+		genesisCmd,
 		tmcli.NewCompletionCmd(rootCommand, true),
 		debugCmd,
 		configCmd,
@@ -166,7 +168,7 @@ func addStartFlags(startCmd *cobra.Command) {
 
 	startCmd.Flags().Duration(TimeoutCommitFlag, 0, "Override the application configured timeout_commit. Note: only for testing purposes.")
 	startCmd.Flags().Duration(DelayedPrecommitTimeoutFlag, 0, "Override the DelayedPrecommitTimeout to control block time. Note: only for testing purposes.")
-	startCmd.Flags().Duration(DynamicTimeoutCommitFlag, 0, "Override the DynamicTimeoutCommit, the floor on the block interval from app version 11. Note: only for testing purposes.")
+	startCmd.Flags().Duration(DynamicTimeoutCommitFlag, 0, "Override the DynamicTimeoutCommit, the floor on the block interval from app version 12. Note: only for testing purposes.")
 	startCmd.Flags().Bool(FlagForceNoBBR, false, "bypass the requirement to use bbr locally")
 	startCmd.Flags().Bool(bypassOverridesFlagKey, false, "bypass config overrides for consensus timeouts, P2P rates, and mempool settings. The CAT mempool type and min-retain-blocks are always enforced. WARNING: Only use if strictly required. Using this flag may prevent your node from staying at the tip of the chain.")
 	startCmd.Flags().Bool(FlagFibrePromiseCache, true, "enable the validator-local fibre promise cache used by the ValidatePaymentPromise query. Enabled by default.")

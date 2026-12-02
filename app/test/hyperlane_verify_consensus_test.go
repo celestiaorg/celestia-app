@@ -6,16 +6,17 @@ import (
 	"time"
 
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
+	ismkeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/keeper"
 	ismtypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/types"
 	hooktypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/02_post_dispatch/types"
 	coretypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	warptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
-	"github.com/celestiaorg/celestia-app/v11/app"
-	"github.com/celestiaorg/celestia-app/v11/app/encoding"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v11/pkg/user"
-	testutil "github.com/celestiaorg/celestia-app/v11/test/util"
-	"github.com/celestiaorg/celestia-app/v11/test/util/testfactory"
+	"github.com/celestiaorg/celestia-app/v12/app"
+	"github.com/celestiaorg/celestia-app/v12/app/encoding"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/pkg/user"
+	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
+	"github.com/celestiaorg/celestia-app/v12/test/util/testfactory"
 	cmttypes "github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/gogoproto/proto"
@@ -34,59 +35,60 @@ type hyperlaneVerifyResult struct {
 // hyperlaneVerifyGasLimits are the tx gas limits each scenario runs with.
 var hyperlaneVerifyGasLimits = []uint64{200_000, 1_000_003, 10_000_019, 123_456_789, 500_000_001}
 
-// expectedHyperlaneVerifyResults were recorded with hyperlane-cosmos v1.3.0.
+// expectedHyperlaneVerifyResults were recorded with hyperlane-cosmos v1.3.0 and cosmos-sdk v0.53.6.
+// Test blocks carry no votes, so fees stay in the fee collector (cosmos-sdk#205).
 var expectedHyperlaneVerifyResults = []hyperlaneVerifyResult{
-	{scenario: "leaf", gasLimit: 200000, code: 1, codespace: "undefined", gasUsed: 99403},
-	{scenario: "leaf", gasLimit: 1000003, code: 1, codespace: "undefined", gasUsed: 86177},
-	{scenario: "leaf", gasLimit: 10000019, code: 1, codespace: "undefined", gasUsed: 86187},
-	{scenario: "leaf", gasLimit: 123456789, code: 1, codespace: "undefined", gasUsed: 86187},
-	{scenario: "leaf", gasLimit: 500000001, code: 1, codespace: "undefined", gasUsed: 86197},
-	{scenario: "routing -> leaf", gasLimit: 200000, code: 1, codespace: "undefined", gasUsed: 97936},
-	{scenario: "routing -> leaf", gasLimit: 1000003, code: 1, codespace: "undefined", gasUsed: 97936},
-	{scenario: "routing -> leaf", gasLimit: 10000019, code: 1, codespace: "undefined", gasUsed: 97946},
-	{scenario: "routing -> leaf", gasLimit: 123456789, code: 1, codespace: "undefined", gasUsed: 97946},
-	{scenario: "routing -> leaf", gasLimit: 500000001, code: 1, codespace: "undefined", gasUsed: 97986},
-	{scenario: "routing -> routing -> leaf", gasLimit: 200000, code: 1, codespace: "undefined", gasUsed: 109728},
-	{scenario: "routing -> routing -> leaf", gasLimit: 1000003, code: 1, codespace: "undefined", gasUsed: 109728},
-	{scenario: "routing -> routing -> leaf", gasLimit: 10000019, code: 1, codespace: "undefined", gasUsed: 109738},
-	{scenario: "routing -> routing -> leaf", gasLimit: 123456789, code: 1, codespace: "undefined", gasUsed: 109738},
-	{scenario: "routing -> routing -> leaf", gasLimit: 500000001, code: 1, codespace: "undefined", gasUsed: 109748},
-	{scenario: "self route", gasLimit: 200000, code: 11, codespace: "sdk", gasUsed: 200654},
-	{scenario: "self route", gasLimit: 1000003, code: 11, codespace: "sdk", gasUsed: 1000266},
-	{scenario: "self route", gasLimit: 10000019, code: 11, codespace: "sdk", gasUsed: 10007670},
-	{scenario: "self route", gasLimit: 123456789, code: 11, codespace: "sdk", gasUsed: 123458502},
-	{scenario: "self route", gasLimit: 500000001, code: 11, codespace: "sdk", gasUsed: 500005210},
-	{scenario: "two hop cycle", gasLimit: 200000, code: 11, codespace: "sdk", gasUsed: 200654},
-	{scenario: "two hop cycle", gasLimit: 1000003, code: 11, codespace: "sdk", gasUsed: 1000266},
-	{scenario: "two hop cycle", gasLimit: 10000019, code: 11, codespace: "sdk", gasUsed: 10007670},
-	{scenario: "two hop cycle", gasLimit: 123456789, code: 11, codespace: "sdk", gasUsed: 123458502},
-	{scenario: "two hop cycle", gasLimit: 500000001, code: 11, codespace: "sdk", gasUsed: 500005210},
-	{scenario: "three hop cycle", gasLimit: 200000, code: 11, codespace: "sdk", gasUsed: 200654},
-	{scenario: "three hop cycle", gasLimit: 1000003, code: 11, codespace: "sdk", gasUsed: 1000266},
-	{scenario: "three hop cycle", gasLimit: 10000019, code: 11, codespace: "sdk", gasUsed: 10007670},
-	{scenario: "three hop cycle", gasLimit: 123456789, code: 11, codespace: "sdk", gasUsed: 123458502},
-	{scenario: "three hop cycle", gasLimit: 500000001, code: 11, codespace: "sdk", gasUsed: 500005210},
-	{scenario: "tail into cycle", gasLimit: 200000, code: 11, codespace: "sdk", gasUsed: 200654},
-	{scenario: "tail into cycle", gasLimit: 1000003, code: 11, codespace: "sdk", gasUsed: 1000266},
-	{scenario: "tail into cycle", gasLimit: 10000019, code: 11, codespace: "sdk", gasUsed: 10007670},
-	{scenario: "tail into cycle", gasLimit: 123456789, code: 11, codespace: "sdk", gasUsed: 123458502},
-	{scenario: "tail into cycle", gasLimit: 500000001, code: 11, codespace: "sdk", gasUsed: 500005210},
-	{scenario: "missing route", gasLimit: 200000, code: 8, codespace: "ism", gasUsed: 84823},
-	{scenario: "missing route", gasLimit: 1000003, code: 8, codespace: "ism", gasUsed: 84823},
-	{scenario: "missing route", gasLimit: 10000019, code: 8, codespace: "ism", gasUsed: 84833},
-	{scenario: "missing route", gasLimit: 123456789, code: 8, codespace: "ism", gasUsed: 84833},
-	{scenario: "missing route", gasLimit: 500000001, code: 8, codespace: "ism", gasUsed: 84843},
+	{scenario: "leaf", gasLimit: 200000, code: 1, codespace: "undefined", gasUsed: 99523},
+	{scenario: "leaf", gasLimit: 1000003, code: 1, codespace: "undefined", gasUsed: 86276},
+	{scenario: "leaf", gasLimit: 10000019, code: 1, codespace: "undefined", gasUsed: 86286},
+	{scenario: "leaf", gasLimit: 123456789, code: 1, codespace: "undefined", gasUsed: 86286},
+	{scenario: "leaf", gasLimit: 500000001, code: 1, codespace: "undefined", gasUsed: 86296},
+	{scenario: "routing -> leaf", gasLimit: 200000, code: 1, codespace: "undefined", gasUsed: 98035},
+	{scenario: "routing -> leaf", gasLimit: 1000003, code: 1, codespace: "undefined", gasUsed: 98035},
+	{scenario: "routing -> leaf", gasLimit: 10000019, code: 1, codespace: "undefined", gasUsed: 98045},
+	{scenario: "routing -> leaf", gasLimit: 123456789, code: 1, codespace: "undefined", gasUsed: 98045},
+	{scenario: "routing -> leaf", gasLimit: 500000001, code: 1, codespace: "undefined", gasUsed: 98055},
+	{scenario: "routing -> routing -> leaf", gasLimit: 200000, code: 1, codespace: "undefined", gasUsed: 109794},
+	{scenario: "routing -> routing -> leaf", gasLimit: 1000003, code: 1, codespace: "undefined", gasUsed: 109794},
+	{scenario: "routing -> routing -> leaf", gasLimit: 10000019, code: 1, codespace: "undefined", gasUsed: 109804},
+	{scenario: "routing -> routing -> leaf", gasLimit: 123456789, code: 1, codespace: "undefined", gasUsed: 109804},
+	{scenario: "routing -> routing -> leaf", gasLimit: 500000001, code: 1, codespace: "undefined", gasUsed: 109814},
+	{scenario: "self route", gasLimit: 200000, code: 11, codespace: "sdk", gasUsed: 200720},
+	{scenario: "self route", gasLimit: 1000003, code: 11, codespace: "sdk", gasUsed: 1000332},
+	{scenario: "self route", gasLimit: 10000019, code: 11, codespace: "sdk", gasUsed: 10007736},
+	{scenario: "self route", gasLimit: 123456789, code: 11, codespace: "sdk", gasUsed: 123458568},
+	{scenario: "self route", gasLimit: 500000001, code: 11, codespace: "sdk", gasUsed: 500005276},
+	{scenario: "two hop cycle", gasLimit: 200000, code: 11, codespace: "sdk", gasUsed: 200720},
+	{scenario: "two hop cycle", gasLimit: 1000003, code: 11, codespace: "sdk", gasUsed: 1000332},
+	{scenario: "two hop cycle", gasLimit: 10000019, code: 11, codespace: "sdk", gasUsed: 10007736},
+	{scenario: "two hop cycle", gasLimit: 123456789, code: 11, codespace: "sdk", gasUsed: 123458568},
+	{scenario: "two hop cycle", gasLimit: 500000001, code: 11, codespace: "sdk", gasUsed: 500005276},
+	{scenario: "three hop cycle", gasLimit: 200000, code: 11, codespace: "sdk", gasUsed: 200720},
+	{scenario: "three hop cycle", gasLimit: 1000003, code: 11, codespace: "sdk", gasUsed: 1000332},
+	{scenario: "three hop cycle", gasLimit: 10000019, code: 11, codespace: "sdk", gasUsed: 10007736},
+	{scenario: "three hop cycle", gasLimit: 123456789, code: 11, codespace: "sdk", gasUsed: 123458568},
+	{scenario: "three hop cycle", gasLimit: 500000001, code: 11, codespace: "sdk", gasUsed: 500005276},
+	{scenario: "tail into cycle", gasLimit: 200000, code: 11, codespace: "sdk", gasUsed: 200720},
+	{scenario: "tail into cycle", gasLimit: 1000003, code: 11, codespace: "sdk", gasUsed: 1000332},
+	{scenario: "tail into cycle", gasLimit: 10000019, code: 11, codespace: "sdk", gasUsed: 10007736},
+	{scenario: "tail into cycle", gasLimit: 123456789, code: 11, codespace: "sdk", gasUsed: 123458568},
+	{scenario: "tail into cycle", gasLimit: 500000001, code: 11, codespace: "sdk", gasUsed: 500005276},
+	{scenario: "missing route", gasLimit: 200000, code: 8, codespace: "ism", gasUsed: 84889},
+	{scenario: "missing route", gasLimit: 1000003, code: 8, codespace: "ism", gasUsed: 84889},
+	{scenario: "missing route", gasLimit: 10000019, code: 8, codespace: "ism", gasUsed: 84899},
+	{scenario: "missing route", gasLimit: 123456789, code: 8, codespace: "ism", gasUsed: 84899},
+	{scenario: "missing route", gasLimit: 500000001, code: 8, codespace: "ism", gasUsed: 84909},
 }
 
 // expectedHyperlaneVerifyResultsHash is the LastResultsHash of the block,
 // recorded with hyperlane-cosmos v1.3.0.
-const expectedHyperlaneVerifyResultsHash = "0b3f6001eb18d02dde490b185d2a7297cc54fa7f9569558a9f41b7825b75443b"
+const expectedHyperlaneVerifyResultsHash = "601ab587253260f490fa69ce2368b8af5a68866ef5cc82a3c0e5b684ef30573b"
 
 // TestHyperlaneVerifyConsensus executes MsgProcessMessage through
-// FinalizeBlock for leaf, routing, cyclic and misconfigured ISMs at several
-// gas limits. The tx results must match the results recorded with
-// hyperlane-cosmos v1.3.0, so that an upgraded node computes the same
-// LastResultsHash as a node that has not upgraded.
+// FinalizeBlock for previously stored leaf, routing, cyclic and misconfigured
+// ISMs at several gas limits. These verification paths must retain the tx
+// results and LastResultsHash recorded with hyperlane-cosmos v1.3.0, even
+// though v1.4.0 rejects creating new nested routing configurations.
 func TestHyperlaneVerifyConsensus(t *testing.T) {
 	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
 	accounts := testfactory.GenerateAccounts(1)
@@ -112,8 +114,14 @@ func TestHyperlaneVerifyConsensus(t *testing.T) {
 			deliver(&ismtypes.MsgCreateRoutingIsm{Creator: owner}, &resp)
 			return resp.Id
 		}
+		// Import legacy routes: v1.4.0 rejects nested routing ISMs in new
+		// transactions, but must still verify routes stored before the upgrade.
 		setRoute := func(ism, to util.HexAddress) {
-			deliver(&ismtypes.MsgSetRoutingIsmDomain{Owner: owner, IsmId: ism, Route: ismtypes.Route{Ism: to, Domain: 1}}, &ismtypes.MsgSetRoutingIsmDomainResponse{})
+			isms, err := util.PackAnys([]proto.Message{&ismtypes.RoutingISM{
+				Id: ism, Owner: owner, Routes: []ismtypes.Route{{Ism: to, Domain: 1}},
+			}})
+			require.NoError(t, err)
+			ismkeeper.InitGenesis(ctx, testApp.HyperlaneKeeper.IsmKeeper, &ismtypes.GenesisState{Isms: isms})
 		}
 		var hook hooktypes.MsgCreateNoopHookResponse
 		deliver(&hooktypes.MsgCreateNoopHook{Owner: owner}, &hook)

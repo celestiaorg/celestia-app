@@ -8,10 +8,10 @@ import (
 	"cosmossdk.io/x/circuit"
 	circuittypes "cosmossdk.io/x/circuit/types"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
-	"github.com/celestiaorg/celestia-app/v11/app/params"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v11/x/mint"
-	minttypes "github.com/celestiaorg/celestia-app/v11/x/mint/types"
+	"github.com/celestiaorg/celestia-app/v12/app/params"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/x/mint"
+	minttypes "github.com/celestiaorg/celestia-app/v12/x/mint/types"
 	tmcfg "github.com/cometbft/cometbft/config"
 	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	coretypes "github.com/cometbft/cometbft/types"
@@ -292,6 +292,34 @@ func DefaultConsensusConfig() *tmcfg.Config {
 
 	return cfg
 }
+
+// AppConfigTemplate is the SDK's app.toml template plus the app's own settings.
+var AppConfigTemplate = serverconfig.DefaultConfigTemplate + `
+###############################################################################
+###                           Fast Recheck                                  ###
+###############################################################################
+
+[fast-recheck]
+
+# Enable replays a mempool tx's recorded ante writes on recheck when every value they read is unchanged.
+# Set it to false to run the full ante on every recheck.
+enable = true
+
+###############################################################################
+###                        Validator Version Reporting                      ###
+###############################################################################
+
+[version-reporting]
+
+# OTLP HTTP base URL, e.g. "https://collector.example.com"; empty disables reporting.
+# Only caught-up nodes with positive voting power in the active validator set report.
+# Sends binary version, commit, chain ID, consensus address, and report timestamp.
+# Independent of telemetry.enabled and --otel-endpoint; no other metrics are sent.
+endpoint = ""
+
+# Check eligibility and report immediately after startup, then at this interval.
+interval = "1h"
+`
 
 func DefaultAppConfig() *serverconfig.Config {
 	cfg := serverconfig.DefaultConfig()

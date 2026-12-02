@@ -14,15 +14,15 @@ import (
 
 	"celestiaorg/celestia-app/test/docker-e2e/dockerchain"
 
-	"github.com/celestiaorg/celestia-app/v11/app"
+	"github.com/celestiaorg/celestia-app/v12/app"
 	icahosttypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/host/types"
 	ibcconnectiontypes "github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
 
 	"cosmossdk.io/math"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v11/pkg/user"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
-	signaltypes "github.com/celestiaorg/celestia-app/v11/x/signal/types"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/pkg/user"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	signaltypes "github.com/celestiaorg/celestia-app/v12/x/signal/types"
 	tastoradockertypes "github.com/celestiaorg/tastora/framework/docker/cosmos"
 	"github.com/celestiaorg/tastora/framework/testutil/wait"
 	tastoratypes "github.com/celestiaorg/tastora/framework/types"
@@ -63,15 +63,15 @@ const (
 	EvidenceMaxAgeV8Blocks  = 242640
 	EvidenceMaxAgeV9Blocks  = 559940
 	EvidenceMaxAgeV10Blocks = 404400
-	EvidenceMaxAgeV11Blocks = 1011000
+	EvidenceMaxAgeV12Blocks = 1011000
 
-	// IBC MaxExpectedTimePerBlock for v11: 5x the 0.8s block (in nanoseconds)
-	MaxExpectedTimePerBlockV11Ns = uint64(4 * time.Second)
+	// IBC MaxExpectedTimePerBlock for v12: 5x the 0.8s block (in nanoseconds)
+	MaxExpectedTimePerBlockV12Ns = uint64(4 * time.Second)
 
-	// Block counts the v11 upgrade rescales x3.25 for 0.8s blocks.
-	SignedBlocksWindowV11         = int64(32_500)
-	HistoricalEntriesV11          = uint32(32_500)
-	PaymentPromiseHeightWindowV11 = uint64(3_250)
+	// Block counts the v12 upgrade rescales x3.25 for 0.8s blocks.
+	SignedBlocksWindowV12         = int64(32_500)
+	HistoricalEntriesV12          = uint32(32_500)
+	PaymentPromiseHeightWindowV12 = uint64(3_250)
 
 	// Block params for v9
 	MaxBytesV9 = 32 * 1024 * 1024 // 32 MiB
@@ -127,6 +127,10 @@ func (s *CelestiaTestSuite) TestAllUpgrades() {
 		{
 			baseAppVersion:   10,
 			targetAppVersion: 11,
+		},
+		{
+			baseAppVersion:   11,
+			targetAppVersion: 12,
 		},
 	}
 
@@ -359,16 +363,32 @@ func (s *CelestiaTestSuite) SignalUpgrade(
 		s.Require().NoError(err, "failed to broadcast signal tx")
 		txHashes[i] = resp.TxHash
 	}
+	var lastSignalHeight int64
 	for _, txHash := range txHashes {
 		resp, err := txClient.ConfirmTx(ctx, txHash)
 		s.Require().NoError(err, "failed to confirm signal tx")
 		s.Require().Equal(uint32(0), resp.Code, "signal tx failed with code %d", resp.Code)
+		lastSignalHeight = max(lastSignalHeight, resp.Height)
 	}
-
-	s.validateSignalTally(ctx, validatorNode, targetAppVersion)
 
 	rpcClient, err := validatorNode.GetRPCClient()
 	s.Require().NoError(err, "failed to get RPC client")
+
+	// CometBFT reports a tx as committed before the app commits its block, so
+	// the tally query can still read the state from before the signals.
+	err = wait.ForCondition(ctx, 30*time.Second, 250*time.Millisecond, func() (bool, error) {
+		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		info, err := rpcClient.ABCIInfo(callCtx)
+		return err == nil && info.Response.LastBlockHeight >= lastSignalHeight, nil
+	})
+	s.Require().NoError(err, "app did not commit signal height %d", lastSignalHeight)
+
+	s.validateSignalTally(ctx, validatorNode, targetAppVersion)
+
+	beforeUpgrade, err := rpcClient.ABCIInfo(ctx)
+	s.Require().NoError(err)
+	schedulingVersion := beforeUpgrade.Response.GetAppVersion()
 
 	msgTry := signaltypes.NewMsgTryUpgrade(txClient.DefaultAddress())
 	broadcastResp, err := txClient.BroadcastTx(ctx, []sdk.Msg{msgTry}, user.SetGasLimit(gasLimit), user.SetFee(fee))
@@ -408,7 +428,7 @@ func (s *CelestiaTestSuite) SignalUpgrade(
 	s.T().Logf("GetUpgrade returned no pending upgrade (err: %v); checking if the upgrade was already applied", getUpgradeErr)
 
 	// The upgrade height follows from the height MsgTryUpgrade landed at.
-	upgradeHeight := tryUpgradeHeight + appconsts.GetUpgradeHeightDelay(cfg.Genesis.ChainID)
+	upgradeHeight := tryUpgradeHeight + appconsts.GetUpgradeHeightDelay(cfg.Genesis.ChainID, schedulingVersion)
 
 	// ABCIInfo fails or blocks while the multiplexer swaps binaries at the
 	// upgrade height. Bound each call so one blocked request cannot use up the
@@ -535,20 +555,20 @@ func (s *CelestiaTestSuite) ValidatePostUpgrade(ctx context.Context, chain tasto
 	s.Require().NoError(err, "failed to fetch ABCI info")
 	s.Require().Equal(appVersion, abciInfo.Response.GetAppVersion(), "should be running v%d", appVersion)
 
-	// v11 consensus timeouts: 800ms dynamic timeout commit paces blocks.
+	// v12 consensus timeouts: 800ms dynamic timeout commit paces blocks.
 	s.validateTimeoutInfo(ctx, node, cfg)
 	s.validatePacing(ctx, node, upgradeHeight)
-	// Block-count parameters rescaled x3.25 by the v11 upgrade handler.
-	s.validateEvidenceParams(ctx, node, EvidenceMaxAgeV6Hours, EvidenceMaxAgeV11Blocks, appVersion)
+	// Block-count parameters rescaled x3.25 by the v12 upgrade handler.
+	s.validateEvidenceParams(ctx, node, EvidenceMaxAgeV6Hours, EvidenceMaxAgeV12Blocks, appVersion)
 	s.validateBlockCountParams(ctx, node)
-	// IBC MaxExpectedTimePerBlock lowered to 4s by the v11 upgrade handler.
+	// IBC MaxExpectedTimePerBlock lowered to 4s by the v12 upgrade handler.
 	s.validateMaxExpectedTimePerBlock(ctx, node)
 	// Block params: max_bytes = 32 MiB
 	s.validateBlockParams(ctx, node, MaxBytesV9, appVersion)
 }
 
 // validateTimeoutInfo queries ABCIInfo and validates that the consensus timeout
-// parameters match the v11 values, or the start-flag overrides the test chain
+// parameters match the v12 values, or the start-flag overrides the test chain
 // runs with.
 func (s *CelestiaTestSuite) validateTimeoutInfo(ctx context.Context, node tastoratypes.ChainNode, cfg *dockerchain.Config) {
 	rpcClient, err := node.GetRPCClient()
@@ -581,7 +601,7 @@ type pacingSample struct {
 
 // validatePacing polls core's round state for 10 heights from upgradeHeight+3 and
 // checks that the dynamic timeout commit spaces height starts.
-// ABCIInfo alone can't show what core uses; v11 timeouts apply from H+2.
+// ABCIInfo alone can't show what core uses; v12 timeouts apply from H+2.
 func (s *CelestiaTestSuite) validatePacing(ctx context.Context, node tastoratypes.ChainNode, upgradeHeight int64) {
 	const heights = 10
 	rpcClient, err := node.GetRPCClient()
@@ -658,7 +678,7 @@ func checkPacing(samples map[int64]pacingSample, timeoutCommit time.Duration) er
 }
 
 // validateMaxExpectedTimePerBlock queries the IBC connection params and
-// validates that the v11 upgrade set MaxExpectedTimePerBlock to 4s.
+// validates that the v12 upgrade set MaxExpectedTimePerBlock to 4s.
 func (s *CelestiaTestSuite) validateMaxExpectedTimePerBlock(ctx context.Context, node tastoratypes.ChainNode) {
 	client, err := getIBCConnectionQueryClient(node)
 	s.Require().NoError(err)
@@ -666,27 +686,27 @@ func (s *CelestiaTestSuite) validateMaxExpectedTimePerBlock(ctx context.Context,
 	resp, err := client.ConnectionParams(ctx, &ibcconnectiontypes.QueryConnectionParamsRequest{})
 	s.Require().NoError(err, "failed to query IBC connection params")
 
-	s.Require().Equal(MaxExpectedTimePerBlockV11Ns, resp.Params.MaxExpectedTimePerBlock,
-		"v11 MaxExpectedTimePerBlock mismatch: expected %d ns, got %d ns", MaxExpectedTimePerBlockV11Ns, resp.Params.MaxExpectedTimePerBlock)
+	s.Require().Equal(MaxExpectedTimePerBlockV12Ns, resp.Params.MaxExpectedTimePerBlock,
+		"v12 MaxExpectedTimePerBlock mismatch: expected %d ns, got %d ns", MaxExpectedTimePerBlockV12Ns, resp.Params.MaxExpectedTimePerBlock)
 }
 
 // validateBlockCountParams validates the slashing, staking and fibre block
-// counts the v11 upgrade rescales.
+// counts the v12 upgrade rescales.
 func (s *CelestiaTestSuite) validateBlockCountParams(ctx context.Context, node tastoratypes.ChainNode) {
 	dcNode, ok := node.(*tastoradockertypes.ChainNode)
 	s.Require().True(ok && dcNode.GrpcConn != nil, "node should be a docker chain node with a gRPC connection")
 
 	slashing, err := slashingtypes.NewQueryClient(dcNode.GrpcConn).Params(ctx, &slashingtypes.QueryParamsRequest{})
 	s.Require().NoError(err, "failed to query slashing params")
-	s.Require().Equal(SignedBlocksWindowV11, slashing.Params.SignedBlocksWindow, "SignedBlocksWindow mismatch")
+	s.Require().Equal(SignedBlocksWindowV12, slashing.Params.SignedBlocksWindow, "SignedBlocksWindow mismatch")
 
 	staking, err := stakingtypes.NewQueryClient(dcNode.GrpcConn).Params(ctx, &stakingtypes.QueryParamsRequest{})
 	s.Require().NoError(err, "failed to query staking params")
-	s.Require().Equal(HistoricalEntriesV11, staking.Params.HistoricalEntries, "HistoricalEntries mismatch")
+	s.Require().Equal(HistoricalEntriesV12, staking.Params.HistoricalEntries, "HistoricalEntries mismatch")
 
 	fibre, err := fibretypes.NewQueryClient(dcNode.GrpcConn).Params(ctx, &fibretypes.QueryParamsRequest{})
 	s.Require().NoError(err, "failed to query fibre params")
-	s.Require().Equal(PaymentPromiseHeightWindowV11, fibre.Params.PaymentPromiseHeightWindow, "PaymentPromiseHeightWindow mismatch")
+	s.Require().Equal(PaymentPromiseHeightWindowV12, fibre.Params.PaymentPromiseHeightWindow, "PaymentPromiseHeightWindow mismatch")
 }
 
 // validateBlockParams queries consensus params and validates max_bytes.

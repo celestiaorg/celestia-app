@@ -11,16 +11,16 @@ import (
 	"time"
 
 	sdkmath "cosmossdk.io/math"
-	"github.com/celestiaorg/celestia-app/v11/app"
-	"github.com/celestiaorg/celestia-app/v11/app/encoding"
-	"github.com/celestiaorg/celestia-app/v11/fibre"
-	grpcfibre "github.com/celestiaorg/celestia-app/v11/fibre/internal/grpc"
-	"github.com/celestiaorg/celestia-app/v11/fibre/validator"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v11/pkg/user"
-	"github.com/celestiaorg/celestia-app/v11/test/util/testnode"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
-	valtypes "github.com/celestiaorg/celestia-app/v11/x/valaddr/types"
+	"github.com/celestiaorg/celestia-app/v12/app"
+	"github.com/celestiaorg/celestia-app/v12/app/encoding"
+	"github.com/celestiaorg/celestia-app/v12/fibre"
+	grpcfibre "github.com/celestiaorg/celestia-app/v12/fibre/internal/grpc"
+	"github.com/celestiaorg/celestia-app/v12/fibre/validator"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/pkg/user"
+	"github.com/celestiaorg/celestia-app/v12/test/util/testnode"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	valtypes "github.com/celestiaorg/celestia-app/v12/x/valaddr/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	"github.com/cometbft/cometbft/privval"
 	core "github.com/cometbft/cometbft/types"
@@ -446,7 +446,7 @@ func (s *FibreE2ETestSuite) Test07DuplicatePayment() {
 
 	hash, err := signed.Hash()
 	require.NoError(t, err)
-	processed, err := fibretypes.NewQueryClient(s.cctx.GRPCClient).IsPaymentProcessed(ctx, &fibretypes.QueryIsPaymentProcessedRequest{PromiseHash: hash})
+	processed, err := fibretypes.NewQueryClient(s.cctx.GRPCClient).IsPaymentProcessed(ctx, &fibretypes.QueryIsPaymentProcessedRequest{PromiseHash: hash, CreationTimestamp: &signed.CreationTimestamp})
 	require.NoError(t, err)
 	require.True(t, processed.Found, "subscription confirmation must cover committed application state")
 

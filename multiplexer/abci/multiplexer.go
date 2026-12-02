@@ -9,23 +9,24 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 
 	"cosmossdk.io/log"
-	"github.com/celestiaorg/celestia-app/v11/app/observability"
-	"github.com/celestiaorg/celestia-app/v11/multiplexer/internal"
+	"github.com/celestiaorg/celestia-app/v12/app/appdb"
+	"github.com/celestiaorg/celestia-app/v12/app/observability"
+	versionreport "github.com/celestiaorg/celestia-app/v12/internal/version"
+	"github.com/celestiaorg/celestia-app/v12/multiplexer/internal"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtcfg "github.com/cometbft/cometbft/config"
+	"github.com/cometbft/cometbft/mempool"
 	"github.com/cometbft/cometbft/node"
 	"github.com/cometbft/cometbft/p2p"
 	pvm "github.com/cometbft/cometbft/privval"
 	"github.com/cometbft/cometbft/proxy"
 	"github.com/cometbft/cometbft/rpc/client/local"
 	coregrpc "github.com/cometbft/cometbft/rpc/grpc"
-	db "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/codec"
 	"github.com/cosmos/cosmos-sdk/server"
@@ -94,6 +95,8 @@ type Multiplexer struct {
 	// cmNode is the comet node which has been created. A reference is required in order to establish
 	// a local connection to it.
 	cmNode *node.Node
+	// pendingSequencer is cmNode's mempool, which the native app reads in QuerySequence.
+	pendingSequencer mempool.PendingSequencer
 	// versions is a list of versions which contain all embedded binaries.
 	versions Versions
 	// startFlags contains the operator flags parsed by Cobra, reused on upgrades.
@@ -180,12 +183,16 @@ func (m *Multiplexer) Start() error {
 
 	if m.isEmbeddedApp() {
 		m.logger.Debug("using embedded app, not continuing with grpc or api servers")
-		return m.g.Wait()
-	}
-
-	if err := m.enableGRPCAndAPIServers(m.nativeApp); err != nil {
+	} else if err := m.enableGRPCAndAPIServers(m.nativeApp); err != nil {
 		return err
 	}
+
+	// One reporter in the outer process, regardless of the active app version.
+	// Start only after setup succeeds so startup errors cannot leak this worker.
+	m.g.Go(func() error {
+		versionreport.Run(m.ctx, m.cmNode, m.svrCtx.Viper, m.logger)
+		return nil
+	})
 
 	// wait for signal capture and gracefully return
 	// we are guaranteed to be waiting for the quit-signal listener goroutine.
@@ -534,7 +541,7 @@ func (m *Multiplexer) startNativeApp() (servertypes.Application, error) {
 	m.traceWriter = traceWriter
 
 	home := m.svrCtx.Config.RootDir
-	db, err := openDB(home, server.GetAppDBBackend(m.svrCtx.Viper))
+	db, err := appdb.Open(home, server.GetAppDBBackend(m.svrCtx.Viper))
 	if err != nil {
 		return nil, err
 	}
@@ -552,11 +559,6 @@ func getTraceWriter(svrCtx *server.Context) (traceWriter io.WriteCloser, err err
 		return nil, err
 	}
 	return traceWriter, nil
-}
-
-func openDB(rootDir string, backendType db.BackendType) (db.DB, error) {
-	dataDir := filepath.Join(rootDir, "data")
-	return db.NewDB("application", backendType, dataDir)
 }
 
 // openTraceWriter opens a trace writer for the given file.
@@ -604,6 +606,7 @@ func (m *Multiplexer) getAppLocked() (servertypes.ABCI, error) {
 			if err != nil {
 				return nil, fmt.Errorf("failed to start latest app: %w", err)
 			}
+			m.wirePendingSequencer(app)
 
 			// NOTE: we don't need to create a comet node as that will have been created when Start was called.
 
@@ -717,12 +720,34 @@ func (m *Multiplexer) startCmtNode() error {
 		return err
 	}
 
+	if p, ok := cmNode.Mempool().(mempool.PendingSequencer); ok {
+		m.mu.Lock()
+		m.pendingSequencer = p
+		m.wirePendingSequencer(m.nativeApp)
+		m.mu.Unlock()
+	}
+
 	if err := cmNode.Start(); err != nil {
 		return err
 	}
 
 	m.cmNode = cmNode
 	return nil
+}
+
+// pendingSequencerSetter is implemented by apps that read pending sequences
+// from the node's mempool in QuerySequence.
+type pendingSequencerSetter interface {
+	SetPendingSequencer(mempool.PendingSequencer)
+}
+
+// wirePendingSequencer lets an in-process app serve QuerySequence from the
+// node's mempool instead of its recheck-dependent checkState. Hold m.mu.
+func (m *Multiplexer) wirePendingSequencer(app servertypes.Application) {
+	if s, ok := app.(pendingSequencerSetter); ok && m.pendingSequencer != nil {
+		s.SetPendingSequencer(m.pendingSequencer)
+		m.logger.Info("QuerySequence reads pending sequences from the mempool")
+	}
 }
 
 // Stop stops the multiplexer and all its components. It intentionally proceeds

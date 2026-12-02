@@ -11,10 +11,10 @@ import (
 	"cosmossdk.io/log"
 	"cosmossdk.io/store"
 	"cosmossdk.io/store/metrics"
-	"github.com/celestiaorg/celestia-app/v11/app/encoding"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v11/test/util/blobfactory"
-	blobtypes "github.com/celestiaorg/celestia-app/v11/x/blob/types"
+	"github.com/celestiaorg/celestia-app/v12/app/encoding"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/test/util/blobfactory"
+	blobtypes "github.com/celestiaorg/celestia-app/v12/x/blob/types"
 	"github.com/celestiaorg/go-square/v4/proto/blob/v4"
 	"github.com/celestiaorg/go-square/v4/share"
 	"github.com/celestiaorg/go-square/v4/tx"
@@ -150,6 +150,11 @@ func newBlobTx(t *testing.T, txConfig client.TxConfig) []byte {
 	return blobTxBytes
 }
 
+// TestPerClassCapsFitCoreTxLimit keeps every class's cap reachable in a block core accepts.
+func TestPerClassCapsFitCoreTxLimit(t *testing.T) {
+	require.LessOrEqual(t, appconsts.MaxSDKMessages+appconsts.MaxPFBMessages+appconsts.MaxPayForFibreMessages, coretypes.MaxBlockTxs)
+}
+
 func TestFilteredSquareBuilderFillMaxTxBytes(t *testing.T) {
 	encConf := encoding.MakeConfig(ModuleEncodingRegisters...)
 	txConfig := encConf.TxConfig
@@ -256,7 +261,7 @@ func TestFilteredSquareBuilderFillMaxTxBytes(t *testing.T) {
 	// configured block max bytes.
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			fsb, err := NewFilteredSquareBuilder(alwaysPass, nil, txConfig, fakeChannelKeeper{}, appconsts.SquareSizeUpperBound, appconsts.SubtreeRootThreshold)
+			fsb, err := NewFilteredSquareBuilder(alwaysPass, nil, txConfig, appconsts.SquareSizeUpperBound, appconsts.SubtreeRootThreshold)
 			require.NoError(t, err)
 
 			db := dbm.NewMemDB()
@@ -305,7 +310,7 @@ func TestFillDoesNotHashSkippedTxsBelowLogLevel(t *testing.T) {
 	for _, raw := range txs {
 		txBytes += uint64(len(raw))
 	}
-	fsb, err := NewFilteredSquareBuilder(alwaysPass, nil, txConfig, fakeChannelKeeper{}, appconsts.SquareSizeUpperBound, appconsts.SubtreeRootThreshold)
+	fsb, err := NewFilteredSquareBuilder(alwaysPass, nil, txConfig, appconsts.SquareSizeUpperBound, appconsts.SubtreeRootThreshold)
 	require.NoError(t, err)
 
 	var before, after runtime.MemStats
@@ -337,7 +342,7 @@ func BenchmarkFillSkippedBlobTxs(b *testing.B) {
 	} {
 		b.Run(bc.name, func(b *testing.B) {
 			for b.Loop() {
-				fsb, err := NewFilteredSquareBuilder(alwaysPass, nil, txConfig, fakeChannelKeeper{}, bc.maxSquareSize, appconsts.SubtreeRootThreshold)
+				fsb, err := NewFilteredSquareBuilder(alwaysPass, nil, txConfig, bc.maxSquareSize, appconsts.SubtreeRootThreshold)
 				require.NoError(b, err)
 				if kept := fsb.Fill(ctx, txs, bc.maxTxBytes); len(kept) >= len(txs) {
 					b.Fatalf("kept all %d txs; nothing was skipped", len(kept))

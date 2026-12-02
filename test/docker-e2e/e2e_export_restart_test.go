@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,8 +14,8 @@ import (
 	sdkmath "cosmossdk.io/math"
 	hypcoretypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	warptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v11/pkg/user"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/pkg/user"
 	"github.com/celestiaorg/tastora/framework/docker/cosmos"
 	"github.com/celestiaorg/tastora/framework/docker/hyperlane"
 	"github.com/celestiaorg/tastora/framework/docker/ibc/relayer"
@@ -38,8 +39,10 @@ import (
 
 // TestIBCExportRestart checks that IBC transfers, a pending packet and an ICA
 // survive a halt, an export and a restart of Celestia from that export with
-// the same chain-id. Hermes moves simapp's client of Celestia across the
-// restart with the old blocks of an archive node.
+// the same chain-id. simapp's client of Celestia is at C-1, where C is the
+// last height of the archive node that keeps the old blocks, as when Hermes
+// updates it right before the halt. Hermes moves it across the restart from an
+// older height.
 func (s *IBCTestSuite) TestIBCExportRestart() {
 	s.runIBCExportRestart(false)
 }
@@ -107,7 +110,7 @@ func (s *IBCTestSuite) runIBCExportRestart(newChainID bool) {
 		substitute := s.createSubstituteClient(ctx, r.newChainID)
 		s.recoverClientByGovernance(ctx, clientID, substitute)
 	} else {
-		s.updateClientAcrossRestart(ctx, clientID, archive)
+		s.updateClientFromHalt(ctx, clientID, archive, r.initialHeight)
 	}
 	s.requireCelestiaClientActive(ctx)
 
@@ -161,6 +164,43 @@ func (s *IBCTestSuite) updateClientAcrossRestart(ctx context.Context, clientID s
 		"--archive-address", "http://"+archive.HostName()+":26657",
 	)
 	s.T().Logf("hermes update client across the restart at height %d: %s", restartHeight, out)
+}
+
+// updateClientFromHalt updates simapp's client of Celestia to C-1, where C is
+// the last height of the archive, and then across the restart to the initial
+// height I. Hermes needs the full light block at the trusted height plus one,
+// with the validators of the height after it, and the archive has no
+// validators above C. So an update trusting C-1 fails and one trusting a
+// stored height T at or below C-2 works, as the export runbook says. A client
+// at C cannot be set up here for the same reason.
+func (s *IBCTestSuite) updateClientFromHalt(ctx context.Context, clientID string, archive *cosmos.ChainNode, initialHeight int64) {
+	status, err := archive.Client.Status(ctx)
+	s.Require().NoError(err, "failed to query the archive")
+	c := status.SyncInfo.LatestBlockHeight
+	latest := func() int64 { return int64(s.celestiaClientState(ctx, clientID).LatestHeight.RevisionHeight) }
+	trusted := latest()
+	s.Require().LessOrEqual(trusted, c-2, "client is already above C-2")
+
+	// Hermes reads heights up to C from the archive and higher ones from the new chain.
+	route := []string{"--restart-height", strconv.FormatInt(c, 10), "--archive-address", "http://" + archive.HostName() + ":26657"}
+	update := []string{"update", "client", "--host-chain", simappChainID, "--client", clientID}
+	s.hermesExec(ctx, slices.Concat(update, []string{"--height", strconv.FormatInt(c-1, 10)}, route)...)
+	s.Require().Equal(c-1, latest(), "client is not at C-1")
+
+	toI := slices.Concat(update, []string{"--height", strconv.FormatInt(initialHeight, 10)}, route)
+	execCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	// Tastora returns the output of a failed command in the error.
+	_, _, err = s.hermes.Exec(execCtx, s.logger, slices.Concat([]string{"hermes", "--json"}, toI), nil)
+	s.Require().Error(err, "update trusting C-1 succeeded")
+	s.T().Logf("hermes update client trusting C-1=%d: %v", c-1, err)
+	s.Require().ErrorContains(err, fmt.Sprintf("height %d must be less than or equal to the current blockchain height %d", c+1, c),
+		"update trusting C-1 failed for another reason than the missing validators of C+1")
+	s.Require().Equal(c-1, latest(), "failed update moved the client")
+
+	s.hermesExec(ctx, slices.Concat(toI, []string{"--trusted-height", strconv.FormatInt(trusted, 10)})...)
+	s.Require().Equal(initialHeight, latest(), "client was not updated to the initial height")
+	s.T().Logf("client moved from C-1=%d to I=%d, trusting %d", c-1, initialHeight, trusted)
 }
 
 // moveHermesToChainID points the Hermes config and key at the new chain-id.
@@ -324,38 +364,9 @@ func (s *HyperlaneTestSuite) TestHyperlaneExportRestart() {
 	}
 	ctx := context.Background()
 
-	chain, err := dockerchain.NewCelestiaChainBuilder(t, s.celestiaCfg).Build(ctx)
-	s.Require().NoError(err)
-	t.Cleanup(func() {
-		if err := chain.Remove(ctx); err != nil {
-			t.Logf("Error removing chain: %v", err)
-		}
-	})
-	s.Require().NoError(chain.Start(ctx))
-	archive := s.addArchiveNode(ctx, chain)
-
-	da := s.WithBridgeNodeNetwork(ctx, chain)
-	reth := s.BuildEvolveEVMChain(ctx, s.BridgeNodeAddress(da), RethChainName0, RethChainID0)
-
-	hyp, err := hyperlane.NewDeployer(ctx, hyperlane.Config{
-		Logger:          s.logger,
-		DockerClient:    s.client,
-		DockerNetworkID: s.network,
-		HyperlaneImage:  hyperlane.DefaultDeployerImage(),
-	}, t.Name(), []hyperlane.ChainConfigProvider{reth, chain})
-	s.Require().NoError(err)
-	s.Require().NoError(hyp.Deploy(ctx))
-
-	cfg, err := hyp.DeployCosmosNoopISM(ctx, cosmos.NewBroadcaster(chain), chain.GetFaucetWallet())
-	s.Require().NoError(err)
-	tokenRouter, err := hyp.GetEVMWarpTokenAddress()
-	s.Require().NoError(err)
-	s.EnrollRemoteRouters(ctx, chain, reth, hyp, tokenRouter, cfg.TokenID)
-
-	agent := s.StartRelayerAgent(ctx, hyp)
-
-	rethDomain := s.GetDomainForChain(ctx, reth.HyperlaneChainName(), hyp)
-	celestiaDomain := s.GetDomainForChain(ctx, HypCelestiaChainName, hyp)
+	h := s.setupHyperlaneExport(ctx)
+	chain, archive, reth, hyp, cfg, tokenRouter, agent := h.chain, h.archive, h.reth, h.deployer, h.cfg, h.tokenRouter, h.agent
+	rethDomain, celestiaDomain := h.rethDomain, h.celestiaDomain
 	rethRecipient := ethcommon.HexToAddress("0xaF9053bB6c4346381C77C2FeD279B17ABAfCDf4d")
 	celestiaRecipient := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
 	celestiaRecipientBz, err := bech32ToBytes(celestiaRecipient)
@@ -385,14 +396,15 @@ func (s *HyperlaneTestSuite) TestHyperlaneExportRestart() {
 	s.Require().Equal(erc20.BigInt(), s.QueryERC20Balance(ctx, reth, tokenRouter, rethRecipient), "pending message delivered before the relayer restart")
 
 	// The message sent before the halt is only in the old blocks, so the
-	// relayer first reads Celestia from the archive.
+	// relayer first reads Celestia from the archive. It delivers messages in
+	// nonce order, so it keeps one database across both phases.
 	validator := chain.Validators[0]
-	s.restartRelayerOn(ctx, agent, hyp, validator, archive, 0)
+	s.restartRelayerOn(ctx, agent, hyp, validator, archive, 0, relayerExportDB)
 	s.Run("pending message delivered", func() {
 		s.AssertERC20Balance(ctx, reth, tokenRouter, rethRecipient, erc20.Add(pending).BigInt())
 	})
 	// Then it follows the new chain from its first height.
-	s.restartRelayerOn(ctx, agent, hyp, archive, validator, r.initialHeight)
+	s.restartRelayerOn(ctx, agent, hyp, archive, validator, r.initialHeight, relayerExportDB)
 	s.Run("replay rejected", func() {
 		replay := &hypcoretypes.MsgProcessMessage{
 			MailboxId: cfg.MailboxID,
@@ -466,9 +478,9 @@ func (s *HyperlaneTestSuite) hyperlaneState(ctx context.Context, chain *cosmos.C
 }
 
 // restartRelayerOn restarts the relayer with its Celestia endpoints moved from
-// one node to another. indexFrom, if not zero, is the first Celestia height it
-// indexes.
-func (s *HyperlaneTestSuite) restartRelayerOn(ctx context.Context, agent *hyperlane.Agent, deployer *hyperlane.Deployer, from, to *cosmos.ChainNode, indexFrom int64) {
+// one node to another and its database in the deployer directory db. indexFrom,
+// if not zero, is the first Celestia height it indexes.
+func (s *HyperlaneTestSuite) restartRelayerOn(ctx context.Context, agent *hyperlane.Agent, deployer *hyperlane.Deployer, from, to *cosmos.ChainNode, indexFrom int64, db string) {
 	// The relayer container shares its volume with the deployer config.
 	s.Require().NoError(agent.RemoveContainer(ctx, tastoratypes.WithPreserveVolumes()), "failed to remove the relayer")
 
@@ -504,14 +516,114 @@ func (s *HyperlaneTestSuite) restartRelayerOn(ctx context.Context, agent *hyperl
 		index["from"] = indexFrom
 		celestiaCfg["index"] = index
 	}
-	// The relayer delivers messages in nonce order, so it keeps one database
-	// across both phases: the archive phase indexes every old message, and the
-	// new chain phase continues from indexFrom. The database is on the volume,
-	// which outlives the container.
-	relayerCfg["db"] = deployer.HomeDir() + "/relayer-db-export-restart"
+	relayerCfg["db"] = deployer.HomeDir() + "/" + db
 	bz, err = json.Marshal(relayerCfg)
 	s.Require().NoError(err)
 	s.Require().NoError(deployer.WriteFile(ctx, "relayer-config.json", bz), "failed to write the relayer config")
 
 	s.Require().NoError(agent.Start(ctx), "failed to start the relayer on %s", to.Name())
+}
+
+// relayerExportDB is the relayer database directory of the export tests. It is
+// on the deployer volume, which outlives the relayer container.
+const relayerExportDB = "relayer-db-export"
+
+// hyperlaneExportSetup is a Celestia chain with an archive node, an EVM chain
+// and a relayer between them.
+type hyperlaneExportSetup struct {
+	chain          *cosmos.Chain
+	archive        *cosmos.ChainNode
+	reth           *EvolveEVMChain
+	deployer       *hyperlane.Deployer
+	cfg            *hyperlane.CosmosConfig
+	tokenRouter    ethcommon.Address
+	agent          *hyperlane.Agent
+	rethDomain     uint32
+	celestiaDomain uint32
+	// validator signs Celestia checkpoints when the setup has a validator key.
+	validator *hyperlane.Agent
+}
+
+// setupHyperlaneExport starts the chains and the relayer for an export test.
+// The relayer database is relayerExportDB from the first start, so a restart
+// can keep it.
+func (s *HyperlaneTestSuite) setupHyperlaneExport(ctx context.Context) *hyperlaneExportSetup {
+	return s.setupHyperlaneExportWith(ctx, "")
+}
+
+// setupHyperlaneExportWith is setupHyperlaneExport. With a validator key, the
+// EVM mailbox's default ISM is a 1-of-1 messageIdMultisigIsm of that validator,
+// which runs as an agent and has announced its checkpoints before the relayer
+// starts.
+func (s *HyperlaneTestSuite) setupHyperlaneExportWith(ctx context.Context, validatorKey string) *hyperlaneExportSetup {
+	t := s.T()
+	chain, err := dockerchain.NewCelestiaChainBuilder(t, s.celestiaCfg).Build(ctx)
+	s.Require().NoError(err)
+	t.Cleanup(func() {
+		if err := chain.Remove(ctx); err != nil {
+			t.Logf("Error removing chain: %v", err)
+		}
+	})
+	s.Require().NoError(chain.Start(ctx))
+	archive := s.addArchiveNode(ctx, chain)
+
+	da := s.WithBridgeNodeNetwork(ctx, chain)
+	reth := s.BuildEvolveEVMChain(ctx, s.BridgeNodeAddress(da), RethChainName0, RethChainID0)
+
+	hypCfg := hyperlane.Config{
+		Logger:          s.logger,
+		DockerClient:    s.client,
+		DockerNetworkID: s.network,
+		HyperlaneImage:  hyperlane.DefaultDeployerImage(),
+	}
+	if validatorKey != "" {
+		addr, err := hyperlane.ValidatorAddress(validatorKey)
+		s.Require().NoError(err)
+		hypCfg.DefaultIsm = &hyperlane.IsmCfg{
+			Type:       "messageIdMultisigIsm",
+			Validators: []hyperlane.QuotedHexAddress{hyperlane.QuotedHexAddress(addr.Hex())},
+			Threshold:  1,
+		}
+	}
+	hyp, err := hyperlane.NewDeployer(ctx, hypCfg, t.Name(), []hyperlane.ChainConfigProvider{reth, chain})
+	s.Require().NoError(err)
+	s.Require().NoError(hyp.Deploy(ctx))
+
+	cfg, err := hyp.DeployCosmosNoopISM(ctx, cosmos.NewBroadcaster(chain), chain.GetFaucetWallet())
+	s.Require().NoError(err)
+	tokenRouter, err := hyp.EVMWarpTokenAddress(ctx)
+	s.Require().NoError(err)
+	s.EnrollRemoteRouters(ctx, chain, reth, hyp, tokenRouter, cfg.TokenID)
+
+	var validator *hyperlane.Agent
+	if validatorKey != "" {
+		validator = s.startHyperlaneValidator(ctx, chain, hyp, validatorKey)
+	}
+
+	s.setRelayerDB(ctx, hyp, relayerExportDB)
+	agent := s.StartRelayerAgent(ctx, hyp)
+	return &hyperlaneExportSetup{
+		chain:          chain,
+		archive:        archive,
+		reth:           reth,
+		deployer:       hyp,
+		cfg:            cfg,
+		tokenRouter:    tokenRouter,
+		agent:          agent,
+		rethDomain:     s.GetDomainForChain(ctx, reth.HyperlaneChainName(), hyp),
+		celestiaDomain: s.GetDomainForChain(ctx, HypCelestiaChainName, hyp),
+		validator:      validator,
+	}
+}
+
+// setRelayerDB sets the relayer database to the deployer directory db.
+func (s *HyperlaneTestSuite) setRelayerDB(ctx context.Context, deployer *hyperlane.Deployer, db string) {
+	bz, err := deployer.ReadFile(ctx, "relayer-config.json")
+	s.Require().NoError(err, "failed to read the relayer config")
+	var relayerCfg map[string]any
+	s.Require().NoError(json.Unmarshal(bz, &relayerCfg))
+	relayerCfg["db"] = deployer.HomeDir() + "/" + db
+	bz, err = json.Marshal(relayerCfg)
+	s.Require().NoError(err)
+	s.Require().NoError(deployer.WriteFile(ctx, "relayer-config.json", bz), "failed to write the relayer config")
 }

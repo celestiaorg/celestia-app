@@ -15,9 +15,9 @@ import (
 	"cosmossdk.io/store"
 	"cosmossdk.io/store/metrics"
 	storetypes "cosmossdk.io/store/types"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v11/x/signal"
-	"github.com/celestiaorg/celestia-app/v11/x/signal/types"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/x/signal"
+	"github.com/celestiaorg/celestia-app/v12/x/signal/types"
 	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	cmtversion "github.com/cometbft/cometbft/proto/tendermint/version"
 	dbm "github.com/cosmos/cosmos-db"
@@ -230,7 +230,7 @@ func fuzzSignalTryUpgrade(t *testing.T, script []byte) {
 				require.NoError(t, err)
 				require.NotNil(t, after, "quorum for version %d but no upgrade scheduled", wantVersion)
 				require.Equal(t, wantVersion, after.AppVersion)
-				require.Equal(t, height+appconsts.GetUpgradeHeightDelay(appconsts.TestChainID), after.UpgradeHeight)
+				require.Equal(t, height+appconsts.GetUpgradeHeightDelay(appconsts.TestChainID, 0), after.UpgradeHeight)
 			default:
 				require.NoError(t, err)
 				require.Nil(t, after, "upgrade scheduled without quorum")

@@ -8,10 +8,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	fibregrpc "github.com/celestiaorg/celestia-app/v11/fibre/internal/grpc"
-	"github.com/celestiaorg/celestia-app/v11/fibre/validator"
-	"github.com/celestiaorg/celestia-app/v11/pkg/rsema1d/rlc"
-	"github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	fibregrpc "github.com/celestiaorg/celestia-app/v12/fibre/internal/grpc"
+	"github.com/celestiaorg/celestia-app/v12/fibre/validator"
+	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d/rlc"
+	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	cmtmath "github.com/cometbft/cometbft/libs/math"
 	core "github.com/cometbft/cometbft/types"
@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -333,6 +334,9 @@ func (c *Client) uploadTo(
 		return nil
 	}
 
+	// Marshaled rows hold blob references until gRPC frees them.
+	codec := fibregrpc.NewUploadCodec(blob.retain, blob.release)
+
 	var resp *types.UploadShardResponse
 	for attempt := 0; ; attempt++ {
 		err := c.clientCache.Request(ctx, val, func(client fibregrpc.Client) error {
@@ -343,7 +347,7 @@ func (c *Client) uploadTo(
 			defer rpcCancel()
 			var err error
 			rpcStart := time.Now()
-			resp, err = client.UploadShard(rpcCtx, req)
+			resp, err = client.UploadShard(rpcCtx, req, grpc.ForceCodecV2(codec))
 			c.metrics.observeUploadToRPC(ctx, rpcStart, err == nil, valAddrStr)
 			return err
 		})

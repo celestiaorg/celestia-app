@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v11/pkg/hardfork/genesis"
+	"github.com/celestiaorg/celestia-app/v12/pkg/hardfork/genesis"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmttypes "github.com/cometbft/cometbft/types"
 	genutiltypes "github.com/cosmos/cosmos-sdk/x/genutil/types"
@@ -183,7 +183,7 @@ func TestInstall(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, json.Unmarshal(bz, &got))
 		require.Equal(t, *rep, got)
-		require.Contains(t, got.Status, "trial-import")
+		require.Contains(t, got.Status, "runbook")
 		require.Equal(t, []string{"genesis.json"}, entries(t, filepath.Dir(p.out)))
 		require.Equal(t, []string{"report.json"}, entries(t, filepath.Dir(p.rep)))
 	})

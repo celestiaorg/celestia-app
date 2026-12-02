@@ -21,7 +21,7 @@ import (
 
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	pebbledb "github.com/cockroachdb/pebble/v2"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	toml "github.com/pelletier/go-toml/v2"
@@ -131,11 +131,26 @@ func TestObjectStorageEndpointHost(t *testing.T) {
 func TestObjectStorageConfigNormalisesWhitespace(t *testing.T) {
 	cfg := testObjectStorageConfig()
 	want := cfg
+	want.ShardsPerObject = defaultShardsPerObject // Validate defaults the unset knob.
 	cfg.Region = " \tauto\n"
 	cfg.Bucket = " fibre-shards "
 	cfg.Prefix = " fibre "
 	require.NoError(t, cfg.Validate())
 	require.Equal(t, want, cfg)
+}
+
+func TestObjectStorageConfigShardsPerObject(t *testing.T) {
+	cfg := testObjectStorageConfig()
+	require.NoError(t, cfg.Validate())
+	require.Equal(t, defaultShardsPerObject, cfg.ShardsPerObject)
+
+	cfg = testObjectStorageConfig()
+	cfg.ShardsPerObject = maxShardsPerObject + 1
+	require.ErrorContains(t, cfg.Validate(), "shards_per_object")
+
+	cfg = testObjectStorageConfig()
+	cfg.ShardsPerObject = -1
+	require.ErrorContains(t, cfg.Validate(), "shards_per_object")
 }
 
 func TestStoreRejectsUnstablePrefix(t *testing.T) {

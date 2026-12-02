@@ -1,7 +1,7 @@
 name: dependabot-auto-tidy
 
 # test/docker-e2e is a separate Go module that pins the root module by relative
-# path (github.com/celestiaorg/celestia-app/v11 => ../..), so its indirect
+# path (github.com/celestiaorg/celestia-app/v12 => ../..), so its indirect
 # requirements are a derived artifact of the root go.mod. A Dependabot bump to a
 # root dependency can leave test/docker-e2e untidy and turn go-mod-tidy-check
 # red, which a maintainer then has to fix by hand. Regenerate and push the result
@@ -58,7 +58,7 @@ jobs:
           token: ${{ secrets.DEPENDABOT_AUTO_TIDY_TOKEN }}
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e #v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 #v7.1.0
         if: steps.creds.outputs.configured == 'true'
         with:
           go-version-file: "go.mod"
