@@ -50,6 +50,9 @@ func newStoreDropMarkersCmdWithDrop(drop func(context.Context, string, fibre.Dro
 			if err != nil {
 				return fmt.Errorf("get %q flag: %w", flagHome, err)
 			}
+			if opts.Limit <= 0 {
+				return errors.New("limit must be positive")
+			}
 			report, err := drop(cmd.Context(), home, opts, time.Now())
 			committed := opts.Apply && report.Markers > 0
 			if err != nil && !committed {
@@ -74,6 +77,7 @@ func newStoreDropMarkersCmdWithDrop(drop func(context.Context, string, fibre.Dro
 	cmd.Flags().StringVar(&opts.Backend, "backend", "", "select object, packed, or invalid (required)")
 	cmd.Flags().BoolVar(&opts.Apply, "yes", false, "apply the cleanup instead of previewing it")
 	cmd.Flags().BoolVar(&opts.ForceLive, "force-live", false, "include unexpired object or packed markers with a known expiry")
+	cmd.Flags().IntVar(&opts.Limit, "limit", fibre.DefaultDropMarkersLimit, "maximum markers per run (may return fewer); rerun to continue")
 	return cmd
 }
 
@@ -97,6 +101,9 @@ func writeDropMarkersReport(out io.Writer, opts fibre.DropMarkersOptions, report
 	slices.Sort(reasons)
 	for _, reason := range reasons {
 		fmt.Fprintf(w, "skipped: %d (%s)\n", report.Skipped[reason], reason)
+	}
+	if report.Limited {
+		fmt.Fprintln(w, "Cleanup limited: more markers may remain; rerun with --yes to continue applying cleanup.")
 	}
 	return w.Flush()
 }

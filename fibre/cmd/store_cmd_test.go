@@ -326,3 +326,32 @@ func packedMarkerValue(t *testing.T, size, offset uint64, packID string) []byte 
 	binary.BigEndian.PutUint64(marker[10:], offset)
 	return append(marker, id...)
 }
+
+func TestStoreDropMarkersLimit(t *testing.T) {
+	for _, limit := range []string{"0", "-1", "2"} {
+		t.Run(limit, func(t *testing.T) {
+			called := false
+			cmd := newStoreDropMarkersCmdWithDrop(func(_ context.Context, _ string, opts fibre.DropMarkersOptions, _ time.Time) (fibre.DropMarkersReport, error) {
+				called = true
+				require.Equal(t, 2, opts.Limit)
+				return fibre.DropMarkersReport{Markers: 2, Limited: true}, nil
+			})
+			cmd.PersistentPreRunE = nil
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			cmd.Flags().String(flagHome, t.TempDir(), "")
+			cmd.SetArgs([]string{"--backend", "packed", "--limit", limit})
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			err := cmd.ExecuteContext(t.Context())
+			if limit == "2" {
+				require.NoError(t, err)
+				require.True(t, called)
+				require.Contains(t, output.String(), "Dry run: 2 packed markers")
+				require.Contains(t, output.String(), "more markers may remain")
+			} else {
+				require.ErrorContains(t, err, "limit must be positive")
+				require.False(t, called)
+			}
+		})
+	}
+}

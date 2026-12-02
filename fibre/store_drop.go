@@ -22,6 +22,7 @@ type DropMarkersOptions struct {
 	Backend   string
 	Apply     bool
 	ForceLive bool
+	Limit     int // Zero uses DefaultDropMarkersLimit.
 }
 
 // DropMarkersReport describes selected markers and the payloads their removal leaves behind.
@@ -31,6 +32,7 @@ type DropMarkersReport struct {
 	ObjectKeys    []string
 	EmptiedPacks  []string
 	Skipped       map[string]int
+	Limited       bool // More markers may remain; an exact remaining count is not computed.
 }
 
 type dropPruneEntry struct {
@@ -48,9 +50,10 @@ type dropCandidate struct {
 }
 
 const (
-	dropIdentitySize   = 4*sha256.Size + 1 // commitment, separator, promise hash
-	maxDropScanEntries = 250_000
-	maxDropBatchBytes  = 32 << 20
+	dropIdentitySize = 4*sha256.Size + 1 // commitment, separator, promise hash
+	// DefaultDropMarkersLimit bounds candidate verification and report memory.
+	DefaultDropMarkersLimit = 10_000
+	maxDropBatchBytes       = 32 << 20
 )
 
 // DropStoreMarkers previews or atomically removes offline Fibre metadata without accessing payloads.
@@ -78,9 +81,11 @@ func DropStoreMarkers(ctx context.Context, path string, opts DropMarkersOptions,
 		}
 	}()
 
-	prune, err := indexDropPruneEntries(ctx, db)
-	if err != nil {
-		return report, err
+	if opts.Limit < 0 {
+		return report, errors.New("limit must be positive")
+	}
+	if opts.Limit == 0 {
+		opts.Limit = DefaultDropMarkersLimit
 	}
 	var object *objectBackend
 	if opts.Backend == storageBackendObject {
@@ -93,86 +98,159 @@ func DropStoreMarkers(ctx context.Context, path string, opts DropMarkersOptions,
 		}
 	}
 	report.Skipped = make(map[string]int)
-	candidates, seenHashes, packRefs, err := scanDropCandidates(ctx, db, opts, now.UTC().Truncate(time.Minute), prune, object, report.Skipped)
-	if err != nil {
-		return DropMarkersReport{}, err
+	for start := ""; ; {
+		candidates, next, err := scanDropCandidates(ctx, db, opts, start, report.Skipped)
+		more := next != ""
+		if err != nil {
+			return DropMarkersReport{}, err
+		}
+		prune, seenHashes, packRefs, err := verifyDropCandidates(ctx, db, candidates)
+		if err != nil {
+			return DropMarkersReport{}, err
+		}
+		batch := db.NewBatch()
+		err = stageDropCandidates(ctx, db, batch, &report, candidates, prune, seenHashes, packRefs, object, opts, now.UTC().Truncate(time.Minute))
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil && opts.Apply && report.Markers > 0 {
+			err = batch.Commit(pebbledb.Sync)
+		}
+		report.Limited = report.Limited || more
+		// Close before advancing to another window; skipped windows must not accumulate batches.
+		closeErr := batch.Close()
+		if err != nil {
+			return DropMarkersReport{}, fmt.Errorf("marker cleanup: %w", err)
+		}
+		if closeErr != nil {
+			return report, fmt.Errorf("closing marker cleanup batch: %w", closeErr)
+		}
+		if report.Markers > 0 || !more {
+			return report, nil
+		}
+		// Advance past unsafe windows rather than repeatedly selecting the same skipped records.
+		start = next
+		report.Limited = false
 	}
+}
 
-	batch := db.NewBatch()
-	defer batch.Close()
+func stageDropCandidates(ctx context.Context, db *pebbledb.DB, batch *pebbledb.Batch, report *DropMarkersReport, candidates []dropCandidate, prune map[string]dropPruneEntry, seenHashes map[string]int, packRefs map[[packIDSize]byte]int, object *objectBackend, opts DropMarkersOptions, cutoff time.Time) error {
 	packs := make(map[[packIDSize]byte][]dropCandidate)
 	for _, c := range candidates {
+		commitment, _, _ := parseShardKey(c.key)
+		entry := prune[c.key]
+		c.prune = entry.key
+		if reason := checkDropCandidate(&c, commitment, entry, object, opts, cutoff); reason != "" {
+			report.Skipped[reason]++
+			continue
+		}
 		if seenHashes[string(c.hash)] != 1 {
 			report.Skipped["promise hash shared by multiple shard keys"]++
 			continue
 		}
 		if opts.Backend == storageBackendPacked {
 			packs[c.pack] = append(packs[c.pack], c)
-		} else if err := addDropCandidate(batch, &report, c); err != nil {
-			return DropMarkersReport{}, err
+		} else if err := addDropCandidate(batch, report, c); err != nil {
+			return err
 		}
 	}
 	for _, pack := range slices.SortedFunc(maps.Keys(packs), func(a, b [packIDSize]byte) int {
 		return bytes.Compare(a[:], b[:])
 	}) {
 		if err := ctx.Err(); err != nil {
-			return DropMarkersReport{}, err
+			return err
 		}
-		if err := dropPackMembers(db, batch, &report, pack, packs[pack], packRefs[pack]); err != nil {
-			return DropMarkersReport{}, err
+		// Admit an entire pack update, including its membership change, or none of it.
+		group := db.NewBatch()
+		part := DropMarkersReport{Skipped: make(map[string]int)}
+		err := dropPackMembers(db, group, &part, pack, packs[pack], packRefs[pack])
+		fits := group.Len() <= maxDropBatchBytes-batch.Len()
+		if err == nil && fits {
+			if part.RecordedBytes > math.MaxUint64-report.RecordedBytes {
+				err = errors.New("recorded marker bytes overflow")
+			} else {
+				err = batch.Apply(group, nil)
+			}
+		}
+		err = errors.Join(err, group.Close())
+		if err != nil {
+			return err
+		}
+		if !fits {
+			report.Limited = true
+			break
+		}
+		report.Markers += part.Markers
+		report.RecordedBytes += part.RecordedBytes
+		report.EmptiedPacks = append(report.EmptiedPacks, part.EmptiedPacks...)
+		for reason, count := range part.Skipped {
+			report.Skipped[reason] += count
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return DropMarkersReport{}, err
-	}
-	if opts.Apply && report.Markers > 0 {
-		if err := batch.Commit(pebbledb.Sync); err != nil {
-			return DropMarkersReport{}, fmt.Errorf("committing marker cleanup: %w", err)
-		}
-	}
-	return report, nil
+	return nil
 }
 
-func scanDropCandidates(ctx context.Context, db *pebbledb.DB, opts DropMarkersOptions, cutoff time.Time, prune map[string]dropPruneEntry, object *objectBackend, skipped map[string]int) ([]dropCandidate, map[string]int, map[[packIDSize]byte]int, error) {
+// Discover only a bounded window. Verification still reads the complete keyspaces.
+func scanDropCandidates(ctx context.Context, db *pebbledb.DB, opts DropMarkersOptions, start string, skipped map[string]int) ([]dropCandidate, string, error) {
 	var candidates []dropCandidate
-	seenHashes := make(map[string]int)
-	packRefs := make(map[[packIDSize]byte]int)
-	err := scanDropKeys(ctx, db, shardKeyPrefix, 1024, func(key, value []byte) {
-		// A malformed key can still have a recognizable packed value.
-		if opts.Backend == storageBackendPacked {
-			countDropPackReference(packRefs, value)
-		}
+	next := ""
+	limit := min(opts.Limit, DefaultDropMarkersLimit)
+	err := scanDropKeys(ctx, db, shardKeyPrefix, start, 1024, func(key, value []byte) bool {
 		if len(key) != len(shardKeyPrefix)+dropIdentitySize {
 			if opts.Backend == storageBackendInvalid {
 				skipped["invalid shard key"]++
 			}
-			return
+			return true
 		}
 		keyText := string(key)
 		c, hash, ok := parseShardKey(keyText)
-		if ok && len(hash) == sha256.Size {
-			seenHashes[string(hash)]++
-		}
 		backend, size, pack, _ := classifyShardMarker(value)
 		if !ok {
 			backend = storageBackendInvalid
 		}
 		if backend != opts.Backend {
-			return
+			return true
 		}
 		if !ok || len(hash) != sha256.Size || !bytes.Equal(key, shardKey(c, hash)) {
 			skipped["invalid shard key"]++
-			return
+			return true
 		}
-		entry := prune[keyText]
-		candidate := dropCandidate{key: keyText, prune: entry.key, hash: hash, size: uint64(size), pack: pack}
-		if reason := checkDropCandidate(&candidate, c, entry, object, opts, cutoff); reason != "" {
-			skipped[reason]++
-			return
+		if len(candidates) == limit {
+			next = keyText
+			return false
 		}
-		candidates = append(candidates, candidate)
+		candidates = append(candidates, dropCandidate{key: keyText, hash: hash, size: uint64(size), pack: pack})
+		return true
 	})
-	return candidates, seenHashes, packRefs, err
+	return candidates, next, err
+}
+
+func verifyDropCandidates(ctx context.Context, db *pebbledb.DB, candidates []dropCandidate) (map[string]dropPruneEntry, map[string]int, map[[packIDSize]byte]int, error) {
+	prune := make(map[string]dropPruneEntry, len(candidates))
+	seenHashes := make(map[string]int, len(candidates))
+	packRefs := make(map[[packIDSize]byte]int)
+	for _, c := range candidates {
+		prune[c.key] = dropPruneEntry{}
+		seenHashes[string(c.hash)] = 0
+		packRefs[c.pack] = 0
+	}
+	if len(candidates) == 0 {
+		return prune, seenHashes, packRefs, nil
+	}
+	err := scanDropKeys(ctx, db, shardKeyPrefix, "", 1024, func(key, value []byte) bool {
+		countDropPackReference(packRefs, value)
+		if len(key) == len(shardKeyPrefix)+dropIdentitySize {
+			_, hash, ok := parseShardKey(string(key))
+			if _, tracked := seenHashes[string(hash)]; ok && tracked {
+				seenHashes[string(hash)]++
+			}
+		}
+		return true
+	})
+	if err == nil {
+		err = indexDropPruneEntries(ctx, db, prune)
+	}
+	return prune, seenHashes, packRefs, err
 }
 
 func checkDropCandidate(candidate *dropCandidate, commitment Commitment, entry dropPruneEntry, object *objectBackend, opts DropMarkersOptions, cutoff time.Time) string {
@@ -195,25 +273,28 @@ func checkDropCandidate(candidate *dropCandidate, commitment Commitment, entry d
 	return ""
 }
 
-func indexDropPruneEntries(ctx context.Context, db *pebbledb.DB) (map[string]dropPruneEntry, error) {
-	entries := make(map[string]dropPruneEntry)
-	err := scanDropKeys(ctx, db, "/prune/", 0, func(key, _ []byte) {
+func indexDropPruneEntries(ctx context.Context, db *pebbledb.DB, entries map[string]dropPruneEntry) error {
+	return scanDropKeys(ctx, db, "/prune/", "", 0, func(key, _ []byte) bool {
 		if len(key) < len("/prune/")+dropIdentitySize {
-			return
+			return true
 		}
 		sep := len(key) - dropIdentitySize - 1
 		if key[sep] != '/' {
-			return
+			return true
 		}
 		c, hash, ok := parseShardKey(shardKeyPrefix + string(key[sep+1:]))
 		if !ok || len(hash) != sha256.Size {
-			return
+			return true
 		}
 		id := string(shardKey(c, hash))
-		_, duplicate := entries[id]
+		previous, tracked := entries[id]
+		if !tracked {
+			return true
+		}
+		duplicate := previous.key != "" || previous.ambiguous
 		if sep != len("/prune/")+len("200601021504") {
 			entries[id] = dropPruneEntry{ambiguous: true}
-			return
+			return true
 		}
 		text := string(key)
 		at, validTime := parsePruneTime(text)
@@ -221,8 +302,8 @@ func indexDropPruneEntries(ctx context.Context, db *pebbledb.DB) (map[string]dro
 			key: text, at: at,
 			ambiguous: duplicate || !validTime || !bytes.Equal(key, pruneKey(at, c, hash)),
 		}
+		return true
 	})
-	return entries, err
 }
 
 func countDropPackReference(refs map[[packIDSize]byte]int, value []byte) {
@@ -230,7 +311,9 @@ func countDropPackReference(refs map[[packIDSize]byte]int, value []byte) {
 		// An identifiable reference can block an orphan report even if its offset is corrupt.
 		var pack [packIDSize]byte
 		copy(pack[:], value[packedMarkerSize-packIDSize:packedMarkerSize])
-		refs[pack]++
+		if _, tracked := refs[pack]; tracked {
+			refs[pack]++
+		}
 	}
 }
 
@@ -277,19 +360,20 @@ func readDropObjectNamespace(db *pebbledb.DB) (objectNamespace, bool, error) {
 	return ns, true, nil
 }
 
-func scanDropKeys(ctx context.Context, db *pebbledb.DB, prefix string, maxValue int, visit func(key, value []byte)) (err error) {
+func scanDropKeys(ctx context.Context, db *pebbledb.DB, prefix, start string, maxValue int, visit func(key, value []byte) bool) (err error) {
 	lower := []byte(prefix)
 	iter, err := db.NewIter(&pebbledb.IterOptions{LowerBound: lower, UpperBound: prefixUpperBound(lower)})
 	if err != nil {
 		return fmt.Errorf("opening %s iterator: %w", prefix, err)
 	}
 	defer func() { err = errors.Join(err, iter.Close()) }()
-	for valid, count := iter.First(), 0; valid; valid, count = iter.Next(), count+1 {
+	valid := iter.First()
+	if start != "" {
+		valid = iter.SeekGE([]byte(start))
+	}
+	for ; valid; valid = iter.Next() {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		if count == maxDropScanEntries {
-			return fmt.Errorf("%s scan exceeds %d entries; no cleanup applied", prefix, maxDropScanEntries)
 		}
 		var value []byte
 		if maxValue > 0 {
@@ -298,7 +382,9 @@ func scanDropKeys(ctx context.Context, db *pebbledb.DB, prefix string, maxValue 
 				return fmt.Errorf("reading %s value: %w", prefix, err)
 			}
 		}
-		visit(iter.Key(), value)
+		if !visit(iter.Key(), value) {
+			break
+		}
 	}
 	return iter.Error()
 }
