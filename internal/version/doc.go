@@ -5,10 +5,18 @@
 //	[version-reporting]
 //	endpoint = "https://collector.example.com"
 //	interval = "1h"
+//	headers = { Authorization = "Bearer <token>" }
 //
 // An empty endpoint disables reporting. The endpoint is a base URL; /v1/metrics
 // is appended while preserving any path prefix. The interval defaults to one
 // hour. Run celestia-appd config sync to add these settings to an existing file.
+//
+// Headers default to an empty map. Set the complete Authorization value supplied
+// by the collector operator: "Bearer <token>" or "Basic <base64(username:password)>".
+// Configured headers require HTTPS and disable redirects. Settings are loaded at
+// startup; restart after changing credentials. Protect app.toml and config-sync
+// backups because they contain the header values. Authenticated export errors
+// omit collector response details that could echo credentials.
 //
 // Eligibility is checked at startup and on each interval using core's local
 // status. Reports are sent only when the node is caught up and its consensus
