@@ -3,6 +3,7 @@ package version
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -53,6 +54,54 @@ func TestReadConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReadConfigHeaders(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		want       map[string]string
+		wantErr    bool
+	}{
+		{name: "absent"},
+		{name: "empty", text: "headers = {}", want: map[string]string{}},
+		{name: "bearer", text: `headers = { Authorization = "Bearer test-token" }`, want: map[string]string{"authorization": "Bearer test-token"}},
+		{name: "basic", text: `headers = { Authorization = "Basic dXNlcjp0ZXN0" }`, want: map[string]string{"authorization": "Basic dXNlcjp0ZXN0"}},
+		{name: "table", text: "[version-reporting.headers]\nAuthorization = \"Bearer test-token\"", want: map[string]string{"authorization": "Bearer test-token"}},
+		{name: "not a map", text: `headers = "test-token"`, wantErr: true},
+		{name: "non-string value", text: `headers = { Authorization = 123 }`, wantErr: true},
+		{name: "nested value", text: `headers = { Authorization = { token = "test-token" } }`, wantErr: true},
+		{name: "invalid name", text: `headers = { "test-token bad" = "value" }`, wantErr: true},
+		{name: "newline", text: `headers = { Authorization = "Bearer test-token\r\nInjected: value" }`, wantErr: true},
+		{name: "null", text: `headers = { Authorization = "Bearer test-token\u0000" }`, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := viper.New()
+			v.SetConfigType("toml")
+			require.NoError(t, v.ReadConfig(strings.NewReader("[version-reporting]\nendpoint = \"https://collector.example.com\"\n"+tc.text)))
+			cfg, err := readConfig(v)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.NotContains(t, err.Error(), "test-token")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.headers)
+		})
+	}
+}
+
+func TestHeadersRequireHTTPS(t *testing.T) {
+	v := viper.New()
+	v.Set("version-reporting.endpoint", "http://localhost:4318")
+	v.Set("version-reporting.headers", map[string]string{"Authorization": "Bearer test-token"})
+	_, err := readConfig(v)
+	require.ErrorContains(t, err, "HTTPS")
+	// Invalid configuration must stop before touching a node or making requests.
+	Run(t.Context(), &node.Node{}, v, log.NewNopLogger())
+	v.Set("version-reporting.endpoint", "")
+	v.Set("version-reporting.headers", "invalid but unused")
+	_, err = readConfig(v)
+	require.NoError(t, err, "an empty endpoint must keep reporting disabled")
 }
 
 func TestDisabledAndMissingNode(t *testing.T) {

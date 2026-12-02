@@ -522,6 +522,28 @@ func TestMergeConfigNestedTables(t *testing.T) {
 	}
 }
 
+func TestSyncVersionReportingHeaders(t *testing.T) {
+	reference, err := renderAppConfig()
+	require.NoError(t, err)
+	for _, headers := range []string{
+		`headers = { Authorization = "Bearer operator-token", X-Api-Key = "operator-key" }`,
+		"[version-reporting.headers]\nAuthorization = \"Basic dXNlcjp0ZXN0\"\nX-Api-Key = \"operator-key\"",
+	} {
+		original := []byte("[version-reporting]\nendpoint = \"https://collector.example.com\"\n" + headers + "\n")
+		updated, added, err := mergeConfig(original, reference)
+		require.NoError(t, err)
+		require.NotContains(t, added, "version-reporting.headers")
+		var before, after map[string]any
+		require.NoError(t, toml.Unmarshal(original, &before))
+		require.NoError(t, toml.Unmarshal(updated, &after))
+		require.Equal(t, before["version-reporting"].(map[string]any)["headers"], after["version-reporting"].(map[string]any)["headers"])
+		second, added, err := mergeConfig(updated, reference)
+		require.NoError(t, err)
+		require.Empty(t, added)
+		require.Equal(t, updated, second)
+	}
+}
+
 func TestSyncAppConfigFile(t *testing.T) {
 	reference, err := renderAppConfig()
 	require.NoError(t, err)
@@ -538,6 +560,7 @@ func TestSyncAppConfigFile(t *testing.T) {
 	sctx := startContext(t, home)
 	require.Empty(t, sctx.Viper.GetString("version-reporting.endpoint"))
 	require.Equal(t, "1h", sctx.Viper.GetString("version-reporting.interval"))
+	require.Empty(t, sctx.Viper.GetStringMapString("version-reporting.headers"))
 
 	t.Log("dry run reports an older app.toml's missing settings and writes nothing")
 	path := filepath.Join(t.TempDir(), "app.toml")
@@ -548,6 +571,7 @@ func TestSyncAppConfigFile(t *testing.T) {
 	require.Contains(t, added, "streaming.abci.keys")
 	require.Contains(t, added, "version-reporting.endpoint")
 	require.Contains(t, added, "version-reporting.interval")
+	require.Contains(t, added, "version-reporting.headers")
 	require.Empty(t, backup)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)

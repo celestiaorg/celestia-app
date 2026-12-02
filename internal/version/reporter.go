@@ -2,7 +2,9 @@ package version
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/instrumentation"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
+	"golang.org/x/net/http/httpguts"
 )
 
 const (
@@ -24,6 +27,7 @@ const (
 type config struct {
 	endpoint string
 	interval time.Duration
+	headers  map[string]string
 }
 
 func (c config) validate() error {
@@ -37,6 +41,15 @@ func (c config) validate() error {
 	if c.interval <= 0 {
 		return fmt.Errorf("version-reporting interval must be positive")
 	}
+	if len(c.headers) > 0 && u.Scheme != "https" {
+		return errors.New("version-reporting headers require an HTTPS endpoint")
+	}
+	for name, value := range c.headers {
+		if !httpguts.ValidHeaderFieldName(name) || !httpguts.ValidHeaderFieldValue(value) {
+			// A malformed name or value may contain credentials; do not echo it.
+			return errors.New("invalid version-reporting HTTP header")
+		}
+	}
 	return nil
 }
 
@@ -49,16 +62,25 @@ func run(ctx context.Context, cfg config, chainID string, status func() (*ctypes
 	if err != nil {
 		return err
 	}
-	exporter, err := otlpmetrichttp.New(ctx,
+	opts := []otlpmetrichttp.Option{
 		otlpmetrichttp.WithEndpointURL(endpoint),
 		otlpmetrichttp.WithTimeout(exportTimeout),
 		// Do not send the operator's general telemetry credentials to this collector.
 		// A nil TLS config uses system trust roots without a client certificate.
-		otlpmetrichttp.WithHeaders(nil),
+		otlpmetrichttp.WithHeaders(cfg.headers),
 		otlpmetrichttp.WithTLSClientConfig(nil),
 		// The next periodic report is the retry; do not queue stale reports.
 		otlpmetrichttp.WithRetry(otlpmetrichttp.RetryConfig{Enabled: false}),
-	)
+	}
+	if len(cfg.headers) > 0 {
+		opts = append(opts, otlpmetrichttp.WithHTTPClient(&http.Client{
+			Timeout: exportTimeout,
+			// Even same-host redirects can disclose credentials to another path
+			// or downgrade to HTTP. Report directly to the configured endpoint.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}))
+	}
+	exporter, err := otlpmetrichttp.New(ctx, opts...)
 	if err != nil {
 		return err
 	}
@@ -103,7 +125,12 @@ func run(ctx context.Context, cfg config, chainID string, status func() (*ctypes
 		}
 		exportCtx, cancel := context.WithTimeout(ctx, exportTimeout)
 		defer cancel()
-		return exporter.Export(exportCtx, &data)
+		err = exporter.Export(exportCtx, &data)
+		if err != nil && len(cfg.headers) > 0 {
+			// Export errors can include a collector response that echoes credentials.
+			return errors.New("authenticated version export failed; check collector authentication and availability")
+		}
+		return err
 	}
 
 	ticker := time.NewTicker(cfg.interval)

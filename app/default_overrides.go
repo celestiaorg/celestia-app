@@ -319,6 +319,11 @@ endpoint = ""
 
 # Check eligibility and report immediately after startup, then at this interval.
 interval = "1h"
+
+# Optional HTTP headers for collector authentication. Requires HTTPS when non-empty.
+# Examples: { Authorization = "Bearer <token>" } or { Authorization = "Basic <base64(username:password)>" }.
+# Protect this file and config-sync backups; restart the node after changing credentials.
+headers = {}
 `
 
 func DefaultAppConfig() *serverconfig.Config {
