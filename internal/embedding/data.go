@@ -17,8 +17,8 @@ const (
 	v7Version  = "v7.0.3-mocha"
 	v8Version  = "v8.0.8"
 	v9Version  = "v9.0.8"
-	v10Version = "v10.5.0"
-	v11Version = "v11.0.0"
+	v10Version = "v10.6.0"
+	v11Version = "v11.0.1-corto"
 )
 
 // CelestiaAppV3 returns the compressed platform specific Celestia binary and
