@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -91,4 +92,38 @@ func TestPruneStaleBinariesContinuesAfterRemoveError(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{staged}, removed)
 	require.NoDirExists(t, staged)
+}
+
+func TestPruneStaleBinariesAbandonedStaging(t *testing.T) {
+	original := nodeHome
+	nodeHome = t.TempDir()
+	t.Cleanup(func() { nodeHome = original })
+	binDir := filepath.Join(nodeHome, "bin")
+	old := time.Now().Add(-2 * abandonedStagingAge)
+
+	makeStaging := func(name string, dirTime, fileTime time.Time) string {
+		dir := filepath.Join(binDir, name)
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "bin"), 0o755))
+		file := filepath.Join(dir, "bin", "celestia-appd")
+		require.NoError(t, os.WriteFile(file, []byte("partial"), 0o700))
+		require.NoError(t, os.Chtimes(file, fileTime, fileTime))
+		require.NoError(t, os.Chtimes(filepath.Join(dir, "bin"), dirTime, dirTime))
+		require.NoError(t, os.Chtimes(dir, dirTime, dirTime))
+		return dir
+	}
+	abandoned := makeStaging(".v9.0.8.tmp-111", old, old)
+	fresh := makeStaging(".v9.0.8.tmp-222", time.Now(), time.Now())
+	// An old directory whose file is still being written is still in use.
+	writing := makeStaging(".v9.0.8.tmp-333", old, time.Now())
+	future := time.Now().Add(abandonedStagingAge)
+	clockSkew := makeStaging(".v9.0.8.tmp-444", future, future)
+
+	removed, err := PruneStaleBinaries(nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{abandoned}, removed)
+	require.NoDirExists(t, abandoned)
+	require.NoDirExists(t, abandoned+staleSuffix)
+	for _, dir := range []string{fresh, writing, clockSkew} {
+		require.FileExists(t, filepath.Join(dir, "bin", "celestia-appd"))
+	}
 }

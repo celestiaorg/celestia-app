@@ -5,6 +5,7 @@ package keeper
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"cosmossdk.io/math"
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
@@ -16,15 +17,13 @@ import (
 
 // Keeper manages forwarding module state and coordinates with Hyperlane warp for cross-chain transfers.
 type Keeper struct {
-	bankKeeper      types.BankKeeper
-	warpKeeper      types.WarpKeeper
-	hyperlaneKeeper types.HyperlaneKeeper
+	bankKeeper types.BankKeeper
+	warpKeeper types.WarpKeeper
 }
 
 func NewKeeper(
 	bankKeeper types.BankKeeper,
 	warpKeeper types.WarpKeeper,
-	hyperlaneKeeper types.HyperlaneKeeper,
 ) Keeper {
 	if bankKeeper == nil {
 		panic("bankKeeper cannot be nil")
@@ -32,14 +31,10 @@ func NewKeeper(
 	if warpKeeper == nil {
 		panic("warpKeeper cannot be nil")
 	}
-	if hyperlaneKeeper == nil {
-		panic("hyperlaneKeeper cannot be nil")
-	}
 
 	return Keeper{
-		bankKeeper:      bankKeeper,
-		warpKeeper:      warpKeeper,
-		hyperlaneKeeper: hyperlaneKeeper,
+		bankKeeper: bankKeeper,
+		warpKeeper: warpKeeper,
 	}
 }
 
@@ -104,25 +99,24 @@ func (k Keeper) ExecuteWarpTransfer(
 // hook that gets charged. Some hooks price the dispatch off the metadata; hooks that don't
 // (e.g. the default IGP) ignore it.
 func (k Keeper) QuoteIgpFeeForToken(ctx sdk.Context, token warptypes.HypToken, destDomain uint32, customHookId *util.HexAddress, customHookMetadata []byte) (sdk.Coin, error) {
-	router, err := k.GetEnrolledRouter(ctx, token.Id, destDomain)
-	if err != nil {
-		return sdk.Coin{}, fmt.Errorf("no router for domain %d: %w", destDomain, err)
-	}
-	gasLimit := router.Gas
-
 	// nil customHookId => mailbox default hook (zero address), preserving prior behavior.
 	hookId := util.NewZeroAddress()
 	if customHookId != nil {
 		hookId = *customHookId
 	}
 
-	metadata := util.StandardHookMetadata{GasLimit: gasLimit, CustomHookMetadata: customHookMetadata}
-	message := util.HyperlaneMessage{Destination: destDomain}
-
-	quotedFee, err := k.hyperlaneKeeper.QuoteDispatch(ctx, token.OriginMailbox, hookId, metadata, message)
+	// Warp only decodes metadata when CustomHookId is nonempty. An explicit
+	// zero ID selects the mailbox default while preserving metadata-only requests.
+	quote, err := k.warpKeeper.QuoteRemoteTransfer(ctx, &warptypes.QueryQuoteRemoteTransferRequest{
+		Id:                 token.Id.String(),
+		DestinationDomain:  strconv.FormatUint(uint64(destDomain), 10),
+		CustomHookId:       hookId.String(),
+		CustomHookMetadata: util.EncodeEthHex(customHookMetadata),
+	})
 	if err != nil {
-		return sdk.Coin{}, fmt.Errorf("failed to quote dispatch: %w", err)
+		return sdk.Coin{}, fmt.Errorf("failed to quote remote transfer: %w", err)
 	}
+	quotedFee := quote.GasPayment
 
 	// Multi-denom IGP fees not supported
 	if len(quotedFee) > 1 {

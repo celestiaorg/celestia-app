@@ -128,3 +128,29 @@ func TestEnsureBinaryDecompressed_Concurrent(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, binary, got)
 }
+
+// TestPublishStagingReplaced covers an extraction that was frozen long enough
+// for PruneStaleBinaries to remove its staging directory. Writing the next tar
+// entry recreates the directory without the earlier entries, so it must not be
+// published as a complete extraction.
+func TestPublishStagingReplaced(t *testing.T) {
+	binDir := t.TempDir()
+	staging := filepath.Join(binDir, ".v9.0.8.tmp-123")
+	require.NoError(t, os.Mkdir(staging, 0o755))
+	created, err := os.Open(staging)
+	require.NoError(t, err)
+	defer created.Close()
+
+	require.NoError(t, os.RemoveAll(staging))
+	require.NoError(t, os.Mkdir(staging, 0o755))
+	target := filepath.Join(binDir, "v9.0.8")
+	require.ErrorContains(t, publishStaging(created, target), "replaced")
+	require.NoDirExists(t, target)
+
+	replaced, err := os.Open(staging)
+	require.NoError(t, err)
+	defer replaced.Close()
+	require.NoError(t, publishStaging(replaced, target))
+	require.DirExists(t, target)
+	require.NoDirExists(t, staging)
+}
