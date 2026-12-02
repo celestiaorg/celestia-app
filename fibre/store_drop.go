@@ -89,12 +89,9 @@ func DropStoreMarkers(ctx context.Context, path string, opts DropMarkersOptions,
 	}
 	var object *objectBackend
 	if opts.Backend == storageBackendObject {
-		ns, found, err := readDropObjectNamespace(db)
-		if err != nil && !errors.Is(err, ErrStoreIntegrity) {
+		object, err = readDropObjectBackend(db)
+		if err != nil {
 			return report, err
-		}
-		if found {
-			object = &objectBackend{namespace: ns}
 		}
 	}
 	report.Skipped = make(map[string]int)
@@ -315,6 +312,17 @@ func countDropPackReference(refs map[[packIDSize]byte]int, value []byte) {
 			refs[pack]++
 		}
 	}
+}
+
+func readDropObjectBackend(db *pebbledb.DB) (*objectBackend, error) {
+	ns, found, err := readDropObjectNamespace(db)
+	if err != nil && !errors.Is(err, ErrStoreIntegrity) {
+		return nil, err
+	}
+	if !found {
+		return nil, nil
+	}
+	return &objectBackend{namespace: ns}, nil
 }
 
 func readDropObjectNamespace(db *pebbledb.DB) (objectNamespace, bool, error) {
