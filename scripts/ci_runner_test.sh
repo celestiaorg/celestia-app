@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Jobs in these workflows must pick their runner from the TRUSTED_CI_RUNNER
-# repository variable, so CI can move to a self-hosted runner pool without a
-# code change. Fails on any job that pins ubuntu-latest directly.
+# Jobs in the workflows that run in the merge queue must pick their runner from
+# the TRUSTED_CI_RUNNER repository variable, so the merge queue can move to a
+# paid runner pool without a code change. Fails on any job that pins
+# ubuntu-latest directly.
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 workflows=(build.yml lint.yml test.yml test-coverage.yml protobuf.yml)
-expected="runs-on: \${{ vars.TRUSTED_CI_RUNNER || 'ubuntu-latest' }}"
+expected="runs-on: \${{ github.event_name != 'pull_request' && vars.TRUSTED_CI_RUNNER || 'ubuntu-latest' }}"
 
 status=0
 for wf in "${workflows[@]}"; do
