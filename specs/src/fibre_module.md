@@ -12,7 +12,7 @@ The module manages escrow balances, delayed withdrawals, payment deduction, proc
 2. The escrow owner creates a signed `PaymentPromise` off-chain. The promise names the chain, validator-set height, namespace, blob size, blob version, commitment, creation timestamp, escrow-owner secp256k1 public key, and secp256k1 signature.
 3. A validator or Fibre server performs stateless validation locally and can call `Query/ValidatePaymentPromise` for stateful validation. The query checks freshness, expiry, height window, replay status, escrow existence, and total escrow balance. With the default local promise cache enabled, it also verifies the owner signature and reserves a local budget; see [Queries](#queries).
 4. A normal settlement submits `MsgPayForFibre` containing exactly one payment promise and validator signatures. The ante handler verifies validator signatures in CheckTx and ProcessProposal. In PrepareProposal, ProcessProposal and FinalizeBlock the ante handler then validates the promise, deducts the payment from escrow, records the promise hash as processed, and emits `EventPayForFibre`. The message handler does nothing.
-5. A timeout settlement submits `MsgPaymentPromiseTimeout` after `creation_timestamp + payment_promise_timeout`. The message server validates the promise and state, skips normal expiry and height-window checks, deducts the same payment amount from escrow, records the promise hash as processed, and emits `EventPaymentPromiseTimeout`.
+5. A timeout settlement submits `MsgPaymentPromiseTimeout` after `creation_timestamp + payment_promise_timeout`. The message server validates the promise and state, skips normal expiry and height-window checks, deducts the same payment amount from escrow (or the remaining escrow balance if it is lower), records the promise hash as processed, and emits `EventPaymentPromiseTimeout`.
 6. At the beginning of each block, the module advances the promise freshness floor, processes available withdrawals, and prunes processed payments outside the retention window.
 
 ### Fibre Blob Settlement
@@ -204,11 +204,11 @@ The SDK `PaymentPromise.ValidateBasic` checks that `chain_id` is non-empty, `nam
 
 `ValidatePaymentPromiseStateful` checks the current chain state and returns the promise expiration time on success. Both paths require the promise chain ID to match the executing chain. They require `creation_timestamp` to be strictly after `max(block_time - withdrawal_delay, promise_freshness_floor)` and no later than `block_time + 10m`. The persisted floor only advances, preventing an increased withdrawal delay from reviving a promise whose replay record was pruned. Normal validation rejects promises at or after `creation_timestamp + payment_promise_timeout`, rejects promises more than `payment_promise_height_window` blocks behind the current height, rejects promises more than one block ahead of the current height, rejects already processed promises, requires an escrow account for `sdk.AccAddress(signer_public_key.Address())`, and requires total escrow `balance` to cover the payment amount.
 
-`ValidatePaymentPromiseStatefulForTimeout` performs the same checks except that it skips the normal expiration check and the normal height-window checks. Timeout processing still enforces the freshness cutoff and future-timestamp limit, still rejects already processed promises, still requires an escrow account, and still requires total escrow `balance` to cover the payment amount.
+`ValidatePaymentPromiseStatefulForTimeout` performs the same checks except that it skips the normal expiration check and the normal height-window checks. Timeout processing still enforces the freshness cutoff and future-timestamp limit, still rejects already processed promises, and still requires an escrow account. It requires total escrow `balance` to be positive rather than to cover the payment amount, because a timeout charges at most the remaining balance.
 
 ## Payment Amount
 
-`MsgPayForFibre` and `MsgPaymentPromiseTimeout` both charge the same amount. The implementation estimates gas with a standalone formula and converts that gas amount to a coin in `appconsts.BondDenom` (`utia`).
+`MsgPayForFibre` and `MsgPaymentPromiseTimeout` both charge the same amount, except that a timeout against an escrow holding less than that amount charges the remaining balance. The implementation estimates gas with a standalone formula and converts that gas amount to a coin in `appconsts.BondDenom` (`utia`).
 
 ```text
 gas = 650000 + 45000 * ceil(blob_size / 262144)
@@ -283,7 +283,7 @@ message MsgPaymentPromiseTimeout {
 }
 ```
 
-`ValidateBasic` requires a valid transaction signer and a valid payment promise by `PaymentPromise.ValidateBasic`. The signer is the processor and can be any account. The handler converts and internally validates the promise, runs timeout stateful validation, requires `block_time >= creation_timestamp + payment_promise_timeout`, calculates and deducts the same payment amount used by `MsgPayForFibre`, stores the processed payment, and emits `EventPaymentPromiseTimeout`. Timeout processing does not require validator signatures and does not create a data-square system blob.
+`ValidateBasic` requires a valid transaction signer and a valid payment promise by `PaymentPromise.ValidateBasic`. The signer is the processor and can be any account. The handler converts and internally validates the promise, runs timeout stateful validation, requires `block_time >= creation_timestamp + payment_promise_timeout`, calculates the same payment amount used by `MsgPayForFibre`, deducts that amount or the remaining escrow `balance` if the balance is lower, stores the processed payment, and emits `EventPaymentPromiseTimeout`. A promise settled against a lower balance is still recorded as processed, so the unpaid remainder cannot be charged later. Timeout processing does not require validator signatures and does not create a data-square system blob.
 
 ### MsgUpdateFibreParams
 
@@ -319,7 +319,7 @@ Therefore the synthesized system blob includes the promise namespace, blob versi
 
 ### Payment Settlement Destination
 
-Both settlement paths (`MsgPayForFibre` and `MsgPaymentPromiseTimeout`) charge the escrow owner the gas-based payment amount. This charge is distinct from the fee paid for the settlement transaction itself: the transaction fee is paid by the broadcaster and distributed via the ante handler, whereas the escrow charge is the data-availability fee owed by the escrow owner for the Fibre blob.
+Both settlement paths (`MsgPayForFibre` and `MsgPaymentPromiseTimeout`) charge the escrow owner the gas-based payment amount (or the remaining escrow balance on an underfunded timeout). This charge is distinct from the fee paid for the settlement transaction itself: the transaction fee is paid by the broadcaster and distributed via the ante handler, whereas the escrow charge is the data-availability fee owed by the escrow owner for the Fibre blob.
 
 The charged amount is transferred from the fibre module account to the `fee_collector` module account. From there it follows the standard fee pipeline in `x/distribution`, paying validators (proportional to stake) and their delegators, with the community tax applied. This mirrors how regular blob fees (`MsgPayForBlobs`) are settled, and keeps the funds from being stranded in the fibre module account.
 
