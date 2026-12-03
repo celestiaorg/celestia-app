@@ -135,9 +135,9 @@ func FuzzEscrowMsgSequence(f *testing.F) {
 	// A timeout against an escrow that cannot cover the payment takes the
 	// remaining balance; its replay and a timeout on the empty escrow fail.
 	f.Add(fuzzutil.Records(escrowFuzzRecord,
-		[]byte{0, 0, 1, 200},                                // deposit 200 for signer 0
+		[]byte{0, 0, 1, 200}, // deposit 200 for signer 0
 		[]byte{3, 1, 0, 0, 0, 0x10, 0, 0xff, 0x88, 0, 3, 0}, // time out a 4096-byte promise of signer 0 created 2h ago
-		[]byte{3, 1, 0xc0},                                  // replay it
+		[]byte{3, 1, 0xc0}, // replay it
 		[]byte{3, 1, 0, 0, 0, 0x10, 0, 0xff, 0x88, 0, 4, 0}, // time out another promise against the empty escrow
 	))
 	f.Fuzz(func(t *testing.T, script []byte) {
