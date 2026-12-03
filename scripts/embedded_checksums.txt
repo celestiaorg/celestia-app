@@ -30,7 +30,7 @@ feb9560ddc9d55e1975f822153dacfa057954dcee7f6a55fa6b1f694e00959cc  v8.0.8/celesti
 1eed45e5dd980b27b1c7eff89a7d1a91f76013c7e68d4f5685f72e7db7232a80  v10.6.0/celestia-app-standalone_Darwin_x86_64.tar.gz
 c0756d12325255957f28c75d3f3a1009b69c32d1739de5ce703c3a0c9642faf7  v10.6.0/celestia-app-standalone_Linux_arm64.tar.gz
 a369160cbe960bfc2426eeb261c740ed9fa3b483e7917f8f8fddd9ead056fe69  v10.6.0/celestia-app-standalone_Linux_x86_64.tar.gz
-c443c835cc4e869e2267c9e4e07ef1f6ad721cbbbd119625590948a73ba045e3  v11.0.1-corto/celestia-app-standalone_Darwin_arm64.tar.gz
-f2874341d9fb9eb7c46acd2feea372d5bf481df14947bc370369a64868fcb21f  v11.0.1-corto/celestia-app-standalone_Darwin_x86_64.tar.gz
-ee379df153bdb34dd61f28341af9f045191bd186d7f8dfcb3b630369b68a5b23  v11.0.1-corto/celestia-app-standalone_Linux_arm64.tar.gz
-810113f2005889be7068ca7c84552f4e82bea9f95ae0ccb0504afb10088a2bf8  v11.0.1-corto/celestia-app-standalone_Linux_x86_64.tar.gz
+e4102f4b10e5cef550be96d348447f48c82f632922bbebe4583ef1eb57c72ae5  v11.0.2-corto/celestia-app-standalone_Darwin_arm64.tar.gz
+8eb915c80c1aa0725e9e824374c74a69884241b49fb3c9929518663b6933b291  v11.0.2-corto/celestia-app-standalone_Darwin_x86_64.tar.gz
+ca8ea790f63b433f19955b9f809df7de41789ceb03c90bdb793c9ce593072436  v11.0.2-corto/celestia-app-standalone_Linux_arm64.tar.gz
+82dc5557ed674d42255a214341209ed9eb6cb49574847fa698e3fb5093c04b3d  v11.0.2-corto/celestia-app-standalone_Linux_x86_64.tar.gz

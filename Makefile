@@ -78,7 +78,7 @@ CELESTIA_V7_VERSION := v7.0.3-mocha
 CELESTIA_V8_VERSION := v8.0.8
 CELESTIA_V9_VERSION := v9.0.8
 CELESTIA_V10_VERSION := v10.6.0
-CELESTIA_V11_VERSION := v11.0.1-corto
+CELESTIA_V11_VERSION := v11.0.2-corto
 
 ## help: Get more info on make commands.
 help: Makefile
