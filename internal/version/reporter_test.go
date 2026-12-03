@@ -64,7 +64,7 @@ func TestImmediateReport(t *testing.T) {
 			defer server.Close()
 			globalProvider := otel.GetMeterProvider()
 			start := time.Now().Unix()
-			require.NoError(t, run(ctx, config{server.URL + prefix, time.Hour}, "test-chain", func() (*ctypes.ResultStatus, error) {
+			require.NoError(t, run(ctx, config{endpoint: server.URL + prefix, interval: time.Hour}, "test-chain", func() (*ctypes.ResultStatus, error) {
 				return activeStatus(), nil
 			}, log.NewNopLogger()))
 			require.Same(t, globalProvider, otel.GetMeterProvider())
@@ -142,7 +142,7 @@ func TestMembershipTransitions(t *testing.T) {
 		i++
 		return s.status, s.err
 	}
-	require.NoError(t, run(ctx, config{server.URL, time.Millisecond}, "test-chain", status, log.NewNopLogger()))
+	require.NoError(t, run(ctx, config{endpoint: server.URL, interval: time.Millisecond}, "test-chain", status, log.NewNopLogger()))
 	require.Equal(t, len(sequence), i)
 	mu.Lock()
 	defer mu.Unlock()
@@ -170,7 +170,7 @@ func TestCollectorFailureRetriesNextInterval(t *testing.T) {
 	}))
 	defer server.Close()
 	checks := 0
-	require.NoError(t, run(ctx, config{server.URL, time.Millisecond}, "test-chain", func() (*ctypes.ResultStatus, error) {
+	require.NoError(t, run(ctx, config{endpoint: server.URL, interval: time.Millisecond}, "test-chain", func() (*ctypes.ResultStatus, error) {
 		checks++
 		if checks == 3 {
 			cancel()
@@ -196,7 +196,7 @@ func TestCancellationInterruptsExport(t *testing.T) {
 	defer close(release)
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, config{server.URL, time.Hour}, "test-chain", func() (*ctypes.ResultStatus, error) {
+		done <- run(ctx, config{endpoint: server.URL, interval: time.Hour}, "test-chain", func() (*ctypes.ResultStatus, error) {
 			return activeStatus(), nil
 		}, log.NewNopLogger())
 	}()

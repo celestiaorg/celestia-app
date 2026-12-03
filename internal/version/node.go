@@ -3,6 +3,7 @@ package version
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	"cosmossdk.io/log"
@@ -53,6 +54,22 @@ func readConfig(v *viper.Viper) (config, error) {
 		if err != nil {
 			return cfg, fmt.Errorf("invalid version-reporting interval: %w", err)
 		}
+	}
+	switch headers := v.Get("version-reporting.headers").(type) {
+	case nil:
+	case map[string]string:
+		cfg.headers = maps.Clone(headers)
+	case map[string]any:
+		cfg.headers = make(map[string]string, len(headers))
+		for name, raw := range headers {
+			value, ok := raw.(string)
+			if !ok {
+				return cfg, fmt.Errorf("version-reporting headers must contain only string values")
+			}
+			cfg.headers[name] = value
+		}
+	default:
+		return cfg, fmt.Errorf("version-reporting headers must be a string-to-string map")
 	}
 	return cfg, cfg.validate()
 }

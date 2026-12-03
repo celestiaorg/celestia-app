@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"net/http"
@@ -14,19 +15,25 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"cosmossdk.io/log"
 	ctypes "github.com/cometbft/cometbft/rpc/core/types"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	collectormetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 )
 
+const (
+	childEndpoint = "CELESTIA_VERSION_TEST_ENDPOINT"
+	childRoots    = "CELESTIA_VERSION_TEST_ROOTS"
+	childHeaders  = "CELESTIA_VERSION_TEST_HEADERS"
+)
+
 func TestReporterEnvironmentIsolation(t *testing.T) {
-	const childEndpoint = "CELESTIA_VERSION_TEST_ENDPOINT"
-	const childRoots = "CELESTIA_VERSION_TEST_ROOTS"
 	if endpoint := os.Getenv(childEndpoint); endpoint != "" {
 		if path := os.Getenv(childRoots); path != "" {
 			cert, err := os.ReadFile(path)
@@ -39,14 +46,24 @@ func TestReporterEnvironmentIsolation(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		checks := 0
-		require.NoError(t, run(ctx, config{endpoint, time.Millisecond}, "test-chain", func() (*ctypes.ResultStatus, error) {
+		v := viper.New()
+		v.Set("version-reporting.endpoint", endpoint)
+		v.Set("version-reporting.interval", "1ms")
+		if text := os.Getenv(childHeaders); text != "" {
+			var headers map[string]string
+			require.NoError(t, json.Unmarshal([]byte(text), &headers))
+			v.Set("version-reporting.headers", headers)
+		}
+		cfg, err := readConfig(v)
+		require.NoError(t, err)
+		require.NoError(t, run(ctx, cfg, "test-chain", func() (*ctypes.ResultStatus, error) {
 			checks++
 			if checks > 1 {
 				cancel()
 				return nil, nil
 			}
 			return activeStatus(), nil
-		}, log.NewNopLogger()))
+		}, log.NewLogger(os.Stdout)))
 		return
 	}
 
@@ -106,6 +123,77 @@ func TestReporterEnvironmentIsolation(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestAuthenticatedReports(t *testing.T) {
+	var redirected atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		redirected.Add(1)
+	}))
+	defer target.Close()
+	for _, tc := range []struct {
+		name, auth, redirect string
+		status               int
+	}{
+		{name: "bearer", auth: "Bearer explicit-test-token", status: http.StatusOK},
+		{name: "basic", auth: "Basic dXNlcjp0ZXN0", status: http.StatusOK},
+		{name: "unauthorized", auth: "Bearer explicit-test-token", status: http.StatusUnauthorized},
+		{name: "forbidden", auth: "Bearer explicit-test-token", status: http.StatusForbidden},
+		{name: "same host redirect", auth: "Bearer explicit-test-token", status: http.StatusTemporaryRedirect, redirect: "/redirect-target"},
+		{name: "HTTP downgrade", auth: "Bearer explicit-test-token", status: http.StatusPermanentRedirect, redirect: target.URL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := make(chan http.Header, 1)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/otel/v1/metrics" {
+					redirected.Add(1)
+					return
+				}
+				decodeReport(t, r)
+				requests <- r.Header.Clone()
+				if tc.redirect != "" {
+					w.Header().Set("Location", tc.redirect)
+				}
+				w.WriteHeader(tc.status)
+				if tc.status != http.StatusOK {
+					// An auth proxy may include the supplied credentials in its error.
+					_, _ = w.Write([]byte(tc.auth))
+				}
+			}))
+			defer server.Close()
+			t.Setenv(childEndpoint, server.URL+"/otel")
+			t.Setenv(childRoots, writeTestPEM(t, "CERTIFICATE", server.Certificate().Raw))
+			headers, err := json.Marshal(map[string]string{"Authorization": tc.auth, "X-Api-Key": "explicit-api-key"})
+			require.NoError(t, err)
+			t.Setenv(childHeaders, string(headers))
+			for _, prefix := range []string{"OTEL_EXPORTER_OTLP_", "OTEL_EXPORTER_OTLP_METRICS_"} {
+				t.Setenv(prefix+"HEADERS", "Authorization=Bearer unrelated-secret,X-Unrelated=private")
+				cert, key := unrelatedCollectorCertificate(t)
+				t.Setenv(prefix+"CERTIFICATE", cert)
+				t.Setenv(prefix+"CLIENT_CERTIFICATE", cert)
+				t.Setenv(prefix+"CLIENT_KEY", key)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestReporterEnvironmentIsolation$", "-test.count=1")
+			output, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", output)
+			select {
+			case got := <-requests:
+				require.Equal(t, tc.auth, got.Get("Authorization"))
+				require.Equal(t, "explicit-api-key", got.Get("X-Api-Key"))
+				require.Empty(t, got.Get("X-Unrelated"))
+			default:
+				t.Fatal("authenticated report did not reach collector")
+			}
+			require.NotContains(t, string(output), tc.auth)
+			require.NotContains(t, string(output), "explicit-api-key")
+			if tc.status != http.StatusOK {
+				require.Contains(t, string(output), "authenticated version export failed")
+			}
+			require.Zero(t, redirected.Load(), "authentication headers must not follow redirects")
+		})
 	}
 }
 
