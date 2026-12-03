@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"sync/atomic"
 
 	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d/field"
 	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d/merkle"
@@ -18,7 +17,7 @@ import (
 type Coder struct {
 	config *Config
 	enc    reedsolomon.Encoder
-	busy   atomic.Int32 // worker slots reserved by in-flight encodes
+	slots  chan struct{} // one token per encode part running, shared by all encodes
 }
 
 // NewCoder creates a Coder with cached Reed-Solomon encoder.
@@ -35,7 +34,8 @@ func NewCoder(cfg *Config, opts ...reedsolomon.Option) (*Coder, error) {
 		return nil, fmt.Errorf("failed to create encoder: %w", err)
 	}
 
-	return &Coder{config: cfg, enc: enc}, nil
+	cfgCopy := *cfg
+	return &Coder{config: &cfgCopy, enc: enc, slots: make(chan struct{}, cfg.WorkerCount)}, nil
 }
 
 // Encode creates parity and commitment for K+N rows, allocating storage for the
@@ -66,21 +66,24 @@ const (
 )
 
 // encodeParity runs Reed-Solomon over column ranges in parallel. Columns are
-// independent, so the parity equals a single Encode.
+// independent, so the parity equals a single Encode. Each part starts only once
+// it takes a slot, so concurrent encodes share WorkerCount workers and pick up
+// slots as other encodes free them.
 func (c *Coder) encodeParity(rows [][]byte) error {
-	parts := c.reserveParts(len(rows[0]))
-	defer c.busy.Add(-int32(parts))
+	parts := splitParts(len(rows[0]), c.config.WorkerCount)
 	if parts == 1 {
+		c.slots <- struct{}{}
+		defer func() { <-c.slots }()
 		return c.enc.Encode(rows)
 	}
 	size := len(rows[0]) / parts
-	// One slab of row views shared by all parts; each part owns a disjoint window.
-	subs := make([][]byte, parts*len(rows))
 	errs := make([]error, parts)
 	var wg sync.WaitGroup
 	for p := range parts {
+		c.slots <- struct{}{}
 		wg.Go(func() {
-			sub := subs[p*len(rows) : (p+1)*len(rows)]
+			defer func() { <-c.slots }()
+			sub := make([][]byte, len(rows))
 			for i, r := range rows {
 				sub[i] = r[p*size : (p+1)*size]
 			}
@@ -89,20 +92,6 @@ func (c *Coder) encodeParity(rows [][]byte) error {
 	}
 	wg.Wait()
 	return errors.Join(errs...)
-}
-
-// reserveParts reserves worker slots for one encode and returns how many parts
-// to split it into. Slots held by other encodes are not available, so the total
-// across concurrent encodes stays within WorkerCount, except that every encode
-// always gets one slot to run on its own goroutine.
-func (c *Coder) reserveParts(rowSize int) int {
-	for {
-		busy := c.busy.Load()
-		parts := splitParts(rowSize, c.config.WorkerCount-int(busy))
-		if c.busy.CompareAndSwap(busy, busy+int32(parts)) {
-			return parts
-		}
-	}
 }
 
 // splitParts returns the power-of-two number of column ranges to encode a row
