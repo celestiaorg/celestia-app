@@ -235,3 +235,42 @@ func TestMaxBlobGas(t *testing.T) {
 		})
 	}
 }
+
+// TestMinGasPFBDecoratorOnRecheck checks that the decorator also rejects a PFB
+// without enough gas for its blobs when a tx is rechecked.
+func TestMinGasPFBDecoratorOnRecheck(t *testing.T) {
+	txConfig := encoding.MakeConfig(app.ModuleEncodingRegisters...).TxConfig
+	pfb := &blob.MsgPayForBlobs{
+		BlobSizes:     []uint32{uint32(share.AvailableBytesFromSparseShares(1))},
+		ShareVersions: []uint32{uint32(share.ShareVersionZero)},
+	}
+	blobGas := pfb.Gas(appconsts.GasPerBlobByte)
+	txBuilder := txConfig.NewTxBuilder()
+	require.NoError(t, txBuilder.SetMsgs(pfb))
+	tx := txBuilder.GetTx()
+
+	testCases := []struct {
+		name     string
+		gasLimit uint64
+		wantErr  bool
+	}{
+		{name: "enough gas", gasLimit: blobGas, wantErr: false},
+		{name: "not enough gas", gasLimit: blobGas - 1, wantErr: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			header := tmproto.Header{Height: 1, Version: version.Consensus{App: appconsts.Version}}
+			ctx := sdk.NewContext(nil, header, true, log.NewNopLogger()).
+				WithGasMeter(storetypes.NewGasMeter(tc.gasLimit)).
+				WithIsReCheckTx(true)
+			require.True(t, ctx.IsReCheckTx())
+
+			_, err := ante.NewMinGasPFBDecorator().AnteHandle(ctx, tx, false, mockNext)
+			if tc.wantErr {
+				require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
