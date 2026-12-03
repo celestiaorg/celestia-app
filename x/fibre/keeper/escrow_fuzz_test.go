@@ -220,7 +220,7 @@ func fuzzEscrowMsgSequence(t *testing.T, script []byte) {
 			var err error
 			if op == 2 {
 				msg := &types.MsgPayForFibre{Signer: signer, PaymentPromise: promise, ValidatorSignatures: [][]byte{nil}}
-				err = deliver(msg, func(ctx sdk.Context) error { _, err := s.msgServer.PayForFibre(ctx, msg); return err })
+				err = deliver(msg, func(ctx sdk.Context) error { _, err := s.settlePayForFibre(ctx, msg); return err })
 			} else {
 				msg := &types.MsgPaymentPromiseTimeout{Signer: signer, PaymentPromise: promise}
 				err = deliver(msg, func(ctx sdk.Context) error { _, err := s.msgServer.PaymentPromiseTimeout(ctx, msg); return err })

@@ -233,8 +233,7 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 				return reject(), nil
 			}
 
-			isPFF := fibretypes.PayForFibreMsg(sdkTx) != nil
-			if isPFF {
+			if fibretypes.PayForFibreMsg(sdkTx) != nil {
 				pffMessageCount++
 				if maxPFF > 0 && pffMessageCount > maxPFF {
 					logInvalidPropBlock(app.Logger(), blockHeader, fmt.Sprintf("block exceeds max PayForFibre message count of %d", maxPFF))
@@ -253,30 +252,19 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 				sdkGas += txGas
 			}
 
-			// we need to increment the sequence for every transaction so that
-			// the signature check below is accurate. this error only gets hit
-			// if the account in question doesn't exist.
+			// The ante handler increments the sequence of every transaction so
+			// that the signature checks of later transactions are accurate.
+			//
+			// For a pay-for-fibre tx this ante pass also settles the promise,
+			// so later promises see the updated escrow, and it is the only
+			// consensus check of the validator signatures. FinalizeBlock runs
+			// the same ante handlers on the same state before any message, so
+			// a promise that settles here settles there. No per-tx branch:
+			// any failure rejects the whole proposal.
 			ctx, err = handler(ctx, sdkTx, false)
 			if err != nil {
-				logInvalidPropBlockError(app.Logger(), blockHeader, "failure to increment sequence", err)
+				logInvalidPropBlockError(app.Logger(), blockHeader, fmt.Sprintf("ante handler failed %d", idx), err)
 				return reject(), nil
-			}
-
-			// Settle after ante so later promises see the updated state and the tx pays
-			// FinalizeBlock's gas. This ante pass is the only consensus check of PFF validator
-			// signatures. No per-tx branch: any failure rejects the whole proposal.
-			if isPFF {
-				if execErr := runMsgs(ctx, msgs, app.MsgServiceRouter()); execErr != nil {
-					logInvalidPropBlockError(app.Logger(), blockHeader, fmt.Sprintf("fibre settlement failed %d", idx), execErr)
-					return reject(), nil
-				}
-			} else if containsFibreStateMsg(sdkTx) {
-				// Replay fibre escrow effects in block order so later settlement
-				// sees the FinalizeBlock balance. A failed message keeps the tx
-				// (gas only), so don't reject.
-				if execErr := executeTxMsgs(ctx, sdkTx, app.MsgServiceRouter()); execErr != nil {
-					app.Logger().Debug("fibre state msg did not settle in proposal; keeping tx", "idx", idx, "err", execErr)
-				}
 			}
 
 			// The non-blob path is complete; blob-specific checks below do not apply.

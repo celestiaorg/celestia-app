@@ -19,7 +19,6 @@ import (
 	"github.com/celestiaorg/go-square/v4/share"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
-	"github.com/cosmos/cosmos-sdk/baseapp"
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -27,12 +26,13 @@ import (
 )
 
 // pffFill runs Fill with decodePFF counting its calls and preverifyPFF recording its input
-// when preverify is set. The ante handler rejects the txs in reject; router settles the messages.
+// when preverify is set. The ante handler rejects the txs in reject, then settles the promise with
+// settle when it is set.
 type pffFill struct {
 	txConfig     client.TxConfig
 	preverify    bool
 	reject       map[string]bool
-	router       baseapp.MessageRouter
+	settle       func(msg *fibretypes.MsgPayForFibre) error
 	anteCalls    int
 	sdkDecodes   atomic.Int64
 	pffDecodes   atomic.Int64
@@ -42,14 +42,17 @@ type pffFill struct {
 
 func (p *pffFill) run(t *testing.T, txs [][]byte) [][]byte {
 	t.Helper()
-	handler := func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) {
+	handler := func(ctx sdk.Context, sdkTx sdk.Tx, _ bool) (sdk.Context, error) {
 		p.anteCalls++
 		if p.reject[string(ctx.TxBytes())] {
 			return ctx, errors.New("rejected")
 		}
+		if p.settle != nil {
+			return ctx, p.settle(fibretypes.PayForFibreMsg(sdkTx))
+		}
 		return ctx, nil
 	}
-	fsb, err := NewFilteredSquareBuilder(handler, p.router, countingTxConfig{p.txConfig, &p.sdkDecodes}, appconsts.SquareSizeUpperBound, appconsts.SubtreeRootThreshold)
+	fsb, err := NewFilteredSquareBuilder(handler, nil, countingTxConfig{p.txConfig, &p.sdkDecodes}, appconsts.SquareSizeUpperBound, appconsts.SubtreeRootThreshold)
 	require.NoError(t, err)
 	fsb.decodePFF = func(raw []byte, msg *fibretypes.MsgPayForFibre) *fibretypes.DecodedPayForFibre {
 		p.pffDecodes.Add(1)
@@ -117,22 +120,22 @@ func TestFillKeepsValidPFFsBehindRejectedOnes(t *testing.T) {
 	require.Len(t, fill.preverified, appconsts.MaxPayForFibreCandidates)
 }
 
-// TestFillKeepsValidPFFsBehindUnsettleableOnes pins that PayForFibre txs that pass the ante but
-// fail settlement, past the pre-verification bound, do not keep valid ones out of a full block.
+// TestFillKeepsValidPFFsBehindUnsettleableOnes pins that PayForFibre txs that fail settlement in
+// the ante, past the pre-verification bound, do not keep valid ones out of a full block.
 func TestFillKeepsValidPFFsBehindUnsettleableOnes(t *testing.T) {
 	txConfig := encoding.MakeConfig(ModuleEncodingRegisters...).TxConfig
 	unsettleable := newPFFs(t, txConfig, appconsts.MaxPayForFibreCandidates)
 	valid := newPFFs(t, txConfig, appconsts.MaxPayForFibreMessages)
 	failed := 0
-	router := stubMsgRouter{handler: func(sdk.Context, sdk.Msg) (*sdk.Result, error) {
+	settle := func(*fibretypes.MsgPayForFibre) error {
 		if failed < len(unsettleable) {
 			failed++
-			return nil, errors.New("insufficient escrow balance")
+			return errors.New("insufficient escrow balance")
 		}
-		return &sdk.Result{}, nil
-	}}
+		return nil
+	}
 
-	fill := &pffFill{txConfig: txConfig, preverify: true, router: router}
+	fill := &pffFill{txConfig: txConfig, preverify: true, settle: settle}
 	require.Equal(t, valid, fill.run(t, append(append([][]byte{}, unsettleable...), valid...)))
 	require.Equal(t, len(unsettleable), failed)
 	require.Equal(t, unsettleable, fill.preverified)
@@ -166,22 +169,6 @@ func TestFillPreverifiesTheCandidateSet(t *testing.T) {
 	require.Equal(t, want, fill.preverified)
 }
 
-// settleOnceRouter settles each payment promise once, like the processed-payment record.
-type settleOnceRouter map[string]bool
-
-func (r settleOnceRouter) Handler(sdk.Msg) baseapp.MsgServiceHandler {
-	return func(_ sdk.Context, msg sdk.Msg) (*sdk.Result, error) {
-		key := string(msg.(*fibretypes.MsgPayForFibre).PaymentPromise.SignerPublicKey.Key)
-		if r[key] {
-			return nil, errors.New("promise already processed")
-		}
-		r[key] = true
-		return &sdk.Result{}, nil
-	}
-}
-
-func (settleOnceRouter) HandlerByTypeURL(string) baseapp.MsgServiceHandler { return nil }
-
 // TestFillSkipsSettledPromiseCopies pins that copies of a promise already settled in the proposal
 // skip the ante: a flood of one promise in many txs costs one ante, not one per copy.
 func TestFillSkipsSettledPromiseCopies(t *testing.T) {
@@ -198,7 +185,18 @@ func TestFillSkipsSettledPromiseCopies(t *testing.T) {
 	}
 	other := blobfactory.UnsignedPayForFibreTx(t, txConfig)
 
-	fill := &pffFill{txConfig: txConfig, preverify: true, router: settleOnceRouter{}}
+	// Settle each payment promise once, like the processed-payment record.
+	settled := make(map[string]bool)
+	settleOnce := func(msg *fibretypes.MsgPayForFibre) error {
+		key := string(msg.PaymentPromise.SignerPublicKey.Key)
+		if settled[key] {
+			return errors.New("promise already processed")
+		}
+		settled[key] = true
+		return nil
+	}
+
+	fill := &pffFill{txConfig: txConfig, preverify: true, settle: settleOnce}
 	require.Equal(t, [][]byte{copies[0], other}, fill.run(t, append(copies, other)))
 	require.Equal(t, 2, fill.anteCalls)
 }

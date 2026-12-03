@@ -129,47 +129,55 @@ func (ms msgServer) RequestWithdrawal(goCtx context.Context, msg *types.MsgReque
 	return &types.MsgRequestWithdrawalResponse{}, nil
 }
 
-// PayForFibre processes a payment promise with validator signatures
-func (ms msgServer) PayForFibre(goCtx context.Context, msg *types.MsgPayForFibre) (*types.MsgPayForFibreResponse, error) {
-	ctx := sdk.UnwrapSDKContext(goCtx)
+// PayForFibre does nothing. The payment is settled by the fibre settlement
+// ante decorator (see Keeper.SettlePayForFibre), which runs before the
+// messages of every tx in the block. A MsgPayForFibre that reaches this
+// handler without that decorator charges nothing and adds no blob.
+func (ms msgServer) PayForFibre(_ context.Context, _ *types.MsgPayForFibre) (*types.MsgPayForFibreResponse, error) {
+	return &types.MsgPayForFibreResponse{}, nil
+}
 
+// SettlePayForFibre validates the payment promise of msg, charges the escrow
+// account of the promise signer and records the promise as processed. It does
+// not verify validator signatures, see ValidatePayForFibreSignatures.
+func (k Keeper) SettlePayForFibre(ctx sdk.Context, msg *types.MsgPayForFibre) error {
 	// Convert payment promise to internal format
 	pp := fibre.PaymentPromise{}
 	if err := pp.FromProto(&msg.PaymentPromise); err != nil {
-		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "failed to convert payment promise: %s", err)
+		return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "failed to convert payment promise: %s", err)
 	}
 
 	// Perform stateless validation (signature verification, format checks, etc.)
-	if err := ms.ValidatePromiseStateless(&pp); err != nil {
-		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "payment promise validation failed: %s", err)
+	if err := k.ValidatePromiseStateless(&pp); err != nil {
+		return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "payment promise validation failed: %s", err)
 	}
 
 	// Perform stateful verification (escrow account, balance, not already processed)
-	_, err := ms.ValidatePaymentPromiseStateful(ctx, &msg.PaymentPromise)
+	_, err := k.ValidatePaymentPromiseStateful(ctx, &msg.PaymentPromise)
 	if err != nil {
-		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "payment promise stateful verification failed: %s", err)
+		return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "payment promise stateful verification failed: %s", err)
 	}
 
 	promiseHash, err := pp.Hash()
 	if err != nil {
-		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "failed to hash payment promise: %s", err)
+		return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "failed to hash payment promise: %s", err)
 	}
 
 	// Get escrow account for the payment promise signer
 	signerPubKey := msg.PaymentPromise.SignerPublicKey
 	signerAddr := sdk.AccAddress(signerPubKey.Address()).String()
 
-	escrowAccount, found := ms.GetEscrowAccount(ctx, signerAddr)
+	escrowAccount, found := k.GetEscrowAccount(ctx, signerAddr)
 	if !found {
-		return nil, errorsmod.Wrapf(sdkerrors.ErrNotFound, "escrow account not found for signer: %s", signerAddr)
+		return errorsmod.Wrapf(sdkerrors.ErrNotFound, "escrow account not found for signer: %s", signerAddr)
 	}
 
 	// Calculate payment amount based on blob size and gas per byte
-	paymentAmount := ms.calculatePaymentAmount(ctx, msg.PaymentPromise.BlobSize)
+	paymentAmount := k.calculatePaymentAmount(ctx, msg.PaymentPromise.BlobSize)
 
 	// Deduct payment from escrow account (may reduce pending withdrawals if needed)
-	if err := ms.deductPaymentFromEscrow(ctx, &escrowAccount, paymentAmount); err != nil {
-		return nil, err
+	if err := k.deductPaymentFromEscrow(ctx, &escrowAccount, paymentAmount); err != nil {
+		return err
 	}
 
 	// Record processed payment
@@ -178,7 +186,7 @@ func (ms msgServer) PayForFibre(goCtx context.Context, msg *types.MsgPayForFibre
 		ProcessedAt:        ctx.BlockTime(),
 		CreationTimestamp:  msg.PaymentPromise.CreationTimestamp,
 	}
-	ms.SetProcessedPayment(ctx, processedPayment)
+	k.SetProcessedPayment(ctx, processedPayment)
 
 	// ProcessProposal returns only ACCEPT or REJECT, and its per-transaction
 	// event manager is discarded. FinalizeBlock still emits the payment event.
@@ -193,7 +201,7 @@ func (ms msgServer) PayForFibre(goCtx context.Context, msg *types.MsgPayForFibre
 		))
 	}
 
-	return &types.MsgPayForFibreResponse{}, nil
+	return nil
 }
 
 // ValidatePayForFibreSignatures verifies the payment promise and validator signatures.
@@ -315,7 +323,7 @@ func (ms msgServer) UpdateFibreParams(goCtx context.Context, msg *types.MsgUpdat
 // deductPaymentFromEscrow deducts the payment amount from an escrow account.
 // If AvailableBalance is not enough but Balance covers the payment, it reduces pending
 // withdrawals (FIFO) by the shortfall amount.
-func (ms msgServer) deductPaymentFromEscrow(ctx sdk.Context, escrowAccount *types.EscrowAccount, paymentAmount sdk.Coin) error {
+func (k Keeper) deductPaymentFromEscrow(ctx sdk.Context, escrowAccount *types.EscrowAccount, paymentAmount sdk.Coin) error {
 	if escrowAccount.Balance.IsLT(paymentAmount) {
 		return errorsmod.Wrapf(sdkerrors.ErrInsufficientFunds, "insufficient balance: have %s, need %s", escrowAccount.Balance, paymentAmount)
 	}
@@ -330,13 +338,13 @@ func (ms msgServer) deductPaymentFromEscrow(ctx sdk.Context, escrowAccount *type
 	escrowAccount.Balance = escrowAccount.Balance.Sub(paymentAmount)
 	// Only deduct what AvailableBalance can cover; the rest is locked in pending withdrawals.
 	escrowAccount.AvailableBalance = escrowAccount.AvailableBalance.Sub(availableDeduction)
-	ms.SetEscrowAccount(ctx, *escrowAccount)
+	k.SetEscrowAccount(ctx, *escrowAccount)
 
 	// If AvailableBalance couldn't cover the full payment, cancel/reduce pending withdrawals (FIFO)
 	// by the shortfall amount so that Balance and AvailableBalance stay consistent.
 	shortfall := paymentAmount.Sub(availableDeduction)
 	if shortfall.IsPositive() {
-		if err := ms.ReduceWithdrawalsForPayment(ctx, escrowAccount.Signer, shortfall); err != nil {
+		if err := k.ReduceWithdrawalsForPayment(ctx, escrowAccount.Signer, shortfall); err != nil {
 			return err
 		}
 	}
@@ -347,7 +355,7 @@ func (ms msgServer) deductPaymentFromEscrow(ctx sdk.Context, escrowAccount *type
 	// this transfer the coins would stay stranded in the module account and be
 	// paid to no one. The full payment leaves the module account regardless of
 	// how it was split between available balance and pending withdrawals.
-	if err := ms.bankKeeper.SendCoinsFromModuleToModule(ctx, types.ModuleName, authtypes.FeeCollectorName, sdk.NewCoins(paymentAmount)); err != nil {
+	if err := k.bankKeeper.SendCoinsFromModuleToModule(ctx, types.ModuleName, authtypes.FeeCollectorName, sdk.NewCoins(paymentAmount)); err != nil {
 		return errorsmod.Wrap(err, "failed to send fibre payment to fee collector")
 	}
 
@@ -355,7 +363,7 @@ func (ms msgServer) deductPaymentFromEscrow(ctx sdk.Context, escrowAccount *type
 }
 
 // calculatePaymentAmount calculates the payment amount for a fibre blob based on its size.
-func (ms msgServer) calculatePaymentAmount(_ sdk.Context, blobSize uint32) sdk.Coin {
+func (k Keeper) calculatePaymentAmount(_ sdk.Context, blobSize uint32) sdk.Coin {
 	return types.PaymentAmount(blobSize)
 }
 

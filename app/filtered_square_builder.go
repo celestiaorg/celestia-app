@@ -212,15 +212,6 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 		commit()
 		ctx = txCtx.WithMultiStore(ctx.MultiStore()).WithEventManager(ctx.EventManager())
 
-		// Replay fibre escrow effects (e.g. a timeout debit) so later pay-for-fibre
-		// settlement sees the same balance it will in FinalizeBlock. A failed
-		// message keeps the tx (gas only), so ignore the error.
-		if containsFibreStateMsg(sdkTx) {
-			if err := executeTxMsgs(ctx, sdkTx, fsb.msgRouter); err != nil {
-				logger.Debug("fibre state msg did not settle in proposal; keeping tx", "tx", lazyTxHash(tx), "error", err)
-			}
-		}
-
 		sdkMessageCount += execMsgCount
 		zkProofMsgCount += zkProofCount
 		ismSigCount += txISMSigCount
@@ -558,8 +549,12 @@ func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx sdk.Context, dec s
 			continue
 		}
 
-		txCtx, err = fsb.runAnteHandler(txCtx, sdkTx)
-		if err != nil {
+		// The ante handler also settles the promise on the branch, so later
+		// fibre txs are validated against the escrow debit and
+		// processed-payment record it leaves behind. A promise that cannot
+		// settle (overdraw, duplicate, out of gas) fails here and is dropped,
+		// so its blob never enters the square.
+		if _, err := fsb.runAnteHandler(txCtx, sdkTx); err != nil {
 			logger.Error(
 				"filtering already checked pay-for-fibre transaction",
 				"tx", lazyTxHash(rawTx),
@@ -570,20 +565,6 @@ func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx sdk.Context, dec s
 			continue
 		}
 
-		// Settle the promise on the branch so later fibre txs are validated
-		// against the escrow debit and processed-payment record it leaves
-		// behind. A promise that cannot settle (overdraw, duplicate, out of
-		// gas) would commit its blob to the square without payment in
-		// FinalizeBlock, so drop the tx.
-		if err := runMsgs(txCtx, sdkTx.GetMsgs(), fsb.msgRouter); err != nil {
-			logger.Error(
-				"dropping pay-for-fibre tx: promise cannot settle on the proposal state (e.g. escrow overdrawn or promise already processed)",
-				"tx", lazyTxHash(rawTx),
-				"error", err,
-			)
-			telemetry.IncrCounter(1, "prepare_proposal", "unsettleable_pay_for_fibre_txs")
-			continue
-		}
 		// Fits ran on the same builder state, so this append succeeds.
 		if ok, err := fsb.builder.AppendFibreTx(fibreTx); err != nil || !ok {
 			logger.Error("appending pay-for-fibre transaction that fit the square", "tx", lazyTxHash(rawTx), "error", err)

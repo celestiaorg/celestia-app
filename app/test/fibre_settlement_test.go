@@ -88,7 +88,7 @@ func testFibreSettlementRoutesToFeeCollector(t *testing.T, timeout bool) {
 	if timeout {
 		_, err = msgServer.PaymentPromiseTimeout(ctx, &fibretypes.MsgPaymentPromiseTimeout{Signer: ownerAddr, PaymentPromise: promise})
 	} else {
-		_, err = msgServer.PayForFibre(ctx, &fibretypes.MsgPayForFibre{Signer: ownerAddr, PaymentPromise: promise})
+		err = testApp.FibreKeeper.SettlePayForFibre(ctx, &fibretypes.MsgPayForFibre{Signer: ownerAddr, PaymentPromise: promise})
 	}
 	require.NoError(t, err)
 

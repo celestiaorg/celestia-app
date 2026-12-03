@@ -332,7 +332,6 @@ func TestFilteredSquareBuilderFillRollback(t *testing.T) {
 	bigNorm := newNormalTxWithMemo(t, txConfig, strings.Repeat("a", 2500)) // larger than a 2x2 square
 	blob1, blob2, blob3 := newBlobTx(t, txConfig), newBlobTx(t, txConfig), newBlobTx(t, txConfig)
 	pff1, pff2, pff3 := blobfactory.UnsignedPayForFibreTx(t, txConfig), blobfactory.UnsignedPayForFibreTx(t, txConfig), blobfactory.UnsignedPayForFibreTx(t, txConfig)
-	deposit1, deposit2 := newDepositToEscrowTx(t, txConfig), newDepositToEscrowTx(t, txConfig)
 
 	tests := []struct {
 		name       string
@@ -423,14 +422,6 @@ func TestFilteredSquareBuilderFillRollback(t *testing.T) {
 			txs:        [][]byte{bigNorm, midNorm, blob1, pff1},
 			wantKept:   [][]byte{midNorm},
 		},
-		{
-			name:        "failed fibre state msg keeps the tx without its writes",
-			squareSize:  64,
-			txs:         [][]byte{deposit1, deposit2, pff1},
-			settleErr:   [][]byte{deposit1},
-			wantKept:    [][]byte{deposit1, deposit2, pff1},
-			wantEscrows: [][]byte{deposit2, pff1},
-		},
 	}
 
 	for _, tc := range tests {
@@ -444,7 +435,8 @@ func TestFilteredSquareBuilderFillRollback(t *testing.T) {
 				}
 				return false
 			}
-			ante := func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) {
+			// The ante handler settles a pay-for-fibre tx after its other checks.
+			ante := func(ctx sdk.Context, sdkTx sdk.Tx, _ bool) (sdk.Context, error) {
 				if matches(tc.anteReject, ctx) {
 					return ctx, errors.New("ante handler rejected tx")
 				}
@@ -453,18 +445,18 @@ func TestFilteredSquareBuilderFillRollback(t *testing.T) {
 				if matches(tc.anteWriteReject, ctx) {
 					return ctx, errors.New("ante handler rejected tx after writing")
 				}
-				return ctx, nil
-			}
-			router := stubMsgRouter{handler: func(ctx sdk.Context, _ sdk.Msg) (*sdk.Result, error) {
+				if fibretypes.PayForFibreMsg(sdkTx) == nil {
+					return ctx, nil
+				}
 				ctx.KVStore(storeKey).Set(escrowKey(ctx.TxBytes()), []byte{1})
 				if matches(tc.settleErr, ctx) {
-					return nil, errors.New("settlement failed")
+					return ctx, errors.New("settlement failed")
 				}
 				if matches(tc.settleOOG, ctx) {
 					ctx.GasMeter().ConsumeGas(ctx.GasMeter().Limit()+1, "settlement")
 				}
-				return &sdk.Result{}, nil
-			}}
+				return ctx, nil
+			}
 
 			db := dbm.NewMemDB()
 			cms := store.NewCommitMultiStore(db, log.NewNopLogger(), metrics.NewNoOpMetrics())
@@ -472,7 +464,7 @@ func TestFilteredSquareBuilderFillRollback(t *testing.T) {
 			require.NoError(t, cms.LoadLatestVersion())
 			ctx := sdk.NewContext(cms, cmtproto.Header{}, false, log.NewNopLogger())
 
-			fsb, err := NewFilteredSquareBuilder(ante, router, txConfig, tc.squareSize, appconsts.SubtreeRootThreshold)
+			fsb, err := NewFilteredSquareBuilder(ante, nil, txConfig, tc.squareSize, appconsts.SubtreeRootThreshold)
 			require.NoError(t, err)
 			kept := fsb.Fill(ctx, tc.txs, math.MaxInt64)
 			require.Equal(t, tc.wantKept, kept)
@@ -498,17 +490,6 @@ func TestFilteredSquareBuilderFillRollback(t *testing.T) {
 			require.Equal(t, want, got)
 		})
 	}
-}
-
-// newDepositToEscrowTx creates an unsigned MsgDepositToEscrow tx.
-func newDepositToEscrowTx(t *testing.T, txConfig client.TxConfig) []byte {
-	t.Helper()
-	addr := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address())
-	builder := txConfig.NewTxBuilder()
-	require.NoError(t, builder.SetMsgs(&fibretypes.MsgDepositToEscrow{Signer: addr.String(), Amount: sdk.NewInt64Coin("utia", 1)}))
-	txBytes, err := txConfig.TxEncoder()(builder.GetTx())
-	require.NoError(t, err)
-	return txBytes
 }
 
 // sdkTxBytes returns the SDK tx bytes Fill sets on the context: the inner tx
