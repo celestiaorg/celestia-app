@@ -272,22 +272,6 @@ func validatePayForFibreTxShape(tx sdk.Tx) error {
 	return nil
 }
 
-// containsFibreStateMsg reports whether the tx carries a fibre message that
-// mutates escrow state/balance as soon as it executes, so proposal must replay
-// it before settling a later MsgPayForFibre. MsgPayForFibre (settled on its
-// own path) and MsgRequestWithdrawal (only locks funds, paid out later by the
-// BeginBlocker) are excluded.
-func containsFibreStateMsg(tx sdk.Tx) bool {
-	for _, msg := range tx.GetMsgs() {
-		switch msg.(type) {
-		case *fibretypes.MsgPaymentPromiseTimeout,
-			*fibretypes.MsgDepositToEscrow:
-			return true
-		}
-	}
-	return false
-}
-
 // checkTxDecoder returns the tx decoder with a recover, so a tx whose decoding
 // panics is rejected like any other tx that fails to decode. The panic is
 // logged at debug level because any peer can send such a tx.

@@ -368,7 +368,7 @@ func fuzzPayForFibreMsgServer(t *testing.T, script []byte) int {
 
 		feeBefore, moduleBefore := fx.ledger.balances[authtypes.FeeCollectorName], fx.ledger.balances[types.ModuleName]
 		saved := fx.ledger.snapshot()
-		_, err = s.msgServer.PayForFibre(cacheCtx, msg)
+		_, err = s.settlePayForFibre(cacheCtx, msg)
 		require.Equal(t, wantSettle, err == nil, "settlement verdict: %v", err)
 		if err != nil {
 			*fx.ledger = saved
@@ -395,7 +395,7 @@ func fuzzPayForFibreMsgServer(t *testing.T, script []byte) int {
 
 		replayCtx, _ := s.ctx.CacheContext()
 		saved = fx.ledger.snapshot()
-		_, err = s.msgServer.PayForFibre(replayCtx, msg)
+		_, err = s.settlePayForFibre(replayCtx, msg)
 		require.Error(t, err, "a settled promise settled again")
 		*fx.ledger = saved
 		requireEscrowInvariants(t, s, fx.ledger, fx.total)

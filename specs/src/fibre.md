@@ -43,9 +43,9 @@ The design targets recovery from an honest, reachable subset of the signing vali
 
 ### 4. Settle and record the commitment
 
-The publisher submits a `MsgPayForFibre` (PFF) containing the promise and validator signatures. Each PFF transaction must contain exactly that one message. The app checks signatures in CheckTx and ProcessProposal and checks that promises can settle against proposal state, including the effects of earlier payments.
+The publisher submits a `MsgPayForFibre` (PFF) containing the promise and validator signatures. Each PFF transaction must contain exactly that one message. The app checks signatures in CheckTx and ProcessProposal. The ante handler settles the promise, so PrepareProposal and ProcessProposal check that promises settle against proposal state, including the effects of earlier payments in the block.
 
-Settlement deducts the blob charge from the owner's escrow and transfers it to the fee collector. FinalizeBlock does not repeat validator-signature verification. See the [module reference](./fibre_module.md) for the execution phases and replay protection.
+Settlement deducts the blob charge from the owner's escrow and transfers it to the fee collector. In FinalizeBlock it runs before the messages of every transaction in the block, so a deposit does not fund a PFF in the same block. FinalizeBlock does not repeat validator-signature verification. See the [module reference](./fibre_module.md) for the execution phases and replay protection.
 
 The square contains two pieces of metadata:
 

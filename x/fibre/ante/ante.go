@@ -3,16 +3,20 @@ package ante
 import (
 	"time"
 
+	errorsmod "cosmossdk.io/errors"
 	storetypes "cosmossdk.io/store/types"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v12/pkg/sigcache"
 	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 )
 
 var (
 	_ sdk.AnteDecorator = FibreSignatureGasDecorator{}
 	_ sdk.AnteDecorator = FibreSignatureVerificationDecorator{}
 	_ sdk.AnteDecorator = FibreStatefulValidationDecorator{}
+	_ sdk.AnteDecorator = FibreSettlementDecorator{}
 )
 
 // FibreSignatureGasDecorator charges gas for MsgPayForFibre signature checks.
@@ -127,8 +131,8 @@ type FibrePromiseKeeper interface {
 
 // FibreStatefulValidationDecorator keeps unsettleable MsgPayForFibre txs,
 // such as replays of already-settled promises, out of the mempool. It runs
-// only in CheckTx and recheck; PrepareProposal remains the authoritative
-// settlement check.
+// only in CheckTx and recheck; FibreSettlementDecorator does the same checks
+// when it settles the promise in the other modes.
 type FibreStatefulValidationDecorator struct {
 	k FibrePromiseKeeper
 }
@@ -147,6 +151,60 @@ func (d FibreStatefulValidationDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx,
 	// Read-only check; infinite gas so a low tx gas limit cannot bypass it.
 	if _, err := d.k.ValidatePaymentPromiseStateful(withInfiniteGasMeter(ctx), &msg.PaymentPromise); err != nil {
 		return ctx, err
+	}
+	return next(ctx, tx, simulate)
+}
+
+// FibreSettlementKeeper settles the payment promise of a MsgPayForFibre.
+type FibreSettlementKeeper interface {
+	SettlePayForFibre(ctx sdk.Context, msg *fibretypes.MsgPayForFibre) error
+}
+
+// FibreSettlementDecorator charges the escrow account for a MsgPayForFibre
+// and records its promise as processed. Settling in the ante handler, like a
+// tx fee, puts the charge before the messages of every tx in the block:
+// FinalizeBlock runs the ante handlers of all txs first, and PrepareProposal
+// and ProcessProposal run only ante handlers. All three therefore settle
+// against the same state, so a promise that settles in a proposal also
+// settles in FinalizeBlock.
+//
+// It does not run in CheckTx and recheck, where
+// FibreStatefulValidationDecorator checks the promise without charging it.
+//
+// Contract: must be the last decorator. Nothing is then charged for a tx that
+// another decorator rejects, such as one with an invalid certificate, and the
+// gas check covers the gas of every decorator.
+type FibreSettlementDecorator struct {
+	k FibreSettlementKeeper
+}
+
+// NewFibreSettlementDecorator returns a new FibreSettlementDecorator.
+func NewFibreSettlementDecorator(k FibreSettlementKeeper) FibreSettlementDecorator {
+	return FibreSettlementDecorator{k: k}
+}
+
+func (d FibreSettlementDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
+	msg := fibretypes.PayForFibreMsg(tx)
+	if msg == nil {
+		return next(ctx, tx, simulate)
+	}
+	// Simulation settles too, so that its gas estimate covers the charge.
+	if ctx.IsCheckTx() && !simulate {
+		return next(ctx, tx, simulate)
+	}
+
+	if err := d.k.SettlePayForFibre(ctx, msg); err != nil {
+		return ctx, err
+	}
+
+	// FinalizeBlock still runs the message phase of the tx after this ante
+	// handler. Reject a tx whose gas limit does not cover it: the tx would
+	// settle and then fail with out of gas.
+	gasRemaining := ctx.GasMeter().GasRemaining()
+	if !simulate && gasRemaining < appconsts.PayForFibreMsgPhaseGas {
+		return ctx, errorsmod.Wrapf(sdkerrors.ErrOutOfGas,
+			"gas left after settling the payment promise does not cover the message phase: have %d, need %d",
+			gasRemaining, appconsts.PayForFibreMsgPhaseGas)
 	}
 	return next(ctx, tx, simulate)
 }

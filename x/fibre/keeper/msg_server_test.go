@@ -347,7 +347,7 @@ func (suite *MsgServerTestSuite) TestPayForFibre() {
 			ValidatorSignatures: suite.generateValidatorSignatures(&paymentPromise),
 		}
 
-		resp, err := suite.msgServer.PayForFibre(suite.ctx, msg)
+		resp, err := suite.settlePayForFibre(suite.ctx, msg)
 		suite.NoError(err)
 		suite.NotNil(resp)
 
@@ -379,7 +379,7 @@ func (suite *MsgServerTestSuite) TestPayForFibre() {
 			ValidatorSignatures: suite.generateValidatorSignatures(&paymentPromise),
 		}
 
-		resp, err := suite.msgServer.PayForFibre(suite.ctx, msg)
+		resp, err := suite.settlePayForFibre(suite.ctx, msg)
 		suite.Error(err)
 		suite.Nil(resp)
 		suite.Contains(err.Error(), "payment promise has already been processed")
@@ -395,7 +395,7 @@ func (suite *MsgServerTestSuite) TestPayForFibre() {
 			ValidatorSignatures: suite.generateValidatorSignatures(&invalidPaymentPromise),
 		}
 
-		resp, err := suite.msgServer.PayForFibre(suite.ctx, msg)
+		resp, err := suite.settlePayForFibre(suite.ctx, msg)
 		suite.Error(err)
 		suite.Nil(resp)
 		suite.Contains(err.Error(), "payment promise validation failed")
@@ -414,7 +414,7 @@ func (suite *MsgServerTestSuite) TestPayForFibre() {
 			ValidatorSignatures: suite.generateValidatorSignatures(&newPaymentPromise),
 		}
 
-		resp, err := suite.msgServer.PayForFibre(suite.ctx, msg)
+		resp, err := suite.settlePayForFibre(suite.ctx, msg)
 		suite.Error(err)
 		suite.Nil(resp)
 		suite.Contains(err.Error(), "escrow account not found for signer")
@@ -442,7 +442,7 @@ func (suite *MsgServerTestSuite) TestPayForFibre() {
 			ValidatorSignatures: suite.generateValidatorSignatures(&lowBalancePaymentPromise),
 		}
 
-		resp, err := suite.msgServer.PayForFibre(suite.ctx, msg)
+		resp, err := suite.settlePayForFibre(suite.ctx, msg)
 		suite.Error(err)
 		suite.Nil(resp)
 		suite.Contains(err.Error(), "insufficient balance")
@@ -814,6 +814,34 @@ func (suite *MsgServerTestSuite) TestPaymentPromiseTimeout() {
 	})
 }
 
+// settlePayForFibre settles msg the way the fibre settlement ante decorator
+// does. It returns a response so that it reads like a message server call.
+func (suite *MsgServerTestSuite) settlePayForFibre(ctx sdk.Context, msg *types.MsgPayForFibre) (*types.MsgPayForFibreResponse, error) {
+	if err := suite.keeper.SettlePayForFibre(ctx, msg); err != nil {
+		return nil, err
+	}
+	return &types.MsgPayForFibreResponse{}, nil
+}
+
+// TestPayForFibreHandlerDoesNotSettle pins that the message handler leaves
+// the escrow untouched: the ante decorator is the only place that settles.
+func (suite *MsgServerTestSuite) TestPayForFibreHandlerDoesNotSettle() {
+	signerPubKey, privKey, signer := suite.newSigner()
+	deposit := types.PaymentAmount(1000)
+	_, err := suite.msgServer.DepositToEscrow(suite.ctx, &types.MsgDepositToEscrow{Signer: signer, Amount: deposit})
+	suite.Require().NoError(err)
+
+	promise := suite.createPaymentPromiseWithTime(signerPubKey, privKey, suite.ctx.BlockTime())
+	resp, err := suite.msgServer.PayForFibre(suite.ctx, &types.MsgPayForFibre{Signer: signer, PaymentPromise: promise})
+	suite.Require().NoError(err)
+	suite.Require().NotNil(resp)
+
+	escrow, found := suite.keeper.GetEscrowAccount(suite.ctx, signer)
+	suite.Require().True(found)
+	suite.Equal(deposit, escrow.Balance)
+	suite.False(suite.keeper.IsPaymentPromiseProcessed(suite.ctx, &promise))
+}
+
 // moduleTransfer records a SendCoinsFromModuleToModule call.
 type moduleTransfer struct {
 	from string
@@ -853,7 +881,7 @@ func (suite *MsgServerTestSuite) TestSettlementRoutesPaymentToFeeCollector() {
 		transfers := suite.recordModuleTransfers()
 		defer func() { suite.bankKeeper.SendCoinsFromModuleToModuleFn = nil }()
 
-		_, err := suite.msgServer.PayForFibre(suite.ctx, &types.MsgPayForFibre{
+		_, err := suite.settlePayForFibre(suite.ctx, &types.MsgPayForFibre{
 			Signer:              signer,
 			PaymentPromise:      promise,
 			ValidatorSignatures: suite.generateValidatorSignatures(&promise),
@@ -918,7 +946,7 @@ func (suite *MsgServerTestSuite) TestSettlementRoutesPaymentToFeeCollector() {
 		transfers := suite.recordModuleTransfers()
 		defer func() { suite.bankKeeper.SendCoinsFromModuleToModuleFn = nil }()
 
-		_, err := suite.msgServer.PayForFibre(suite.ctx, &types.MsgPayForFibre{
+		_, err := suite.settlePayForFibre(suite.ctx, &types.MsgPayForFibre{
 			Signer:              signer,
 			PaymentPromise:      promise,
 			ValidatorSignatures: suite.generateValidatorSignatures(&promise),
@@ -943,7 +971,7 @@ func (suite *MsgServerTestSuite) TestSettlementRoutesPaymentToFeeCollector() {
 		}
 		defer func() { suite.bankKeeper.SendCoinsFromModuleToModuleFn = nil }()
 
-		resp, err := suite.msgServer.PayForFibre(suite.ctx, &types.MsgPayForFibre{
+		resp, err := suite.settlePayForFibre(suite.ctx, &types.MsgPayForFibre{
 			Signer:              signer,
 			PaymentPromise:      promise,
 			ValidatorSignatures: suite.generateValidatorSignatures(&promise),
@@ -1074,7 +1102,7 @@ func (suite *MsgServerTestSuite) TestFutureDatedPromiseCannotBeReplayedAfterPrun
 		AvailableBalance: balance,
 	})
 
-	_, err := suite.msgServer.PayForFibre(suite.ctx, &types.MsgPayForFibre{
+	_, err := suite.settlePayForFibre(suite.ctx, &types.MsgPayForFibre{
 		Signer:              signer,
 		PaymentPromise:      promise,
 		ValidatorSignatures: suite.generateValidatorSignatures(&promise),
@@ -1141,7 +1169,7 @@ func (suite *MsgServerTestSuite) TestRetentionWindowIncreaseCannotReplayPrunedPr
 	})
 
 	// Legitimate settlement under the initial params.
-	_, err := suite.msgServer.PayForFibre(suite.ctx, &types.MsgPayForFibre{
+	_, err := suite.settlePayForFibre(suite.ctx, &types.MsgPayForFibre{
 		Signer:              signer,
 		PaymentPromise:      promise,
 		ValidatorSignatures: suite.generateValidatorSignatures(&promise),
@@ -1224,7 +1252,7 @@ func (suite *MsgServerTestSuite) TestPayForFibreWithPendingWithdrawals() {
 			ValidatorSignatures: suite.generateValidatorSignatures(&paymentPromise),
 		}
 
-		resp, err := suite.msgServer.PayForFibre(suite.ctx, msg)
+		resp, err := suite.settlePayForFibre(suite.ctx, msg)
 		suite.NoError(err)
 		suite.NotNil(resp)
 

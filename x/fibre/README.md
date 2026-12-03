@@ -49,6 +49,8 @@ Settles a `PaymentPromise` against the promise signer's escrow account. The mess
 
 Validator signatures (check 2) are verified in CheckTx and ProcessProposal only: a committed block already had them verified by honest validators, so FinalizeBlock skips the check and the state machine alone does not enforce it — the same trust model as blob share commitments. All other checks run at settlement on every node.
 
+Settlement runs in the ante handler, not in the message handler. FinalizeBlock runs the ante handlers of all transactions before any message, so the payment is taken before the messages of earlier transactions in the block can change the escrow. A `MsgDepositToEscrow` therefore funds a `MsgPayForFibre` only from the next block on.
+
 In practice the promise JSON and the signatures are produced by the fibre client's upload flow — a PFF is not constructed by hand. See [specs/src/fibre_module.md](../../specs/src/fibre_module.md) for the full promise format and verification rules.
 
 ### `MsgPaymentPromiseTimeout`
