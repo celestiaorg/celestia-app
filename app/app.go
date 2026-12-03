@@ -653,6 +653,11 @@ func (app *App) EndBlocker(ctx sdk.Context) (sdk.EndBlock, error) {
 	}
 
 	shouldUpgrade, signalUpgrade := app.SignalKeeper.ShouldUpgrade(ctx)
+	if shouldUpgrade && isCancelledUpgrade(ctx.ChainID(), signalUpgrade) {
+		app.BaseApp.Logger().Info("dropping cancelled upgrade", "new version", signalUpgrade.AppVersion, "upgrade height", signalUpgrade.UpgradeHeight)
+		app.SignalKeeper.ResetTally(ctx)
+		shouldUpgrade = false
+	}
 	if shouldUpgrade {
 		// Version changes must be increasing. Downgrades are not permitted
 		if signalUpgrade.AppVersion > currentVersion {
@@ -682,6 +687,16 @@ func (app *App) EndBlocker(ctx sdk.Context) (sdk.EndBlock, error) {
 	res.TimeoutInfo = app.TimeoutInfo()
 
 	return res, nil
+}
+
+// cortoCancelledV12UpgradeHeight is the height of the v12 upgrade on Corto
+// that was cancelled after reaching quorum.
+const cortoCancelledV12UpgradeHeight = 2_766_606
+
+// isCancelledUpgrade reports whether a pending upgrade was cancelled and must
+// be dropped instead of applied.
+func isCancelledUpgrade(chainID string, upgrade signaltypes.Upgrade) bool {
+	return chainID == appconsts.CortoChainID && upgrade.AppVersion == 12 && upgrade.UpgradeHeight == cortoCancelledV12UpgradeHeight
 }
 
 // InitChainer is middleware that gets invoked part-way through the baseapp's InitChain invocation.
