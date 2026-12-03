@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"slices"
 	"text/tabwriter"
 	"time"
 
@@ -25,9 +27,85 @@ func (e *objectStorageCheckError) Error() string { return "object storage check 
 func (e *objectStorageCheckError) Unwrap() error { return e.cause }
 
 func newStoreCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "store", Short: "Inspect the Fibre store and object storage"}
-	cmd.AddCommand(newStoreStatsCmd(), newStoreMarkersCmd(), newStoreCheckBucketCmd())
+	cmd := &cobra.Command{Use: "store", Short: "Inspect and maintain the Fibre store"}
+	cmd.AddCommand(newStoreStatsCmd(), newStoreMarkersCmd(), newStoreCheckBucketCmd(), newStoreDropMarkersCmd())
 	return cmd
+}
+
+func newStoreDropMarkersCmd() *cobra.Command {
+	return newStoreDropMarkersCmdWithDrop(fibre.DropStoreMarkers)
+}
+
+func newStoreDropMarkersCmdWithDrop(drop func(context.Context, string, fibre.DropMarkersOptions, time.Time) (fibre.DropMarkersReport, error)) *cobra.Command {
+	var opts fibre.DropMarkersOptions
+	cmd := &cobra.Command{
+		Use:   "drop-markers",
+		Short: "Preview or remove shard metadata from a stopped Fibre store",
+		Long:  "Preview cleanup of object, packed, or invalid markers. Stop Fibre first. This command never contacts object storage or deletes payloads.\nInvalid markers have no expiry guard and can belong to active promises.",
+		Example: "  fibre store drop-markers --backend packed\n" +
+			"  fibre store drop-markers --backend invalid --yes",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			home, err := cmd.Flags().GetString(flagHome)
+			if err != nil {
+				return fmt.Errorf("get %q flag: %w", flagHome, err)
+			}
+			if opts.Limit <= 0 {
+				return errors.New("limit must be positive")
+			}
+			report, err := drop(cmd.Context(), home, opts, time.Now())
+			committed := opts.Apply && report.Markers > 0
+			if err != nil && !committed {
+				return err
+			}
+			if writeErr := writeDropMarkersReport(cmd.OutOrStdout(), opts, report); writeErr != nil {
+				if committed {
+					err = errors.Join(err, fmt.Errorf("report incomplete: %w", writeErr))
+				} else {
+					return fmt.Errorf("writing marker cleanup report: %w", writeErr)
+				}
+			}
+			if err != nil {
+				return fmt.Errorf("cleanup committed; %w", err)
+			}
+			return nil
+		},
+	}
+	// This command must stay offline even when root telemetry flags are set.
+	cmd.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error { return setupLogging(cmd) }
+	cmd.PersistentPostRun = func(*cobra.Command, []string) {}
+	cmd.Flags().StringVar(&opts.Backend, "backend", "", "select object, packed, or invalid (required)")
+	cmd.Flags().BoolVar(&opts.Apply, "yes", false, "apply the cleanup instead of previewing it")
+	cmd.Flags().BoolVar(&opts.ForceLive, "force-live", false, "include unexpired object or packed markers with a known expiry")
+	cmd.Flags().IntVar(&opts.Limit, "limit", fibre.DefaultDropMarkersLimit, "maximum markers per run (may return fewer); rerun to continue")
+	return cmd
+}
+
+func writeDropMarkersReport(out io.Writer, opts fibre.DropMarkersOptions, report fibre.DropMarkersReport) error {
+	label := "Dry run"
+	if opts.Apply {
+		label = "Dropped"
+	}
+	w := bufio.NewWriter(out)
+	fmt.Fprintf(w, "%s: %d %s markers, %d recorded bytes\n", label, report.Markers, opts.Backend, report.RecordedBytes)
+	for _, key := range report.ObjectKeys {
+		fmt.Fprintf(w, "object key: %q\n", key)
+	}
+	for _, pack := range report.EmptiedPacks {
+		fmt.Fprintf(w, "emptied pack ID: %s\n", pack)
+	}
+	reasons := make([]string, 0, len(report.Skipped))
+	for reason := range report.Skipped {
+		reasons = append(reasons, reason)
+	}
+	slices.Sort(reasons)
+	for _, reason := range reasons {
+		fmt.Fprintf(w, "skipped: %d (%s)\n", report.Skipped[reason], reason)
+	}
+	if report.Limited {
+		fmt.Fprintln(w, "Cleanup limited: more markers may remain; rerun with --yes to continue applying cleanup.")
+	}
+	return w.Flush()
 }
 
 func newStoreCheckBucketCmd() *cobra.Command {

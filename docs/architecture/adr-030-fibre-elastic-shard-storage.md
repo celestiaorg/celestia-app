@@ -270,9 +270,21 @@ During an object-to-local migration, operators must keep the object-storage conf
 
 #### Binary downgrade
 
-A direct binary downgrade is not possible while object-backed shards remain live. Old Fibre versions read every marker as a local flat-file reference.
+Before downgrading, switch Fibre to `local` mode and retain the existing
+object-storage configuration and credentials so Fibre can prune plain and
+packed object shards. No object-to-local copy is needed.
 
-Before a downgrade, an external utility must copy each live object to its legacy local path. The utility must also clear each copied marker value.
+Stop Fibre and check that `fibre store stats` reports zero object, packed, and
+invalid markers. Investigate invalid entries before downgrading: an older
+binary may recognize markers that the current binary rejects.
+Then restart in local mode with the object-storage configuration still
+in place. Downgrade only after that restart's `store ready` log explicitly shows
+both `object_markers_present=false` and `packed_markers_present=false`.
+Inspection can count malformed packed markers as invalid even when startup
+still detects them as packed.
+
+After confirming the drain, stop Fibre and restore a configuration supported
+by the target version before starting the older binary.
 
 ## Alternative Approaches
 
@@ -307,7 +319,7 @@ This approach preserves the Pebble marker format. It adds backend requests and r
 - Object-backed reads add network and provider latency.
 - Object operations create provider charges.
 - Pebble remains the only metadata index for object-backed shards.
-- A binary downgrade requires an external migration utility while object-backed shards remain live.
+- A binary downgrade must wait until plain and packed object markers have drained.
 
 ### Risks and mitigations
 
@@ -317,7 +329,7 @@ This approach preserves the Pebble marker format. It adds backend requests and r
 | Provider availability | An outage stops new uploads and object-backed reads. | Fibre reports the provider error and keeps its Pebble markers. |
 | Read latency | Object storage adds latency to every object-backed read. | Measure object-read latency and define request limits. |
 | Request cost | Repeated downloads can create unbounded object-read charges. | Object-read limiting is deferred to [PROTOCO-2621](https://linear.app/celestia/issue/PROTOCO-2621). Measure traffic and costs before selecting a policy. |
-| Binary downgrade | Old Fibre cannot read live object-backed shards. | Copy live objects to legacy local paths before downgrade. |
+| Binary downgrade | Old Fibre cannot read live object-backed shards. | Switch to local mode and confirm plain and packed markers have drained before downgrade. |
 | Disaster recovery | Loss of Pebble removes the object index. | Complete disaster recovery is outside this ADR. |
 | Provider lifecycle rules | A short lifecycle can delete a promised shard. | Use at least 30 days as a safety net and review this period when protocol retention limits change. |
 

@@ -12,11 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/celestiaorg/celestia-app/v12/fibre"
 	pebbledb "github.com/cockroachdb/pebble/v2"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -233,6 +235,79 @@ func TestStoreCmdsReportPackedMarkers(t *testing.T) {
 	require.NotContains(t, output.String(), "/shard/"+commitment+"/01")
 }
 
+func TestStoreDropMarkersRequiresYesToApply(t *testing.T) {
+	home := t.TempDir()
+	db, err := pebbledb.Open(home, &pebbledb.Options{})
+	require.NoError(t, err)
+	key := []byte("/shard/" + strings.Repeat("01", 32) + "/" + strings.Repeat("02", 32))
+	require.NoError(t, db.Set(key, []byte{1}, pebbledb.Sync))
+	require.NoError(t, db.Close())
+
+	for _, step := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--backend", "invalid"}, "Dry run: 1"},
+		{[]string{"--backend", "invalid", "--yes"}, "Dropped: 1"},
+		{[]string{"--backend", "invalid"}, "Dry run: 0"},
+	} {
+		cmd := newRootCmd()
+		cmd.PersistentPreRunE = func(*cobra.Command, []string) error { return errors.New("root setup must not run") }
+		cmd.PersistentPostRunE = func(*cobra.Command, []string) error { return errors.New("root teardown must not run") }
+		cmd.SetArgs(append([]string{"--home", home, "store", "drop-markers"}, step.args...))
+		var output bytes.Buffer
+		cmd.SetOut(&output)
+		require.NoError(t, cmd.ExecuteContext(t.Context()))
+		require.Contains(t, output.String(), step.want)
+	}
+}
+
+func TestStoreDropMarkersErrorReport(t *testing.T) {
+	closeErr := errors.New("closing marker cleanup store: I/O error")
+	for _, tt := range []struct {
+		name   string
+		apply  bool
+		report fibre.DropMarkersReport
+	}{
+		{
+			name:  "committed cleanup",
+			apply: true,
+			report: fibre.DropMarkersReport{
+				Markers:      1,
+				EmptiedPacks: []string{"pack-id"},
+			},
+		},
+		{name: "failed apply", apply: true},
+		{name: "failed preview", report: fibre.DropMarkersReport{Markers: 1}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := newStoreDropMarkersCmdWithDrop(func(context.Context, string, fibre.DropMarkersOptions, time.Time) (fibre.DropMarkersReport, error) {
+				return tt.report, closeErr
+			})
+			cmd.PersistentPreRunE = nil
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			cmd.Flags().String(flagHome, t.TempDir(), "")
+			args := []string{"--backend", "packed"}
+			if tt.apply {
+				args = append(args, "--yes")
+			}
+			cmd.SetArgs(args)
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			err := cmd.ExecuteContext(t.Context())
+			require.ErrorIs(t, err, closeErr)
+			if tt.apply && tt.report.Markers > 0 {
+				require.ErrorContains(t, err, "cleanup committed; closing marker cleanup store")
+				require.Contains(t, output.String(), "Dropped: 1 packed markers")
+				require.Contains(t, output.String(), "emptied pack ID: pack-id")
+			} else {
+				require.NotContains(t, err.Error(), "cleanup committed")
+				require.Empty(t, output.String())
+			}
+		})
+	}
+}
+
 func markerValue(backend byte, size uint64) []byte {
 	// Mirrors fibre.encodeShardMarkerForBackend, which is package-private.
 	marker := make([]byte, 10)
@@ -250,4 +325,33 @@ func packedMarkerValue(t *testing.T, size, offset uint64, packID string) []byte 
 	marker := append(markerValue(6, size), make([]byte, 8)...)
 	binary.BigEndian.PutUint64(marker[10:], offset)
 	return append(marker, id...)
+}
+
+func TestStoreDropMarkersLimit(t *testing.T) {
+	for _, limit := range []string{"0", "-1", "2"} {
+		t.Run(limit, func(t *testing.T) {
+			called := false
+			cmd := newStoreDropMarkersCmdWithDrop(func(_ context.Context, _ string, opts fibre.DropMarkersOptions, _ time.Time) (fibre.DropMarkersReport, error) {
+				called = true
+				require.Equal(t, 2, opts.Limit)
+				return fibre.DropMarkersReport{Markers: 2, Limited: true}, nil
+			})
+			cmd.PersistentPreRunE = nil
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			cmd.Flags().String(flagHome, t.TempDir(), "")
+			cmd.SetArgs([]string{"--backend", "packed", "--limit", limit})
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			err := cmd.ExecuteContext(t.Context())
+			if limit == "2" {
+				require.NoError(t, err)
+				require.True(t, called)
+				require.Contains(t, output.String(), "Dry run: 2 packed markers")
+				require.Contains(t, output.String(), "more markers may remain")
+			} else {
+				require.ErrorContains(t, err, "limit must be positive")
+				require.False(t, called)
+			}
+		})
+	}
 }

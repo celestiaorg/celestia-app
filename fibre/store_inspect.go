@@ -222,34 +222,42 @@ func inspectMarker(key, value []byte) MarkerInfo {
 	}
 	marker.Commitment = commitment.String()
 	marker.PromiseHash = hex.EncodeToString(promiseHash)
-	backend, size, err := decodeShardMarkerBackend(value)
+	backend, size, packID, err := classifyShardMarker(value)
 	if err != nil {
 		marker.Backend = storageBackendInvalid
 		marker.Error = err.Error()
 		return marker
 	}
-	switch backend {
-	case localBackendTag:
-		marker.Backend = storageBackendLocal
-	case objectBackendTag:
-		marker.Backend = storageBackendObject
-	case packedObjectBackendTag:
-		packID, _, _, err := decodePackedShardMarker(value)
-		if err != nil {
-			marker.Backend = storageBackendInvalid
-			marker.Error = err.Error()
-			return marker
-		}
-		marker.Backend = storageBackendPacked
+	marker.Backend = backend
+	if backend == storageBackendPacked {
 		marker.PackID = hex.EncodeToString(packID[:])
-	default:
-		marker.Backend = storageBackendInvalid
-		marker.Error = fmt.Sprintf("unsupported shard backend tag 0x%02x", byte(backend))
-		return marker
 	}
 	marker.Size = size
 	marker.Legacy = len(value) == 0
 	return marker
+}
+
+func classifyShardMarker(value []byte) (string, int64, [packIDSize]byte, error) {
+	var pack [packIDSize]byte
+	if len(value) >= 2 && shardBackendTag(value[1]) == packedObjectBackendTag {
+		pack, _, size, err := decodePackedShardMarker(value)
+		if err != nil {
+			return storageBackendInvalid, 0, pack, err
+		}
+		return storageBackendPacked, size, pack, nil
+	}
+	backend, size, err := decodeShardMarkerBackend(value)
+	if err != nil {
+		return storageBackendInvalid, 0, pack, err
+	}
+	switch backend {
+	case localBackendTag:
+		return storageBackendLocal, size, pack, nil
+	case objectBackendTag:
+		return storageBackendObject, size, pack, nil
+	default:
+		return storageBackendInvalid, 0, pack, fmt.Errorf("unsupported shard backend tag 0x%02x", byte(backend))
+	}
 }
 
 func (i *StoreInspector) scanPruneStats(ctx context.Context, now time.Time, stats *StoreStats) error {
