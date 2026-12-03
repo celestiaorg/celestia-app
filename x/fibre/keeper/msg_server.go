@@ -264,6 +264,12 @@ func (ms msgServer) PaymentPromiseTimeout(goCtx context.Context, msg *types.MsgP
 		return nil, errorsmod.Wrapf(sdkerrors.ErrNotFound, "escrow account not found for signer: %s", escrowSigner)
 	}
 
+	// An escrow that cannot cover the full payment is charged its remaining
+	// balance, so the timeout still settles.
+	if escrowAccount.Balance.IsLT(paymentAmount) {
+		paymentAmount = escrowAccount.Balance
+	}
+
 	// Deduct payment from escrow account (may reduce pending withdrawals if needed)
 	if err := ms.deductPaymentFromEscrow(ctx, &escrowAccount, paymentAmount); err != nil {
 		return nil, err
