@@ -9,6 +9,7 @@ import (
 	"cosmossdk.io/math"
 	storetypes "cosmossdk.io/store/types"
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	blobante "github.com/celestiaorg/celestia-app/v12/x/blob/ante"
 	fibrekeeper "github.com/celestiaorg/celestia-app/v12/x/fibre/keeper"
 	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
@@ -62,6 +63,9 @@ type fastRecord struct {
 	priority      int64
 	size          int
 	used          uint64
+	// blobGas is the gas a MsgPayForBlobs in the tx needs to pay for its blobs,
+	// which the ante requires to be left over. It is 0 for other txs.
+	blobGas uint64
 }
 
 func newFastRecheck(app *App, maxRecs int) *fastRecheck {
@@ -148,7 +152,12 @@ func (f *fastRecheck) end(raw []byte, sdkTx sdk.Tx, tr *anteTrace, res *abci.Res
 	if pb.IsNil() || pa.IsNil() || fb.IsNil() || fa.IsNil() || !pb.Sub(pa).Equal(fee) || !fa.Sub(fb).Equal(fee) {
 		return
 	}
+	blobGas, err := blobante.MaxBlobGas(sdkTx.GetMsgs())
+	if err != nil {
+		return
+	}
 	rec := &fastRecord{
+		blobGas:   blobGas,
 		reads:     tr.reads,
 		writes:    tr.writes,
 		payerKey:  tr.payer.key,
@@ -248,7 +257,11 @@ func (f *fastRecheck) replay(ctx sdk.Context, rec *fastRecord) (*abci.ResponseCh
 	gasUsed := int64(rec.gasUsed) +
 		read*int64(len(pbRaw)-rec.lens[0]) + write*int64(len(pbNew)-rec.lens[1]) +
 		read*int64(len(fbRaw)-rec.lens[2]) + write*int64(len(fbNew)-rec.lens[3])
-	if gasUsed > int64(rec.gasWanted) {
+	// A blob tx must also have its blob gas left after the ante gas, which is
+	// what MinGasPFBDecorator checks. gasUsed is the gas at the end of the ante,
+	// slightly more than at that decorator, so a tx this close to its gas
+	// limit takes the full ante, which gives the exact answer.
+	if gasUsed+int64(rec.blobGas) > int64(rec.gasWanted) {
 		return nil, false
 	}
 	if rec.promise != nil {
