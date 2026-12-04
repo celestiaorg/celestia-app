@@ -73,6 +73,12 @@ func NewAnteHandler(
 		ante.NewSetPubKeyDecorator(accountKeeper),
 		// Ensure that the tx's count of signatures is <= the tx signature limit.
 		ante.NewValidateSigCountDecorator(accountKeeper),
+		// From app version 14, reject a tx signed by an account that only
+		// ECDSA keys control while governance has tripped ECDSAFreezeKey.
+		// Contract: must be called after SetPubKeyDecorator, so every signer
+		// account has its public key, and after ValidateSigCountDecorator,
+		// which bounds the multisig keys it walks.
+		NewECDSAFreezeDecorator(circuitkeeper, accountKeeper),
 		// Ensure that the tx's gas limit is > the gas consumed based on signature verification.
 		// Side effect: consumes gas from the gas meter.
 		ante.NewSigGasConsumeDecorator(accountKeeper, sigGasConsumer),

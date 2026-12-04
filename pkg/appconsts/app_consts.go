@@ -9,6 +9,9 @@ import (
 const (
 	// Version is the current application version.
 	Version uint64 = 12
+	// ECDSAFreezeAppVersion is the first app version in which governance can
+	// freeze accounts that only ECDSA keys control.
+	ECDSAFreezeAppVersion uint64 = 14
 	// SquareSizeUpperBound imposes an upper bound on the max effective square size.
 	SquareSizeUpperBound int = 512
 	// SubtreeRootThreshold works as a target upper bound for the number of subtree
