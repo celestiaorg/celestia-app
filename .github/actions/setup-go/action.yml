@@ -60,19 +60,31 @@ runs:
           echo "gomodcache=$(go env GOMODCACHE)"
           echo "gocache=$(go env GOCACHE)"
         } >> "$GITHUB_OUTPUT"
+    - name: Detect baked Go caches
+      # Self-hosted runner images may ship the module and build caches already populated
+      # (marker written by the image build); restoring them again would only cost time.
+      id: baked
+      shell: bash
+      run: |
+        if [ -f "$HOME/.cache/go-caches-baked" ]; then
+          echo "baked=true" >> "$GITHUB_OUTPUT"
+          cat "$HOME/.cache/go-caches-baked"
+        fi
     - name: Restore Go module cache
+      if: steps.baked.outputs.baked != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
       with:
         path: ${{ steps.keys.outputs.gomodcache }}
         key: ${{ steps.keys.outputs.gomod }}
     - name: Restore Go build cache
+      if: steps.baked.outputs.baked != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
       with:
         path: ${{ steps.keys.outputs.gocache }}
         key: ${{ steps.keys.outputs.gobuild }}
         restore-keys: ${{ steps.keys.outputs.gobuild-restore }}
     - name: Restore golangci-lint cache
-      if: inputs.golangci-lint-cache == 'true'
+      if: inputs.golangci-lint-cache == 'true' && steps.baked.outputs.baked != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
       with:
         path: ~/.cache/golangci-lint
