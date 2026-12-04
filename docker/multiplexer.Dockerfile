@@ -20,7 +20,7 @@ ARG CELESTIA_VERSION_V7="v7.0.3-mocha"
 ARG CELESTIA_VERSION_V8="v8.0.8"
 ARG CELESTIA_VERSION_V9="v9.0.8"
 ARG CELESTIA_VERSION_V10="v10.6.0"
-ARG CELESTIA_VERSION_V11="v11.0.1-corto"
+ARG CELESTIA_VERSION_V11="v11.0.2-corto"
 
 # Stage 1: this base image contains already released v3 binaries which can be embedded in the multiplexer.
 FROM ${CELESTIA_APP_REPOSITORY}:${CELESTIA_VERSION_V3} AS base-v3
