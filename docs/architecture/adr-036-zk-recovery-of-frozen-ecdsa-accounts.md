@@ -275,10 +275,17 @@ The Ledger Cosmos and Celestia apps use the standard path, so the seed proof app
 
 A legacy amino multisig address hashes the threshold and all member public keys. To recover it:
 
-- The message carries one proof per signing member, up to the threshold. Each member proves knowledge of their own seed against their member public key in the stored multisig key. Each member proves locally; a coordinator bundles the proofs.
+- The single-key relation above does not fit a member: the address hashes the whole multisig key, and the stored key is not a member key. Members use a variant instead. It adds public inputs `M` (the amino-encoded multisig public key) and `i` (the member index), and replaces the last line with:
+
+  ```text
+  require K == M.pubkeys[i]
+  ```
+
+  Outside the circuit, the verifier checks that `RIPEMD160(SHA256(M)) == frozen_address` (or `M` equals the stored public key), that every proof uses the same `M`, that the member indexes are distinct, and that their count is at least `M.threshold`.
+- The message carries `M` once and a list of `(i, proof)` pairs, up to the threshold. Each member proves locally; a coordinator bundles the proofs.
 - All proofs share the same destination, chain ID and frozen-account binding.
 - Proof size and verify gas scale with the threshold. Bound the number of proofs per message.
-- If a multisig was never used on chain, its member public keys are not in state. The message then also carries the multisig public key, and the verifier checks that it hashes to the address.
+- Because the message always carries `M`, this also works for a multisig that was never used on chain and so has no public key in state.
 - Hybrid multisigs with an ML-DSA member (PROTOCO-4020) may not be frozen at all, depending on PROTOCO-4049's rule. If they are, the threshold must still be met, with PQ members signing normally and ECDSA members proving.
 
 ## Alternative Approaches
@@ -331,7 +338,7 @@ This has no security benefit, costs about 100 times more to prove, and does not 
 
 1. Proof system: RISC Zero succinct, SP1, Plonky3 AIR, or other? This needs a prototype that measures prover time on a laptop, proof size and Go-side verify time. The zero-knowledge property of each candidate's STARK-only path must be confirmed.
 2. Verifier integration: pure-Go port, WebAssembly with wazero, or cgo?
-3. Delegations: add a "transfer delegation" keeper method to the cosmos-sdk fork, or force unbonding to the destination (21 days without rewards)?
+3. Delegations: add a "transfer delegation" keeper method to the cosmos-sdk fork, or force unbonding to the destination (the chain's unbonding period, currently 14 days and 1 hour, without rewards)?
 4. Vesting accounts: keep the schedule on the destination, or sweep vested coins over time?
 5. Recovery delay: add a pending period (for example 7 days)? How long?
 6. Recovery deadline: should the recovery path close after some years, or stay open forever?
