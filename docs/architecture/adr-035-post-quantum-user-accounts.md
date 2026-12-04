@@ -3,6 +3,7 @@
 ## Changelog
 
 - 2026-12-04: Initial draft
+- 2026-12-04: Correct the wallet advice on omitting public keys, the migration path for staked and vesting tokens, the cutoff limitation for accounts that never signed, and the note on message keys
 
 ## Status
 
@@ -80,7 +81,7 @@ Celestia charges `appconsts.TxSizeCostPerByte` (10 gas per byte) for the full tr
 | Extra write gas on the first transaction (public key stored in the account, 30 gas per byte) | about +57,600 | about +60,500 |
 | Extra read gas for each account read (3 gas per byte) | about +5,800 | about +6,000 |
 
-A simple `MsgSend` costs roughly 2 to 3 times the gas of a secp256k1 `MsgSend`. Wallets can save about 19,000 gas per transaction by leaving the public key out of the signer info once the account has a public key in state; `SetPubKeyDecorator` then uses the stored key.
+A simple `MsgSend` costs roughly 2 to 3 times the gas of a secp256k1 `MsgSend`. Every transaction must carry the full public key in its signer info, even when the account already has the key in state: the fork's tx adapter (`x/auth/tx/adapter.go`) panics with `signerInfo.PublicKey cannot be nil` when it builds the sign bytes, and the ante handler turns that into an error. So the public key size gas in the table is paid on every transaction, not only the first. Letting wallets omit a stored key would need a change to the signing-data adapter and is out of scope.
 
 Limits that matter:
 
@@ -147,15 +148,29 @@ BIP-32 derivation works only for elliptic-curve keys. Without PQHD a wallet cann
 
 ### Migration path for users
 
-There is no in-place rekey today. A user creates a new ML-DSA-65 or hybrid account and sends the funds to it. Staking delegations, vesting schedules and authz or feegrant grants do not move with the funds; the user must redelegate or recreate them.
+There is no in-place rekey today. A user creates a new ML-DSA-65 or hybrid account and sends the spendable funds to it. Other assets do not move with a transfer:
+
+- **Staked tokens.** `MsgBeginRedelegate` keeps the same `DelegatorAddress` and only changes the validator, so it cannot move stake to a new account. The user must undelegate, wait for the unbonding period (`appconsts.UnbondingTime`, 14 days and 1 hour), send the released tokens to the new address, and delegate again from it.
+- **Locked vesting tokens.** A vesting account can send only its vested (spendable) balance. Tokens that are still locked stay at the old address until they vest, so the user must keep the old key until the end of the schedule and move each portion as it unlocks. The vesting schedule cannot be recreated at the new address.
+- **Authz and feegrant grants.** The user must create them again from the new address.
+
+The old account stays exposed to a quantum attacker for as long as it holds unbonding or locked vesting tokens.
 
 Upstream `MsgChangePubKey` ([cosmos/cosmos-sdk#26865](https://github.com/cosmos/cosmos-sdk/pull/26865)) would let an account replace its key in place and keep its address, delegations and grants. Celestia should backport it once it is merged upstream. It is out of scope for v13.
 
 ### Cutoff height for ECDSA-only accounts (v14, PROTOCO-4048)
 
-After a cutoff height, the chain rejects ECDSA-only signatures (secp256k1 and secp256r1) from accounts that have no public key in state. Accounts that already have a key keep working, so nobody's funds are locked by the rule, and multisigs with one ECDSA member stay allowed, which keeps hybrid accounts working.
+From the cutoff, the chain rejects a signer whose account has no public key in state when the key in the signer info has only classical members (secp256k1, secp256r1 or ed25519). Accounts that already have a key keep working, and a multisig with at least one post-quantum member is allowed, which keeps hybrid accounts working.
 
-Recommended policy: governance sets the cutoff height only after a wallet ships ML-DSA-65 accounts, and announces it well in advance (at least one full upgrade cycle), so that exchanges, custodians and wallets can switch account creation. The height is a governance param in `x/pqaccount`, not a constant, because the date depends on wallet readiness that the protocol team does not control.
+The implementation in [celestia-app#8883](https://github.com/celestiaorg/celestia-app/pull/8883) (`ClassicalAccountCreationDecorator`) activates at app version 14, not at a governance-set height, and it checks only whether the account has a public key in state. This has a limitation: **it also catches existing addresses that received tokens but never signed a transaction**, including vesting accounts from genesis that never signed. Those accounts have no public key in state, so their first transaction after the cutoff is rejected. Their address is derived from the ECDSA key, so a new key cannot unlock them, and without `MsgChangePubKey` the funds stay locked.
+
+Ways to avoid locking these funds, in order of preference:
+
+1. **Grandfather existing accounts.** The v14 upgrade records the next account number. The rule applies only to accounts with an account number at or above it, that is accounts created after the cutoff. Existing addresses expose only a 20-byte hash until they sign, so letting them register a classical key once is no worse than today.
+2. **Announce in advance.** Ask holders of receive-only addresses (exchanges, custodians, genesis and vesting accounts) to send one transaction, such as a self-send, before the cutoff. This registers the key, after which the account keeps working. It cannot reach every holder, so it is not enough alone.
+3. **`MsgChangePubKey`.** Once backported, it lets such an account register a post-quantum key in place.
+
+Recommended policy: set the cutoff only after a wallet ships ML-DSA-65 accounts, and announce it well in advance (at least one full upgrade cycle), so that exchanges, custodians and wallets can switch account creation. This ADR recommends a governance param in `x/pqaccount` for the cutoff height, because the date depends on wallet readiness that the protocol team does not control. #8883 uses the v14 app version instead; the two should be reconciled before v14.
 
 ## Alternative Approaches
 
@@ -180,7 +195,7 @@ Recommended policy: governance sets the cutoff height only after a wallet ships 
 
 - ML-DSA-65 transactions are about 5 KB larger per signer and cost 2 to 3 times the gas of a secp256k1 transaction. An ML-DSA-65 account stores about 1.9 KB more in state.
 - A new module and proto package to maintain.
-- Users must move funds to a new address until `MsgChangePubKey` exists, and must recreate delegations and grants.
+- Users must move funds to a new address until `MsgChangePubKey` exists. Staked tokens need a full unbonding period first, locked vesting tokens can move only as they vest, and grants must be created again.
 
 ### Neutral
 
@@ -191,7 +206,7 @@ Recommended policy: governance sets the cutoff height only after a wallet ships 
 
 - Should governance also be able to turn hybrid accounts on separately from ML-DSA-65-only accounts (for example, hybrid first)? This ADR uses one flag.
 - Who performs the external review of the ML-DSA-65 path, and is it a precondition for the governance proposal or for the v13 release?
-- Should the gate also cover ML-DSA-65 keys inside messages other than signer infos? Today no Celestia message carries a user public key, so this ADR does not.
+- Should the gate also cover ML-DSA-65 keys inside messages other than signer infos? `PaymentPromise.SignerPublicKey` (x/fibre) carries a user key, but its fixed `secp256k1.PubKey` type and 33-byte length check exclude ML-DSA-65 keys. This ADR does not add ML-DSA-65 payment promises.
 
 ## References
 
