@@ -68,6 +68,10 @@ func NewAnteHandler(
 		// Contract: must be called before SetPubKeyDecorator, which panics on
 		// a wrong-length key.
 		NewPubKeySizeDecorator(),
+		// From app version 14, reject a signer with no key on chain whose key
+		// has only classical (ECDSA or ed25519) keys.
+		// Contract: must be called before SetPubKeyDecorator, which stores the key.
+		NewClassicalAccountCreationDecorator(accountKeeper),
 		// Set public keys in the context for fee-payer and all signers.
 		// Contract: must be called before all signature verification decorators.
 		ante.NewSetPubKeyDecorator(accountKeeper),

@@ -9,6 +9,11 @@ import (
 const (
 	// Version is the current application version.
 	Version uint64 = 12
+	// RejectNewClassicalAccountsVersion is the first app version that rejects
+	// a new account's first tx when its key has only classical (secp256k1,
+	// secp256r1 or ed25519) keys. Do not release it before a wallet ships a
+	// post-quantum key type, or no new accounts can be created.
+	RejectNewClassicalAccountsVersion uint64 = 14
 	// SquareSizeUpperBound imposes an upper bound on the max effective square size.
 	SquareSizeUpperBound int = 512
 	// SubtreeRootThreshold works as a target upper bound for the number of subtree
