@@ -5,6 +5,7 @@
 - 2026-12-04: Initial draft
 - 2026-12-04: Correct the wallet advice on omitting public keys, the migration path for staked and vesting tokens, the cutoff limitation for accounts that never signed, and the note on message keys
 - 2026-12-07: Resolve open questions: one flag, AI-agent audit before merge, Fibre keys out of scope
+- 2026-12-07: Use the threshold rule for multisigs at the cutoff; note that `MsgChangePubKey` recovery needs a cutoff exception
 
 ## Status
 
@@ -163,7 +164,7 @@ Upstream `MsgChangePubKey` ([cosmos/cosmos-sdk#26865](https://github.com/cosmos/
 
 ### Cutoff height for ECDSA-only accounts (v14, PROTOCO-4048)
 
-From the cutoff, the chain rejects a signer whose account has no public key in state when the key in the signer info has only classical members (secp256k1, secp256r1 or ed25519). Accounts that already have a key keep working, and a multisig with at least one post-quantum member is allowed, which keeps hybrid accounts working.
+From the cutoff, the chain rejects a signer whose account has no public key in state when the key in the signer info has only classical members (secp256k1, secp256r1 or ed25519). Accounts that already have a key keep working. A multisig counts as classical when its classical members alone can meet its threshold, counted recursively through nested multisigs. So a 2-of-2 hybrid account is allowed, but a 1-of-2 multisig of a secp256k1 key and an ML-DSA-65 key is rejected, because the classical key alone can authorize every transaction. #8883 currently allows any multisig with at least one post-quantum member and must be changed to this threshold rule, which is the rule the governance freeze in [celestia-app#8884](https://github.com/celestiaorg/celestia-app/pull/8884) already uses.
 
 The implementation in [celestia-app#8883](https://github.com/celestiaorg/celestia-app/pull/8883) (`ClassicalAccountCreationDecorator`) activates at app version 14, not at a governance-set height, and it checks only whether the account has a public key in state. This has a limitation: **it also catches existing addresses that received tokens but never signed a transaction**, including vesting accounts from genesis that never signed. Those accounts have no public key in state, so their first transaction after the cutoff is rejected. Their address is derived from the ECDSA key, so a new key cannot unlock them, and without `MsgChangePubKey` the funds stay locked.
 
@@ -171,7 +172,7 @@ Ways to avoid locking these funds, in order of preference:
 
 1. **Grandfather existing accounts.** The v14 upgrade records the next account number. The rule applies only to accounts with an account number at or above it, that is accounts created after the cutoff. Existing addresses expose only a 20-byte hash until they sign, so letting them register a classical key once is no worse than today.
 2. **Announce in advance.** Ask holders of receive-only addresses (exchanges, custodians, genesis and vesting accounts) to send one transaction, such as a self-send, before the cutoff. This registers the key, after which the account keeps working. It cannot reach every holder, so it is not enough alone.
-3. **`MsgChangePubKey`.** Once backported, it lets such an account register a post-quantum key in place.
+3. **`MsgChangePubKey`.** Once backported, it lets such an account register a post-quantum key in place. Upstream requires the current key to authorize the change, so the transaction still carries a classical signer key and the cutoff rejects it before the message runs. This option therefore also needs an explicit cutoff exception: a transaction whose only message is a valid `MsgChangePubKey` to a post-quantum key is allowed.
 
 Recommended policy: set the cutoff only after a wallet ships ML-DSA-65 accounts, and announce it well in advance (at least one full upgrade cycle), so that exchanges, custodians and wallets can switch account creation. This ADR recommends a governance param in `x/pqaccount` for the cutoff height, because the date depends on wallet readiness that the protocol team does not control. #8883 uses the v14 app version instead; the two should be reconciled before v14.
 
