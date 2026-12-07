@@ -2,288 +2,118 @@
 
 ## Changelog
 
-- 2026-11-03: Initial draft
-- 2026-11-12: Rewritten around the problem statement. Signer payments become phase 1 and stand alone. Custody proofs, late endorsements and penalties become optional phase 2 extensions. Load numbers now include the row floor.
-- 2026-11-24: Record the capacity-incentives sync decision — the problem and the phase 1 design are accepted, but implementation is deferred until a trigger appears. Status and Decision rewritten; added the app-version 12 gate and a cross-reference to ADR 033; trimmed the phase 2 custody detail.
+- 2026-11-03: Initial draft.
+- 2026-11-12: Made signer payments a standalone capacity incentive and included the row floor in the load estimates.
+- 2026-11-24: Recorded acceptance of signer payments and deferred implementation pending evidence of a capacity problem.
+- 2026-11-30: Narrowed the design to settled endorsements and introduced per-promise payouts and activation measurements.
+- 2026-12-01: Distinguished accepted scope from proposed payout rules, specified certificate authorization, replay and gas accounting, and set capacity and cost tests for a future upgrade (app version ≥ 13, TBD), and clarified replay parity, block limits and activation preconditions.
 
 ## Status
 
-Accepted as a design record; implementation deferred (see [Decision](#decision)).
+Accepted in principle (signer payments, implementation deferred); settlement rules Proposed
 
 ## Summary
 
-Fibre's throughput is set by the weakest validator in the best 2/3 of stake. Today the protocol cannot see how much capacity any validator has, and a validator's income does not depend on it. Capacity is a private cost with a shared reward, so the rules reward letting other validators carry the load.
-
-This ADR records a design for a fix, in two phases:
-
-- **Phase 1 — signer payments.** Clients include every signature they collect, the chain verifies all of them, and each PayForFibre (PFF) fee is paid only to the validators that signed, in proportion to the rows they carried. The share of validators that did not sign goes to the community pool. This makes a validator's Fibre income depend on its own work and puts a per-validator participation record on chain.
-- **Phase 2 — optional extensions.** Late endorsements, a client rebate, signatures that prove custody of the data, and penalties. Each closes one gap that phase 1 leaves open, and each can be adopted separately when data from phase 1 shows it is needed.
-
-The team reviewed this design and decided **not to implement it yet**: the ADR is merged as a record of the design and the decision. See [Decision](#decision) for the triggers that would start implementation.
+Signer payments for endorsements included in a successfully settled PayForFibre (PFF) are accepted in principle. Implementation is deferred. The settlement rules are proposed. Measure signer inclusion on chain and sustained capacity off chain. An endorsement alone establishes neither delivery nor retention.
 
 ## Context
 
-### How Fibre works today
+Fibre operators pay for bandwidth, storage and verification. Today the payer's entire escrow charge goes to `fee_collector` for distribution to validators and delegators, regardless of who endorsed. On chain, signature slots follow staking historical-info order. Verification stops at the first valid signature that brings cumulative power to at least `floor(2 × total power / 3)`. The prefix can contain empty slots. [`deductPaymentFromEscrow`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/msg_server.go#L344-L355) · [`convertedValidatorSet and quorumFraction`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/validator_set_cache.go#L14-L71) · [`Set.MinRequiredVotingPower`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/validator/signature_set.go#L27-L31) · [`validateValidatorSignatures`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/msg_server.go#L387-L426)
 
-1. A blob is encoded into 16,384 rows. Any 4,096 distinct rows rebuild it.
-2. Each validator is assigned rows in proportion to its stake: `ceil(4096 × 3 × stake share)`, capped at 4,096, with a floor of 148 rows (`Set.AssignedRows`, `fibre/validator/set.go:108`; `MinRowsPerValidator`, `fibre/protocol_params.go:136`). The floor gives each validator enough samples to check the encoding with 100 bits of security.
-3. The client sends each validator its rows. A validator that received and verified them signs the payment promise. The upload is done when signatures reach 2/3 of stake. There is no requirement on the number of validators.
-4. The client submits a PFF carrying the signatures. The chain verifies them only until 2/3 of stake is reached (`QuorumPrefix`, `fibre/validator/signature_set.go:50`).
-5. The PFF charge goes to `fee_collector` (`x/fibre/keeper/msg_server.go:348`), and `x/distribution` splits it across the bonded set by stake.
-
-### Throughput depends on the best 2/3 of stake
-
-An upload completes as soon as validators holding 2/3 of stake have signed. Network throughput is therefore the capacity of the slowest validator in the fastest set that reaches 2/3. The remaining 1/3 adds no throughput. It is the reserve: it replaces a validator in the fast set that falls behind, and it adds read redundancy.
-
-Availability does not depend on this ADR. Any 1/3 of stake holds enough rows to rebuild a blob, whatever the stake distribution.
-
-### Capacity is a private cost with a shared reward
-
-Carrying Fibre traffic costs a validator bandwidth, storage and CPU, and the cost grows with throughput. Fibre fees are split by stake among all validators. A validator that provisions for the target earns exactly as much as one that provisions for nothing, so the cheapest strategy for each validator is to let the others carry the load. No validator has to be dishonest for this to happen.
-
-The mainnet target is 2.2 GiB/s of uploads, with reads on top at about twice that rate. The table shows upload ingress per validator at the target, for the mainnet validator set on 2026-11-12 (98 bonded validators). Row proofs add 1.4% at 128 MiB blobs and 5.5% at 32 MiB.
-
-| Stake              | Validators | Rows per blob | Ingress at 2.2 GiB/s    |
-|--------------------|------------|---------------|-------------------------|
-| Below 1.2% (floor) | 78         | 148           | 81 MiB/s (683 Mbit/s)   |
-| 2%                 |            | 246           | 135 MiB/s (1.1 Gbit/s)  |
-| 5%                 |            | 615           | 338 MiB/s (2.8 Gbit/s)  |
-| 12% (the largest)  | 1          | 1,473         | 810 MiB/s (6.8 Gbit/s)  |
-| ≥ 1/3              | 0          | 4,096         | 2.2 GiB/s (18.9 Gbit/s) |
-
-The floor means every validator below 1.2% of stake carries the same load, 3.6% of every blob. Across the whole set, 19,046 rows are assigned per blob, so validators ingest about 4.65 × 2.2 ≈ 10.2 GiB/s in total.
-
-The floor also makes the mismatch between work and pay worst for small validators:
-
-| Group               | Share of stake and fees | Share of rows carried | Needed for the 2/3 quorum? |
-|---------------------|-------------------------|-----------------------|----------------------------|
-| Top 26 validators   | 67%                     | 44%                   | Yes                        |
-| Other 72 validators | 33%                     | 56%                   | No                         |
-
-The 72 validators that the quorum never strictly needs carry more than half of the data for a third of the fees. A validator with 0.1% of stake carries about 12 times its stake share. These validators have the weakest reason to provision.
-
-At the current charge of 0.004 utia per gas, uploads pay about 0.76 TIA per GiB, roughly 144,000 TIA a day at the target rate.
-
-### Nobody can see who keeps up
-
-- **The chain records only the first 2/3.** The reference client collects signatures until quorum (`fibre/client_upload.go:191`) and drops the ones that arrive later. Nothing records which validators were skipped or slow.
-- **Registration shows that a server exists, not what it can carry.**
-- **A signature does not prove the data was stored.** The signed bytes cover the commitment, size and height, but not the rows. The reference server verifies and stores the shard before signing (`fibre/server_upload.go:112`), but a modified server can sign without keeping anything.
-- **Retention and serving are invisible.** Nothing shows how long a validator keeps data or whether it serves reads.
-
-### Under-provisioning shows up too late
-
-Slow validators are skipped silently, so the network looks healthy while the reserve erodes. The first visible symptom is uploads stalling for everyone, once more than 1/3 of stake cannot keep up. Real traffic also tests capacity only up to today's load, never the headroom for tomorrow's.
-
-### Consensus has a feedback loop and Fibre does not
-
-|                                            | Consensus                         | Fibre today                             |
-|--------------------------------------------|-----------------------------------|-----------------------------------------|
-| Is each validator's work recorded?         | Yes, every block lists who signed | No                                      |
-| What if a validator does not do the work?  | It is jailed and stops earning    | Nothing                                 |
-| What does skipping the work save?          | Almost nothing                    | Most of the cost: bandwidth and storage |
-
-Consensus can rely on honest behaviour because cutting corners saves little and is recorded. In Fibre, cutting corners saves the dominant cost and is not recorded.
-
-### Requirements
-
-| Requirement                                                          | Level        | Met by  |
-|----------------------------------------------------------------------|--------------|---------|
-| **Measure:** a public per-validator record of who kept up            | Must         | Phase 1 |
-| **Motivate:** a validator's income depends on that record            | Must         | Phase 1 |
-| **Stay fair:** nobody profits from another validator being skipped   | Must         | Phase 1 |
-| **Stay cheap:** no measurable cost to block production               | Must         | Phase 1 |
-| **Warn early:** show missing capacity before real load hits it       | Nice to have | Phase 1 |
-| **Protect skipped validators:** a skipped validator loses nothing    | Nice to have | Phase 2 |
-| **Prove storage:** a signature means the data is really held         | Nice to have | Phase 2 |
-| **Penalise:** jailing or slashing on top of lost income              | Nice to have | Phase 2 |
+The default encoding uses 4,096 original rows and 16,384 encoded rows. The minimum assignment can cause the shuffled list to wrap, so a group's payable row count can exceed its number of distinct rows. [`DefaultProtocolParams`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/protocol_params.go#L57-L70) · [`Set.Assign`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/validator/set.go#L49-L105)
 
 ## Decision
 
-The Fibre capacity-incentives sync (Preston, Rachid, Rootul, Vlad) reviewed this design and agreed:
+**Accepted in principle.** Pay signers of settled PFFs. Defer implementation until either [capacity trigger](#signer-inclusion-and-capacity) is met.
 
-- **The problem is real.** A validator's income today does not depend on its Fibre capacity, and beyond the first 2/3 of stake that each upload records, the protocol cannot measure per-validator participation.
-- **Phase 1 is the design to reach for.** Signer payments are accepted as the first step, with the phase 2 extensions as documented options to add on top when the data calls for them.
-- **We are not implementing any of it now.** A large majority of stake already runs a Fibre server (about 87% when this was written) and no under-provisioning has been observed, so changing consensus fee distribution is not yet justified. This ADR is merged as the record of the design and of this decision.
+**Proposed settlement rules.** Credit historical operators in Fibre escrow, reserve 2% for the community pool and send it all unearned shares. Apply the authorization, timeout, gas and measurement rules below. Activation requires a coordinated upgrade at **app version ≥ 13, exact version TBD**. Version 12 supplies the benchmark baseline. [`Version`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/pkg/appconsts/app_consts.go#L9-L12)
 
-Implementation starts when a trigger appears:
+**Non-goals.** Custody proofs, late endorsements, penalties, registry-based withholding and delegated signing are outside this decision. See [pending ADR 033 on delegated signing](https://github.com/celestiaorg/celestia-app/pull/8487).
 
-- **Free-riding becomes observable** — validators are paid without carrying their share: a meaningful part of stake stops signing Fibre blobs (a shrinking reserve), or a client reports it cannot get its blobs signed by enough validators.
-- **Ahead of a throughput increase** — before the target is raised past what current participation reliably supports, so capacity is measured and paid for before the headroom is needed.
+## Proposed settlement rules
 
-Until a trigger appears, validator-server registration (celestia-app#8361) is the only on-chain signal, and off-chain dashboards cover read sampling.
+### Certificate and historical set
 
-## Phase 1 design: signer payments
+Keep the positional list and existing promise sign bytes. Today each validator signs the promise alone, the message signer is the submitter, and the certificate cache key excludes that submitter. A third party can rewrap a public promise with fewer endorsements, or append its own valid endorsement without receiving rows, and race the original submission. The first successful settlement consumes the promise. Require the authenticated PFF transaction signer to equal the account derived from the promise signer's public key. Its transaction signature then authorizes the exact list. Enforce equality on every settlement, including cache hits. Anyone may relay the signed transaction. The payer still chooses whom to include and can collude with a signer. [`MsgPayForFibre`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/proto/celestia/fibre/v1/tx.proto#L78-L87) · [`ValidatePayForFibreSignatures`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/msg_server.go#L200-L219) · [`MsgPayForFibre.SigCacheKey`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/types/classified_tx.go#L80-L94) · [`PayForFibre`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/msg_server.go#L147-L181)
 
-Phase 1 is the smaller of the two steps: one client change and one change to fee distribution. It adds no messages and no persistent state. It is consensus-breaking — it changes fee distribution and PFF validation — so it would activate at the next hard fork, app version 12 or later (v11 was an emergency fork cut from v10.x and takes no state changes).
+For promise height H, resolve the staking historical set at H − 1, or at H for the genesis height. Keep the existing raw historical token powers for **certificate quorum**. Reject lists longer than the historical set. Batch and sequential verification must both check every non-empty slot against its historical consensus key, including slots after quorum. Any invalid signature rejects the PFF. [`certificateHistoricalHeight and certificateValidatorSet`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/validator_set_cache.go#L17-L48) · [`validatorSetAtHeight`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/validator_set_cache.go#L78-L112) · [`appendCertificateItems`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/preverify.go#L269-L325)
 
-### 1. Clients include every signature
+For **payable rows**, use the historical validator's integer CometBFT consensus power, derived from its historical tokens with the staking power reduction for that set. The client assigns rows using BlockAPI powers. Pin the first payout version to 4,096 original rows, a 148-row minimum and a liveness threshold of 1/3. For consensus power pᵢ and whole-set total P, compute `rᵢ = min(4096, max(148, ceil(12288 × pᵢ / P)))` with exact integer arithmetic. The 2% reserve, 148-row floor and 12,288 multiplier are versioned app constants. [`SetGetter.getByHeight`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/internal/grpc/set_getter.go#L42-L65) · [`Client.Upload`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/client_upload.go#L143-L165) · [`ProtocolParams.MinRowsPerValidator`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/protocol_params.go#L129-L159) · [`Set.AssignedRows`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/validator/set.go#L108-L128)
 
-After reaching 2/3 of stake, the reference client keeps collecting signatures for a short grace period, or until every validator has signed, and puts all of them into the PFF. Today it returns at quorum and discards the rest, although background uploads to the remaining validators already continue by default (`DetachBackgroundUploads`, `fibre/client_config.go:131`).
+Extend the immutable `convertedValidatorSet` with a slot-aligned slice of canonical operator account addresses and row counts, plus `totalRows = Σ rᵢ` across all members. Decode each historical operator as an `sdk.ValAddress` and use `sdk.AccAddress(valAddr).String()` on the same bytes. Build the slice once per historical height and payout version on conversion and reuse it while cached. The settlement block's app version selects all payout rules, including the row schedule for outstanding promises. [`convertedValidatorSet and validatorSetAtHeight`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/validator_set_cache.go#L64-L112)
 
-The grace period delays the PFF, not the data: the blob is already held by 2/3 of stake when it starts.
+### Debit, credit and distribution
 
-### 2. The chain verifies every signature
+Let A be the existing whole-utia charge for the padded upload size and R the cached whole-set row total. Execute the following on the supplied transaction branch. [`PaymentAmount`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/types/gas.go#L34-L40)
 
-Every non-empty signature position in a PFF must verify. Today `validateValidatorSignatures` returns as soon as quorum is reached (`msg_server.go:385`), and CheckTx and ProcessProposal verify only the quorum prefix. Under this ADR an unverified position would be paid, so ProcessProposal must reject a PFF that contains an invalid signature.
+1. Debit A from the payer once. Consume available balance first and reduce pending withdrawals in FIFO order for the shortfall. Split this debit from the current fee-collector transfer. [`deductPaymentFromEscrow`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/msg_server.go#L318-L355)
+2. For each included signer in historical slot order, credit `qᵢ = floor(98 × A × rᵢ / (100 × R))` utia using one exact integer division. For a positive credit, read the escrow account **after** the debit. If absent, create an ordinary Fibre escrow record with the canonical account key and zero utia balances. Add qᵢ to both `Balance` and `AvailableBalance`. The operator can spend the credit or withdraw after the same configured `WithdrawalDelay`, including after validator exit. [`DepositToEscrow`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/msg_server.go#L30-L63) · [`RequestWithdrawal`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/msg_server.go#L75-L129)
+3. Send `C = A − Σ qᵢ` to the community pool, including the reserve, absent shares and integer dust. Provisionally send all of A to the pool on timeout, pending resolution of the submitter incentive. Inject a distribution keeper exposing `FundCommunityPool(ctx, coins, sender)` into Fibre and call it once for positive C with the Fibre module account as sender. Existing bank and history interfaces do not fund the pool. [`BankKeeper and StakingKeeper`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/types/expected_keepers.go#L10-L20) · [`PaymentPromiseTimeout`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/msg_server.go#L245-L281)
+4. Commit the debit, withdrawal reductions, credits, pool funding and processed-promise marker atomically. Pool funding increases the community pool by C and decreases the Fibre module balance by C. Operator credits stay backed in that module. Add the invariant `Σ escrow Balance = Fibre module utia balance`. Discard all settlement writes on error or discarded proposal.
 
-On mainnet the quorum prefix is about 26 signatures and a full set is up to 98, so this is 3 to 4 times today's signature work. [Block production cost](#block-production-cost) shows where that work runs.
+Extend `EventPayForFibre` with the promise hash, historical-slot signer bitmap (slot i is bit i modulo 8, least significant bit first, in byte i divided by 8) and total credited utia. Retain the existing list-length field. An operator can query the ordinary escrow by canonical account address. Export and restore operator-created records in the existing escrow collection. [`EventPayForFibre`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/proto/celestia/fibre/v1/event.proto#L32-L38) · [`PayForFibre`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/msg_server.go#L183-L196) · [`Query.EscrowAccount`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/proto/celestia/fibre/v1/query.proto#L21-L24) · [`InitGenesis and ExportGenesis`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/keeper/genesis.go#L15-L71)
 
-### 3. Fees are paid to signers, by rows carried
+### Execution, replay and gas
 
-For a PFF with charge `A`, let `r_i` be the rows assigned to validator `i` in the validator set at `promise.height`, and `R` the sum of `r_i` over that set.
+Admit a PFF only if its historical entry exists **after staking history pruning for the settlement block** as a safeguard against governance changes to the defaults (32,500 historical entries versus a 3,250-block promise window). On the disposable PrepareProposal and ProcessProposal branches, run the same staking history maintenance as FinalizeBlock before Fibre's begin-block work and before consulting either cache. Require the entry even on a signature or conversion cache hit. Drop an unavailable PFF in preparation and reject a proposal containing it. Finalization and cold replay then resolve every admitted payee from consensus state. The v12 cold-replay case that settles with history already pruned stays under v12 rules. [`PrepareProposalHandler`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/app/prepare_proposal.go#L21-L52) · [`ProcessProposalHandler`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/app/process_proposal.go#L28-L66) · [`TestPayForFibreFinalizeBlockColdCacheWithPrunedHistory`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/app/test/finalize_block_test.go#L60-L93)
 
-- The community tax is taken from `A` as it is today, leaving `A'`.
-- Each validator `i` whose signature is in the PFF receives `A' × r_i / R`, paid through `AllocateTokensToValidator` so that commission and delegator rewards work as they do today.
-- The shares of validators that did not sign go to the community pool. They are not redistributed to signers.
-- A promise settled by `MsgPaymentPromiseTimeout` has no signatures, so its charge goes to `fee_collector` as it does today.
+At cutover, re-admit pending PFFs through fresh CheckTx and use a new versioned certificate cache domain. Within a version, ReCheck keeps its existing signature skip. ProcessProposal enforces the full certificate predicate. FinalizeBlock, including replay after restart or state sync, trusts the committed block and pays **every non-empty slot** without rechecking validator signatures. It still checks payer authorization and executes the same historical lookup and settlement. [`FibreSignatureVerificationDecorator.AnteHandle and skipsSignatureVerification`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/ante/ante.go#L75-L121) · [`ProcessProposalHandler`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/app/process_proposal.go#L256-L273)
 
-Three properties follow from this rule:
+Retain the deterministic ante charge of `1,378 + 1,000 × len(ValidatorSignatures)`, including empty slots. Add one fixed gas charge per PFF for payout-set resolution, calibrated against cold conversion of the largest supported set before activation. Run only the cache-dependent set reads and conversion outside the transaction meter, including the availability probe. Meter all escrow and pool operations normally on the transaction meter. The promise payer or its fee granter pays the transaction fee separately from A. Add no per-signer surcharge. Preparation drops an out-of-gas PFF and processing rejects a proposal containing it. [`consumeDeterministicFibreSignatureGas`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/ante/ante.go#L32-L37) · [`PFFibreTxGasFixedCost and PFFibreGasPerValidatorSignature`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/pkg/appconsts/fibre_gas_consts.go#L17-L26) · [`processFibreTxsForSquare`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/app/filtered_square_builder.go#L561-L586)
 
-- **Income follows work.** A validator earns for a blob only if it signed for it, and in proportion to the rows it carried. Small validators are paid for the floor.
-- **Nobody profits from a skipped validator.** A signer's payment for a blob is the same whether 67% or 100% of stake signed. A client or a validator that keeps a competitor out of a PFF gains nothing.
-- **Self-dealing does not pay.** A validator that uploads its own blobs pays the full charge and gets back only its own share.
+Every PFF accepted in ProcessProposal must settle successfully in FinalizeBlock at the same gas limit. On both proposal branches, replay preceding withdrawal requests in block order: v12 skips standalone requests, so proposal can debit available funds where finalization must meter FIFO reductions. Reproduce the same preceding fee-pool updates, including distribution begin-block before Fibre, because funding the pool reads and rewrites that state. [`containsFibreStateMsg`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/app/check_tx.go#L275-L289) · [Begin-block order](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/app/modules.go#L113-L134)
 
-Payouts are aggregated per block. The module sums each validator's shares in memory while the block executes and calls `AllocateTokensToValidator` once per validator at the end of the block. That is at most one call per bonded validator per block, however many PFFs settled. Paying PFF by PFF would cost about 4,500 calls per block at target and must be avoided.
+Before activation, ship a version-aware client that signs with the promise account and simulates the final list with the new settlement costs and headroom for missing operator accounts. Test existing gas limits against those costs. An underfunded or third-party-signed pending transaction requires a newly signed wrapper for the same promise. Activation depends on client readiness.
 
-### 4. The record is public
+### Settlement tests
 
-Every PFF now carries the full verified set of signers, so chain data alone gives, for each validator and any period, the bytes it signed for over the bytes it was assigned. Two operational pieces use this record. Neither is part of the state machine:
+- Compare client and keeper row counts at the 148-to-149 boundary using tokens with a remainder after consensus-power reduction. Cover the 4,096 cap, the genesis-height exception, multiple historical sets and an outstanding promise at cutover.
+- Exercise authorization on cache hits, duplicate settlement, too-long lists, empty slots and an invalid signature after quorum in both verification paths.
+- At the **last retained block**, compare live proposal execution and finalization with cold replay from the same parent. Assert identical gas, transaction results, credits and committed app hashes with warm and cold caches. At the **first pruning block**, assert omission in preparation, rejection if included, zero credits and identical hashes on replay of the accepted block.
+- Submit a standalone withdrawal then a PFF from the same payer near its gas limit. With distribution begin-block updating the pool, assert identical metered gas and successful settlement in proposal and finalization.
+- Cover payer/payee overlap, FIFO withdrawal reductions, a signer who exited and withdraws after the delay, and genesis export/import of its credited escrow. For quorum, full and timeout settlements, check exact pool and module deltas and escrow backing. Inject pool-funding failure and out-of-gas during credits and assert rollback of all settlement writes, including the marker.
 
-- **A dashboard** showing per-validator participation and the network's reserve, meaning how much stake signs beyond 2/3. A shrinking reserve is the early warning that phase 1 provides.
-- **Periodic unannounced load tests** at the target rate. Since signers are recorded and paid, a load test is ordinary traffic, and its fees pay validators for holding reserve capacity.
+## Proposed measurement and activation gates
 
-### What phase 1 does not solve
+### Signer inclusion and capacity
 
-- **Signing without storing.** A signature still does not prove the data is held, and a modified server that signs at once is always among the fastest. Phase 1 raises the bar from doing nothing to running software that lies, and an off-chain sampler that reads rows back and checks them against the commitment can expose such a server. It cannot be proven on chain.
-- **Clients that skip validators.** On mainnet, uploading only to the top 26 validators costs a client 2.0 GiB of egress per GiB uploaded instead of 4.65 GiB. Skipped validators lose their fee and their participation score through no fault of their own. Nobody else gains, but the client saves bandwidth.
-- **Low traffic.** The incentive is only as large as fee volume.
-- **Penalties.** Lost fees are the only consequence.
+For each historical operator, divide successful on-chain PFFs carrying its valid signature by successful on-chain PFFs for which it held a slot. Before activation, an indexer must verify **all** submitted non-empty slots against historical keys to construct this series. The v12 quorum prefix uses historical token powers and favors earlier slots. After activation use the settlement bitmap. Track client failures and on-chain timeouts separately and reconcile with PFFs by promise hash. A failed dispatch can expose a promise that later times out. [`QuorumPrefix`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/validator/signature_set.go#L43-L62) · [`withBeforeDispatch`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/client_upload.go#L38-L48)
 
-## Phase 2: optional extensions
+At an illustrative 2.2 GiB/s of padded original bytes, four hours require `2.2 × 14,400 / 1,024 ≈ 30.94 TiB` on a full-share basis before storage overhead. The default 2 TiB over four hours sustains about 146 MiB/s on that basis. Each server scales its budget by assigned rows divided by 4,096 and can reject a shard at that configured limit even with free disk. [`DefaultShardRetention and DefaultFullStakeStorageBudget`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/types/params.go#L27-L32) · [`Server.recomputeBudget and deriveBudget`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/server.go#L331-L360) · [`Server.storeShard`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/server_upload.go#L188-L197)
 
-These are not proposed for implementation now. Each can be adopted separately.
+Reopen implementation on a planned throughput-target increase or when **two independent full-fanout runs each miss quorum by deadline on more than 1% of at least 1,000 logical uploads due to validator provisioning**. Run in separate windows with independently provisioned senders, fresh promises and equivalent starting occupancy. Predeclare target offered padded bytes/s, size mix and deadline duration. Start the clock at each scheduled upload, including sender queue time. Count a logical upload once, with retries inside its original deadline. Run each trial through a configured retention window and a pruning cycle.
 
-| Extension                               | Gap it closes                               | Main cost                                               |
-|-----------------------------------------|---------------------------------------------|---------------------------------------------------------|
-| A. Late endorsements                    | Honest validators that are slow or skipped  | New message, pending payout state, block space          |
-| B. Client rebate                        | The client's reason to skip validators      | Fee logic, new parameters                               |
-| C. Custody-bound signatures, challenges | Signing without storing                     | New signature format, new messages, slashing            |
-| D. Penalties                            | Lost fees as the only consequence           | Risk of penalising honest validators                    |
-| E. Staking rewards tied to participation | Weak incentive at low traffic              | Needs a metric clients cannot distort, so needs A and B |
+Publish offered and achieved load, client uplink utilization and queues, per-validator assigned bytes, response times, budget limits and rejections, free disk and sampled verified reads. Classify each missed quorum by bottleneck. Establish sender headroom and sufficient configured storage budgets for the measured window before counting a miss as a validator provisioning failure. Report shared-network and unresolved misses separately.
 
-### A. Late endorsements
+### Block production cost
 
-`MsgEndorse { promise_hash, entries: [{validator_index, signature}] }` adds signatures to a promise that a PFF has already settled. Anyone can submit it, and validators batch their own entries once per block.
+At the v12 reference interval of 800 ms, the illustrative 2.2 GiB/s rate offers 1,802.24 MiB per interval. Sizes include header and padding before parity. The v0 maximum payload is smaller than the 128 MiB padded maximum by the header length. Assume, for comparison, a 98-member equal-power set with every slot occupied (the reference configuration expects up to 100). A cold v12 quorum walk checks 66 signatures in this example. The proposal checks 98 and can write 98 operator escrows per PFF. [`ConsensusTimeouts.BlockInterval and GetConsensusTimeouts`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/pkg/appconsts/versioned_consts.go#L36-L76) · [`DefaultProtocolParams`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/protocol_params.go#L57-L70) · [`NewBlobConfigFromParams and BlobConfig.UploadSize`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/blob.go#L114-L140)
 
-- The payout for a PFF is deferred until its window closes, at `max(promise.height + K, pff_height + K_e)`. Anchoring the window to the PFF height as well guarantees every validator `K_e` blocks to endorse, even when the PFF itself lands late.
-- The client returns at 2/3 again, with no grace period, and no longer decides who is paid.
-- Pending promises are stored as `{amount, promise.height, signer bitmap}`, indexed by the height at which the window closes.
-- `MsgEndorse` must go through the same CheckTx preverification and signature cache as `MsgPayForFibre`.
+| Padded size | PFFs offered per interval | v12 checks / operator credits (included PFFs) | Proposed checks / max operator credits (included PFFs) |
+|-------------|--------------------------:|------------------------------:|---------------------------------------:|
+| 128 MiB     |                     14.08 |                      ≈929 / 0 |                        ≈1,380 / ≈1,380 |
+| 32 MiB      |                     56.32 |                    ≈3,717 / 0 |                        ≈5,519 / ≈5,519 |
+| 1 MiB       |                  1,802.24 |                    33,000 / 0 |                        49,000 / 49,000 |
 
-A validator that never receives its rows still cannot endorse honestly. Rebuilding them from peers costs a download of the whole blob, which is not sustainable if a client skips it systematically. Extension B addresses that.
+The last row shows work at the production cap of 500 PFFs per block, leaving about 1,302 PFFs of new backlog per interval even if all 500 fit. Sustaining the byte target requires a mean padded size of at least 3.60448 MiB at that cap. PFFs are exempt from `MaxSDKGas`, so the 500-message cap alone bounds operator escrow writes (49,000 at 98 slots). The payout version must enforce a per-block PFF write or gas limit. PrepareProposal pre-verifies up to 1,000 candidates (`MaxPayForFibreCandidates`), or up to 98,000 signature checks under the proposed full-slot rule. [`MaxPayForFibreMessages`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/pkg/appconsts/fibre_consts.go#L5-L10) · [Candidate pre-verification](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/app/filtered_square_builder.go#L110-L124) · [PFF and SDK gas limits](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/app/process_proposal.go#L236-L254)
 
-### B. Client rebate
-
-The client is refunded a part of the charge that grows with the stake that signed beyond 2/3, so uploading to every validator costs the client less than skipping the tail. The rebate is funded from the non-signer shares that phase 1 would otherwise send to the community pool, so signers are paid the same either way. Those shares shrink as participation rises and reach zero only at full participation — the one case with no tail to pull in and no rebate to pay — so the rebate is largest where it matters and never competes with signer pay.
-
-### C. Custody-bound signatures and challenges
-
-The validator signs a new sign-bytes format (tag `fibre/pp:v1`) that also commits to a Merkle root over its assigned rows. The leaves are salted per promise and per validator (`salt = SHA256("fibre/custody:v1" || promise_hash || validator_address)`), so the root cannot be computed without holding the row bytes. The salt is required because rows are shuffled across validators (`Set.Assign`, `fibre/validator/set.go:65`) and one validator's leaf hashes already appear in other validators' proofs, so an unsalted root could be assembled without ever holding the rows.
-
-Each block, the block hash selects `C` pairs of a paid signature and a row position; within `N` blocks the challenged validator answers with a new `MsgCustodyResponse` carrying the row and its proofs (about 33 KiB at the 128 MiB blob maximum). A valid answer proves the signer held the row bytes at signing time. It proves receipt strongly and retention only weakly — a validator that deleted its rows can refetch a challenged one from peers within `N` blocks — and it never proves that reads are served.
-
-This format extends the promise sign-bytes, as ADR 033's delegate-bound endorsements also do; neither is implemented, so whichever lands second composes the two.
-
-### D. Penalties
-
-These depend on extension C, which provides the evidence.
-
-| Evidence                                                | Objective?                           | Consequence                |
-|---------------------------------------------------------|--------------------------------------|----------------------------|
-| A custody opening whose row is not in the commitment    | Yes, the consensus key signed it     | Slash                      |
-| Two different custody roots for one promise             | Yes, the root is deterministic       | Slash                      |
-| More than `M` of the last `W` challenges missed         | Attributable, but may be an outage   | Jail                       |
-| Signature not on chain in time                          | No, the client and network affect it | Lose that blob's payment   |
-
-Jailing for missed challenges should be as lenient as downtime jailing is today, which tolerates missing all but 10 of 10,000 blocks. A single miss never jails.
-
-The rule in every phase is: **never slash for bandwidth.** A slow upload can always be blamed on the client, so bandwidth only decides who gets paid.
-
-### E. Staking rewards tied to participation
-
-A part of staking rewards is withheld from validators whose participation over an epoch is below a threshold. This is the only extension that works before Fibre fees are significant. It needs a participation metric that clients cannot distort, so it depends on extensions A and B.
-
-## Block production cost
-
-Block time does not change. The interval is set by timeouts (`DelayedPrecommitTimeout` 2.1 s + `TimeoutCommit` 0.5 s, `pkg/appconsts/app_consts.go`), not by processing time, so extra work matters only if ProcessProposal and FinalizeBlock run past that window. At target with 128 MiB blobs there are about 45 PFFs per block.
-
-| Work                              | Where it runs                                                                                                                                   | On the critical path?                                                                                                 |
-|-----------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------|
-| Full signature verification       | CheckTx, in 128-signature ed25519 batches across all CPUs, cached (`x/fibre/ante/ante.go:104`, `x/fibre/keeper/preverify.go`). About 4,500 checks per block. | Only on a cache miss. ProcessProposal hits the warm cache; a PFF it has not seen is verified in parallel with its transaction walk (`app/process_proposal.go:142`), so cold-cache cost adds latency only where that work does not overlap. The warm- and cold-cache benchmarks below bound it. |
-| Payouts                           | End of block, at most one `AllocateTokensToValidator` per validator.                                                                            | Yes, but bounded at roughly double today's distribution work.                                                        |
-| Block size                        | Up to 72 more 64-byte signatures per PFF, about +200 KB per block.                                                                              | Affects propagation only.                                                                                             |
-| Phase 2: `MsgEndorse`             | Same CheckTx preverification and cache as `MsgPayForFibre`.                                                                                     | Only if that requirement is broken.                                                                                   |
-| Phase 2: custody challenges       | One ~33 KiB response and one Merkle check per block at `C` = 1.                                                                                 | Negligible.                                                                                                           |
-
-With 32 MiB blobs the target needs about 180 PFFs per block, close to the limit of 200 (`MaxPayForFibreMessages`, `pkg/appconsts/fibre_consts.go:7`), and about 18,000 signature checks per block.
-
-These are estimates. Before mainnet, ProcessProposal, FinalizeBlock and CheckTx throughput must be benchmarked at target load (2.2 GiB/s of uploads, 128 MiB and 32 MiB blobs, about 100 validators), with warm and cold signature caches, using the Fibre benchmark configuration (`pkg/appconsts/fibre_consts_bench.go`). The acceptance bar is no measurable change in block interval and no more than a few percent added to ProcessProposal and FinalizeBlock time.
-
-## Alternatives considered
-
-- **Redistribute non-signer shares to signers.** This pays signers more when others fail, so a validator that also runs a client profits from skipping its competitors. Sending those shares to the community pool removes that profit.
-- **Pay signers by stake instead of by rows.** It keeps today's split among signers, but small validators would still carry up to 12 times their stake share for no extra pay. See open question 1.
-- **Authenticated sampling endpoint.** Each validator hardcodes a team public key and accepts probe traffic only from it. It is simple, but probes are identifiable by design: a validator can serve probes first or scale up only when probed. It measures an endpoint rather than real service, and the only enforcement is social.
-- **Peer probing with on-chain reports.** Validators probe each other and post scores. Prober identities are public, a prober's uplink caps the test, failures cannot be attributed, and cartels can trade good reports.
-- **Client receipts.** Clients sign per-validator latency receipts. Clients can lie and validators can self-deal.
-- **Unsalted shard hash in the signature.** Fails for the reason given under extension C.
+Benchmark against v12 commit `7e39fd5f7` on identical documented validator hardware, network, state and offered traffic. Use production limits, quorum-only and full certificates, cold and warm caches, multiple historical sets and mixed small and large uploads alongside ordinary transactions. Report achieved padded bytes/s, settlement backlog growth, gas, square occupancy, escrow writes, and p99 for CheckTx, PrepareProposal, ProcessProposal, FinalizeBlock and block interval. The proposed gate is at most 5% regression in each p99 and sustained target throughput without growing backlog on the declared target mix. Report cap-limited stress runs separately.
 
 ## Consequences
 
-### Positive
+Today 100% of A enters ordinary fee distribution. For a settled PFF under the proposal, 0% enters staking fee distribution. Eligibility, commission and slashing rules stay the same, but delegators lose their share of Fibre settlement fees. For example, a padded 1 MiB upload costs A = 3,320 utia. With three equal-row, equal-power operators, a two-signer quorum credits 1,084 utia each and sends 1,152 to the pool. If all three sign, they receive 3,252 in total and the pool receives 68. Expected pool inflow depends on the fraction of **rows** represented in settled certificates. A two-thirds power quorum need not represent two-thirds of rows.
 
-- A validator's Fibre income depends on its own work. At the upload target that is about 144,000 TIA a day, paid only to validators that signed.
-- Small validators are paid for the rows they carry.
-- Per-validator participation and the network's reserve are public, computed from chain data alone.
-- Phase 1 needs no new messages, no persistent state and no change to the signature format.
+Third parties can relay a payer-signed transaction but can no longer wrap someone else's promise in their own transaction. The payer account serializes sequence numbers for all its PFFs, up to 500 per block, even with a fee grant. `SystemBlob()` writes `msg.Signer` into the v2 blob, so it records the payer. The reference Put already signs the promise and transaction with the same account. [`FeeGrantKeeper`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/app/app.go#L370) · [`SystemBlob`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/x/fibre/types/classified_tx.go#L204-L209) · [Put transaction signer](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/client_put.go#L135-L144) · [Put promise signer](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/client_put.go#L239-L242)
 
-### Negative
-
-- Phase 1 changes fee distribution and PFF validation, so it breaks consensus, and clients must be updated to include all signatures.
-- Signature verification work grows 3 to 4 times, and PFFs grow by up to about 4.6 KB each.
-- The grace period delays PFF submission.
-- Paying by rows moves Fibre fees from large validators towards small ones.
-- Validators far from the main clients sign later and lose more blobs until extension A is adopted.
-
-### Residual risks
-
-- **Lying signers are paid in phase 1.** A server that signs without storing collects fees until an off-chain sampler exposes it. Extension C closes this.
-- **Stake splitting.** Paying by rows rewards splitting one validator into several small ones, because each gets the floor. The size of the bonded set limits this, and each split validator must still sign for its rows.
-- **Clients decide who is paid in phase 1.** Extensions A and B close this.
-- **Serving reads is never proven**, in either phase. A refusal to serve cannot be attributed on chain, so it stays with off-chain sampling.
+The reference client normally returns at quorum and can opt to await all signatures. For the same full-length positional list, filling empty slots leaves per-slot ante gas unchanged but adds signature bytes and normally metered escrow writes. The payer or its fee granter bears that cost, and waiting adds latency. With quorum-only clients the incentive still rewards validators that regularly help form the included quorum. It offers little to routinely omitted operators or to any operator when traffic is low. The assignment floor can also reward splitting stake. [`WithAwaitAllSignatures`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/client_upload.go#L58-L64) · [`Client.Upload`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/client_upload.go#L143-L165) · [`SignatureSet.Signatures`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/validator/signature_set.go#L94-L117) · [`PutOwned`](https://github.com/celestiaorg/celestia-app/blob/7e39fd5f7/fibre/client_put.go#L128-L148)
 
 ## Open questions
 
-1. **Payout weight: rows or stake.** Rows match pay to load and pay small validators for the floor, but reward stake splitting. Stake keeps today's split and has no splitting incentive.
-2. **Non-signer shares: community pool or burn.**
-3. **Grace period.** Start around 1 s and tune it from the measured distribution of signing delays.
-4. **Staking rewards.** Whether any part of them should depend on Fibre participation (extension E).
-5. **Load tests.** Who runs them, how often, and who pays.
-6. **Row floor.** On mainnet the floor assigns 19,046 rows where 16,384 exist, so 2,662 rows are assigned twice. The duplicates sit with 18 validators holding 0.03% of stake, so recovery is unaffected. Is that acceptable as stake concentrates further?
-7. **Rollout, when implemented.** Start in shadow mode: verify all signatures and publish the record, but keep paying `fee_collector`, so operators see their participation before any money moves. Then turn on signer payments by parameter, after a run on Mocha at target load.
+Resolve both questions before activation.
 
-## References
+- Who submits `MsgPaymentPromiseTimeout`, and why? Sending all of A to the pool leaves no direct reward for submission. Without a timeout submission, a payer can upload and escape the charge. Options include a bounty from A, the existing `fee_collector` route or paying the full set by rows.
+- Does the credit justify its cost? At 1 MiB, each of 98 equal-row operators earns 33 utia, comparable to the fee for a metered escrow write. A full certificate could cost the payer most of A in additional fees, favoring a minimal quorum. Compare each signer's credit with the marginal gas fee at 1, 32 and 128 MiB and estimate expected utia per operator against provisioning costs.
 
-- `fibre/validator/set.go:65,108`: `Assign` and `AssignedRows`.
-- `fibre/protocol_params.go:58,136`: default protocol parameters and `MinRowsPerValidator`.
-- `fibre/validator/signature_set.go:50`: `QuorumPrefix`.
-- `fibre/client_upload.go:191`, `fibre/client_config.go:131`: signature collection at quorum and background uploads.
-- `fibre/server_upload.go:112`: where the server signs.
-- `x/fibre/keeper/msg_server.go:348,385`: the transfer to `fee_collector` and signature validation.
-- `x/fibre/keeper/preverify.go`, `x/fibre/ante/ante.go:104`, `app/process_proposal.go:142`: signature preverification and cache.
-- `pkg/appconsts/app_consts.go`, `pkg/appconsts/fibre_consts.go:7`: block timing and the PFF limit per block.
-- `pkg/rsema1d/SPEC.md`: commitment and leaf hashing.
-- cosmos-sdk `x/distribution/keeper/allocation.go`: `AllocateTokens`, `AllocateTokensToValidator`.
-- `specs/src/fibre.md`, `specs/src/fibre_client.md`, `specs/src/fibre_module.md`, `specs/src/fibre_encoding.md`.
-- `docs/architecture/adr-033-fibre-delegated-server.md`: delegated Fibre server; its delegate-bound endorsement sign-bytes interact with extension C.
+## Alternatives
+
+Keeping the existing fee-collector route for absent shares would retain some delegator revenue but would also give stakers a financial interest in omissions. Redistributing absent shares among signers would increase a signer's payout when another endorsement is removed. Sending the remainder to the community pool keeps each included operator's credit independent of the other signatures. A mandatory client grace period would delay submission while leaving the payer in control of inclusion.
