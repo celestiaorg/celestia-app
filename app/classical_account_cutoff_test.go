@@ -50,3 +50,78 @@ func TestPreBlockerRecordsClassicalAccountCutoff(t *testing.T) {
 	require.True(t, found)
 	require.Equal(t, next, got, "a later block must not move the cutoff")
 }
+
+// TestProposalHandlersRecordClassicalAccountCutoff checks that PrepareProposal
+// and ProcessProposal record the cutoff on their branch before any tx runs,
+// so a tx on the first block at the gate version sees the cutoff that
+// PreBlocker records in FinalizeBlock.
+func TestProposalHandlersRecordClassicalAccountCutoff(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		appVersion uint64
+		want       bool
+	}{
+		{"before gate", appconsts.RejectNewClassicalAccountsVersion - 1, false},
+		{"at gate", appconsts.RejectNewClassicalAccountsVersion, true},
+	} {
+		for _, handler := range []string{"prepare", "process"} {
+			t.Run(tc.name+"/"+handler, func(t *testing.T) {
+				testApp, _ := testutil.SetupTestAppWithGenesisValSet(app.DefaultConsensusParams())
+				header := cmtproto.Header{Height: 2, ChainID: testutil.ChainID}
+				ctx := testApp.NewUncachedContext(false, header)
+				params := testApp.GetConsensusParams(ctx)
+				params.Version = &cmtproto.VersionParams{App: tc.appVersion}
+				ctx = ctx.WithConsensusParams(params)
+				next, err := testApp.AccountKeeper.AccountNumber.Peek(ctx)
+				require.NoError(t, err)
+
+				switch handler {
+				case "prepare":
+					_, err = testApp.PrepareProposalHandler(ctx, &abci.RequestPrepareProposal{Height: 2, MaxTxBytes: 1 << 20})
+					require.NoError(t, err)
+				case "process":
+					// The empty block may be rejected for its data root; the
+					// cutoff is recorded before that check.
+					_, err = testApp.ProcessProposalHandler(ctx, &abci.RequestProcessProposal{Height: 2})
+					require.NoError(t, err)
+				}
+
+				got, found := testApp.MinFeeKeeper.GetClassicalAccountCutoff(ctx)
+				require.Equal(t, tc.want, found)
+				if tc.want {
+					require.Equal(t, next, got)
+				}
+			})
+		}
+	}
+}
+
+// TestPrepareCheckStaterRecordsClassicalAccountCutoff checks that the check
+// state after the commit that sets the gate version already has the cutoff,
+// so CheckTx does not treat accounts it creates as existing.
+func TestPrepareCheckStaterRecordsClassicalAccountCutoff(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		appVersion uint64
+		want       bool
+	}{
+		{"before gate", appconsts.RejectNewClassicalAccountsVersion - 1, false},
+		{"at gate", appconsts.RejectNewClassicalAccountsVersion, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testApp, _ := testutil.SetupTestAppWithGenesisValSet(app.DefaultConsensusParams())
+			ctx := testApp.NewUncachedContext(true, cmtproto.Header{Height: 2, ChainID: testutil.ChainID})
+			require.NoError(t, testApp.SetAppVersion(ctx, tc.appVersion))
+			next, err := testApp.AccountKeeper.AccountNumber.Peek(ctx)
+			require.NoError(t, err)
+
+			testApp.PrepareCheckStater(ctx)
+
+			got, found := testApp.MinFeeKeeper.GetClassicalAccountCutoff(ctx)
+			require.Equal(t, tc.want, found)
+			if tc.want {
+				require.Equal(t, next, got)
+			}
+		})
+	}
+}
