@@ -25,16 +25,23 @@ var _ sdk.AnteDecorator = ClassicalAccountCreationDecorator{}
 
 // ClassicalAccountCreationDecorator rejects, from app version
 // appconsts.RejectNewClassicalAccountsVersion, a tx in which a signer with no
-// public key on chain supplies a key that has only classical keys. Accounts
-// that already have a public key, and multisigs with at least one
-// non-classical member, are not affected. It must run before
-// SetPubKeyDecorator, which stores the key.
+// public key on chain supplies a classical-only key (see isClassicalOnly).
+// Accounts that already have a public key, and accounts numbered below the
+// recorded cutoff, are not affected. It must run before SetPubKeyDecorator,
+// which stores the key.
 type ClassicalAccountCreationDecorator struct {
-	ak AccountGetter
+	ak     AccountGetter
+	cutoff ClassicalAccountCutoffGetter
 }
 
-func NewClassicalAccountCreationDecorator(ak AccountGetter) ClassicalAccountCreationDecorator {
-	return ClassicalAccountCreationDecorator{ak: ak}
+// ClassicalAccountCutoffGetter returns the first account number the
+// decorator applies to, and false if it is not recorded yet.
+type ClassicalAccountCutoffGetter interface {
+	GetClassicalAccountCutoff(ctx sdk.Context) (uint64, bool)
+}
+
+func NewClassicalAccountCreationDecorator(ak AccountGetter, cutoff ClassicalAccountCutoffGetter) ClassicalAccountCreationDecorator {
+	return ClassicalAccountCreationDecorator{ak: ak, cutoff: cutoff}
 }
 
 func (d ClassicalAccountCreationDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
@@ -67,7 +74,7 @@ func (d ClassicalAccountCreationDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx
 		if i >= len(signers) {
 			break
 		}
-		if acc := d.ak.GetAccount(unmetered, signers[i]); acc != nil && acc.GetPubKey() != nil {
+		if acc := d.ak.GetAccount(unmetered, signers[i]); acc != nil && (acc.GetPubKey() != nil || d.isGrandfathered(unmetered, acc)) {
 			continue
 		}
 		return ctx, errorsmod.Wrapf(sdkerrors.ErrInvalidPubKey,
@@ -76,28 +83,43 @@ func (d ClassicalAccountCreationDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx
 	return next(ctx, tx, simulate)
 }
 
-// isClassicalOnly reports whether pk has no post-quantum part: it is a
-// secp256k1, secp256r1 or ed25519 key, or a multisig whose members are all
-// classical-only. A multisig member that is not a public key counts as
-// classical, so a malformed multisig is never treated as post-quantum.
+// isGrandfathered reports whether acc existed before the cutoff. Before the
+// first block at the gate version records the cutoff, every existing account
+// predates it.
+func (d ClassicalAccountCreationDecorator) isGrandfathered(ctx sdk.Context, acc sdk.AccountI) bool {
+	cutoff, found := d.cutoff.GetClassicalAccountCutoff(ctx)
+	return !found || acc.GetAccountNumber() < cutoff
+}
+
+// isClassicalOnly reports whether classical keys (secp256k1, secp256r1 or
+// ed25519) alone can sign for pk. A multisig is classical-only if its
+// classical-only members can meet its threshold, counted recursively. A
+// malformed multisig (nil, a threshold of zero or above its member count, or
+// a member that is not a public key) is never treated as post-quantum.
 func isClassicalOnly(pk cryptotypes.PubKey) bool {
 	switch k := pk.(type) {
 	case *secp256k1.PubKey, *secp256r1.PubKey, *ed25519.PubKey:
 		return true
 	case *multisig.LegacyAminoPubKey:
-		if k == nil {
+		if k == nil || k.Threshold == 0 || uint64(k.Threshold) > uint64(len(k.PubKeys)) {
 			return true
 		}
+		// Read the members directly: GetPubKeys panics on a member that did
+		// not unpack to a public key.
+		var classical uint64
 		for _, member := range k.PubKeys {
 			if member == nil {
-				continue
+				return true
 			}
 			memberKey, ok := member.GetCachedValue().(cryptotypes.PubKey)
-			if ok && !isClassicalOnly(memberKey) {
-				return false
+			if !ok {
+				return true
+			}
+			if isClassicalOnly(memberKey) {
+				classical++
 			}
 		}
-		return true
+		return classical >= uint64(k.Threshold)
 	default:
 		return false
 	}

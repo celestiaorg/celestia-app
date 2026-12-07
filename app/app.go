@@ -674,6 +674,9 @@ func (app *App) PreBlocker(ctx sdk.Context, req *abci.RequestFinalizeBlock) (*sd
 	if err != nil {
 		return nil, err
 	}
+	if err := app.recordClassicalAccountCutoff(ctx); err != nil {
+		return nil, err
+	}
 	if err := app.applyStateFixes(ctx, req); err != nil {
 		return nil, err
 	}
