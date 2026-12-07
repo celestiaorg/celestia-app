@@ -4,6 +4,7 @@
 
 - 2026-12-04: Initial draft
 - 2026-12-04: Correct the wallet advice on omitting public keys, the migration path for staked and vesting tokens, the cutoff limitation for accounts that never signed, and the note on message keys
+- 2026-12-07: Resolve open questions: one flag, AI-agent audit before merge, Fibre keys out of scope
 
 ## Status
 
@@ -140,7 +141,9 @@ A governance proposal with `MsgUpdateParams{ml_dsa_65_enabled: true}`. Precondit
 
 1. PQHD is merged upstream and backported to the fork.
 2. At least one wallet can create, back up and restore ML-DSA-65 keys and hybrid accounts.
-3. An external review of the ML-DSA-65 path (circl, the SDK key type and the ante changes) is complete.
+3. The ML-DSA-65 implementation (circl, the SDK key type and the ante changes), both in our forks and upstream, has been audited by AI agents. The audit happens before the implementation PRs merge, and a PR does not merge until the team is confident in its code.
+
+One flag covers both ML-DSA-65-only accounts and hybrid accounts. Governance cannot turn on hybrid accounts separately.
 
 ### Wallet dependency: PQHD
 
@@ -204,9 +207,9 @@ Recommended policy: set the cutoff only after a wallet ships ML-DSA-65 accounts,
 
 ## Open Questions
 
-- Should governance also be able to turn hybrid accounts on separately from ML-DSA-65-only accounts (for example, hybrid first)? This ADR uses one flag.
-- Who performs the external review of the ML-DSA-65 path, and is it a precondition for the governance proposal or for the v13 release?
-- Should the gate also cover ML-DSA-65 keys inside messages other than signer infos? `PaymentPromise.SignerPublicKey` (x/fibre) carries a user key, but its fixed `secp256k1.PubKey` type and 33-byte length check exclude ML-DSA-65 keys. This ADR does not add ML-DSA-65 payment promises.
+- None at this time.
+
+Out of scope: keys inside Fibre messages, such as `PaymentPromise.SignerPublicKey` (x/fibre). Today its fixed `secp256k1.PubKey` type and 33-byte length check exclude ML-DSA-65 keys. Post-quantum Fibre keys are handled separately from this ADR.
 
 ## References
 
