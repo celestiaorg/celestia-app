@@ -31,7 +31,7 @@ Celestia validators sign blocks with Ed25519 today. A large quantum computer cou
 
 The consensus parameter `validator.pub_key_types` is `[ed25519]`. A validator chooses its consensus key in `MsgCreateValidator` and can never change it. The only way to use a different key is to create a new validator and ask every delegator to redelegate, which costs the validator its position, signing history and commission settings.
 
-Ed25519 relies on the discrete logarithm problem, which Shor's algorithm solves. Every consensus public key is in state and in every block header's validator set, so all of them are exposed. An attacker who recovers the keys of more than one third of the voting power can sign conflicting votes and break the chain's safety guarantee, and with more than two thirds can finalize any block alone. Unlike a user account, a validator cannot hide its key by not transacting.
+Ed25519 relies on the discrete logarithm problem, which Shor's algorithm solves. Every consensus public key is in state and in the validator set that any node serves for every height, so all of them are exposed. An attacker who recovers the keys of more than one third of the voting power can sign conflicting votes and break the chain's safety guarantee, and with more than two thirds can finalize any block alone. Unlike a user account, a validator cannot hide its key by not transacting.
 
 ### Upstream support
 
@@ -173,7 +173,7 @@ A single node can also be stopped, given the new `priv_validator_key.json` and r
 
 ### Negative
 
-- Commits and validator sets are about 50 to 60 times larger for ML-DSA-65 validators. Block headers, light client updates, IBC client updates and block storage all grow.
+- Commits and validator sets are about 50 to 60 times larger for ML-DSA-65 validators. The block header itself does not grow, because it holds only hashes of the validator set and the commit. What grows is everything that carries the commit or the validator set: blocks (each includes the previous block's commit), light client updates, IBC client updates and block storage.
 - Less block space for transactions from the first block after the upgrade, because the commit reserve is sized for ML-DSA-65.
 - Mixed validator sets lose Ed25519 batch verification.
 - Rotating without missing blocks needs a second node for the handover.
