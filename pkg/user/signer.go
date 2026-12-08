@@ -223,7 +223,11 @@ func (s *Signer) findAccount(txbuilder client.TxBuilder) (*Account, error) {
 	if !exists {
 		return nil, fmt.Errorf("account %s not found", signerStr)
 	}
-	return s.accounts[accountName], nil
+	account, loaded := s.accounts[accountName]
+	if !loaded {
+		return nil, fmt.Errorf("account %s (%s) is on the keyring but not loaded", accountName, signerStr)
+	}
+	return account, nil
 }
 
 func (s *Signer) IncrementSequence(accountName string) error {
