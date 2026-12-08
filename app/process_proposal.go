@@ -171,6 +171,7 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 		}()
 	}
 
+	keyRotation := newKeyRotationConflicts()
 	// iterate over all txs and ensure that all blobTxs are valid, PFBs are correctly signed, non
 	// blobTxs have no PFBs present and all txs are less than or equal to the max tx size limit
 	for idx, rawTx := range req.Txs {
@@ -232,6 +233,12 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 				logInvalidPropBlock(app.Logger(), blockHeader, fmt.Sprintf("tx %d: %s", idx, err))
 				return reject(), nil
 			}
+
+			if err := keyRotation.check(sdkTx); err != nil {
+				logInvalidPropBlockError(app.Logger(), blockHeader, fmt.Sprintf("tx %d conflicts with a key change", idx), err)
+				return reject(), nil
+			}
+			keyRotation.record(sdkTx)
 
 			isPFF := fibretypes.PayForFibreMsg(sdkTx) != nil
 			if isPFF {

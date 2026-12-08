@@ -134,6 +134,7 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 		m               = 0
 	)
 
+	conflicts := newKeyRotationConflicts()
 	for _, tx := range normalTxs {
 		// CheckTx rejects txs without messages, so every tx here weighs at least one message
 		// and nothing more fits once the cap is reached.
@@ -204,12 +205,17 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 			telemetry.IncrCounter(1, "prepare_proposal", "invalid_std_txs")
 			continue
 		}
+		if err := conflicts.check(sdkTx); err != nil {
+			logger.Debug("dropping tx that conflicts with a key change in the block", "tx", lazyTxHash(tx), "error", err)
+			continue
+		}
 		// Fits ran on the same builder state, so this append succeeds.
 		if !fsb.builder.AppendTx(tx) {
 			logger.Error("appending tx that fit the square", "tx", lazyTxHash(tx))
 			continue
 		}
 		commit()
+		conflicts.record(sdkTx)
 		ctx = txCtx.WithMultiStore(ctx.MultiStore()).WithEventManager(ctx.EventManager())
 
 		// Replay fibre escrow effects (e.g. a timeout debit) so later pay-for-fibre
@@ -304,7 +310,7 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 		m++
 	}
 
-	fibreTxs := processFibreTxsForSquare(fsb, ctx, dec, payForFibreTxs)
+	fibreTxs := processFibreTxsForSquare(fsb, ctx, dec, payForFibreTxs, conflicts)
 
 	kept := make([][]byte, 0, n+m+len(fibreTxs))
 	kept = append(kept, normalTxs[:n]...)
@@ -495,7 +501,7 @@ func countMsgPayForFibre(sdkTx sdk.Tx) int {
 // processFibreTxsForSquare processes pay-for-fibre transactions: synthesize
 // system blob, validate, append to builder. Returns the raw tx bytes of
 // accepted fibre txs.
-func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx sdk.Context, dec sdk.TxDecoder, payForFibreTxs []decodedFibreTx) [][]byte {
+func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx sdk.Context, dec sdk.TxDecoder, payForFibreTxs []decodedFibreTx, conflicts *keyRotationConflicts) [][]byte {
 	logger := ctx.Logger().With("app/filtered-square-builder")
 	var pffMessageCount int
 	fibreTxs := make([][]byte, 0, min(len(payForFibreTxs), appconsts.MaxPayForFibreMessages))
@@ -584,12 +590,17 @@ func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx sdk.Context, dec s
 			telemetry.IncrCounter(1, "prepare_proposal", "unsettleable_pay_for_fibre_txs")
 			continue
 		}
+		if err := conflicts.check(sdkTx); err != nil {
+			logger.Debug("dropping pay-for-fibre tx that conflicts with a key change in the block", "tx", lazyTxHash(rawTx), "error", err)
+			continue
+		}
 		// Fits ran on the same builder state, so this append succeeds.
 		if ok, err := fsb.builder.AppendFibreTx(fibreTx); err != nil || !ok {
 			logger.Error("appending pay-for-fibre transaction that fit the square", "tx", lazyTxHash(rawTx), "error", err)
 			continue
 		}
 		commit()
+		conflicts.record(sdkTx)
 		if entry.decoded != nil && entry.decoded.PromiseKeyed() {
 			settled[entry.decoded.PromiseKey] = struct{}{}
 		}

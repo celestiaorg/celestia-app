@@ -10,6 +10,7 @@ import (
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
 	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	square "github.com/celestiaorg/go-square/v4"
 	"github.com/celestiaorg/go-square/v4/share"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
@@ -279,13 +280,8 @@ func TestPromiseSignerAddressRejectedBeforeKeyRotationAppVersion(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEqual(t, abci.CodeTypeOK, checkResp.Code, "%T", msg)
 
-		resp, err := testApp.ProcessProposal(testutil.WithProposalBlockHash(&abci.RequestProcessProposal{
-			Height: testApp.LastBlockHeight() + 1,
-			Time:   time.Now(),
-			Txs:    [][]byte{txBytes},
-		}))
-		require.NoError(t, err)
-		require.Equal(t, abci.ResponseProcessProposal_REJECT, resp.Status, "%T", msg)
+		status := processTxs(t, testApp, testApp.LastBlockHeight()+1, time.Now(), txBytes)
+		require.Equal(t, abci.ResponseProcessProposal_REJECT, status, "%T", msg)
 	}
 
 	// The timeout is rejected by the key rotation check itself.
@@ -294,4 +290,45 @@ func TestPromiseSignerAddressRejectedBeforeKeyRotationAppVersion(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, sdkerrors.ErrNotSupported.ABCICode(), checkResp.Code, checkResp.Log)
 	require.Contains(t, checkResp.Log, "signer_address is not supported")
+}
+
+// processTxs runs ProcessProposal on a block of txs with a matching data root.
+func processTxs(t *testing.T, testApp *app.App, height int64, blockTime time.Time, txs ...[]byte) abci.ResponseProcessProposal_ProposalStatus {
+	t.Helper()
+	classified, err := fibretypes.ClassifyTxs(txs)
+	require.NoError(t, err)
+	dataSquare, err := square.Construct(classified, appconsts.SquareSizeUpperBound, appconsts.SubtreeRootThreshold)
+	require.NoError(t, err)
+	squareSize, err := dataSquare.Size()
+	require.NoError(t, err)
+	resp, err := testApp.ProcessProposal(testutil.WithProposalBlockHash(&abci.RequestProcessProposal{
+		Height:       height,
+		Time:         blockTime,
+		Txs:          txs,
+		DataRootHash: calculateNewDataHash(t, txs),
+		SquareSize:   uint64(squareSize),
+	}))
+	require.NoError(t, err)
+	return resp.Status
+}
+
+// A block may not both change an account's key and use its fibre escrow:
+// proposals and FinalizeBlock would disagree on which txs succeed.
+func TestKeyChangeAndEscrowUseInOneBlock(t *testing.T) {
+	testApp := setupKeyRotationApp(t, appconsts.KeyRotationAppVersion)
+	priv := genesisSenderKey()
+	addr := sdk.AccAddress(priv.PubKey().Address())
+	seq := committedAccount(testApp, addr).GetSequence()
+
+	changeTx := signedTxWithKeyAt(t, testApp, priv, addr, seq, changePubKeyMsg(t, testApp, addr, secp256k1.GenPrivKey()))
+	depositTx := signedTxWithKeyAt(t, testApp, priv, addr, seq+1, &fibretypes.MsgDepositToEscrow{Signer: addr.String(), Amount: sdk.NewInt64Coin(appconsts.BondDenom, 1_000)})
+	height := testApp.LastBlockHeight() + 1
+	blockTime := time.Now()
+
+	require.Equal(t, abci.ResponseProcessProposal_REJECT, processTxs(t, testApp, height, blockTime, changeTx, depositTx))
+
+	prepareResp, err := testApp.PrepareProposal(&abci.RequestPrepareProposal{Height: height, Time: blockTime, Txs: [][]byte{changeTx, depositTx}})
+	require.NoError(t, err)
+	require.Equal(t, [][]byte{changeTx}, prepareResp.Txs)
+	require.Equal(t, abci.ResponseProcessProposal_ACCEPT, processTxs(t, testApp, height, blockTime, changeTx))
 }
