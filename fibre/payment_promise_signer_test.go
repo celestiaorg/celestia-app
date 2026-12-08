@@ -96,6 +96,6 @@ func TestPaymentPromiseSignerAddressValidate(t *testing.T) {
 		p := goldenPromise()
 		p.SignerAddress = bad
 		p.Signature = make([]byte, 64)
-		require.ErrorContains(t, p.Validate(), "invalid signer address")
+		require.ErrorContains(t, p.Validate(), "parsing signer address")
 	}
 }

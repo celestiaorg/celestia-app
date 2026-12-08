@@ -8,16 +8,18 @@ import (
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 )
 
-var _ sdk.AnteDecorator = ChangePubKeyDecorator{}
+var _ sdk.AnteDecorator = KeyRotationDecorator{}
 
 // EscrowKeeper reads fibre escrow accounts.
 type EscrowKeeper interface {
 	GetEscrowAccount(ctx sdk.Context, signer string) (fibretypes.EscrowAccount, bool)
 }
 
-// ChangePubKeyDecorator rejects MsgChangePubKey before
+// KeyRotationDecorator rejects MsgChangePubKey before
 // appconsts.KeyRotationAppVersion, in a tx with other messages, and while the
-// account's fibre escrow holds funds. NestedMsgDecorator rejects it inside a
+// account's fibre escrow holds funds. Before that version it also rejects a
+// payment promise with a signer address, which only an account that changed
+// its key needs. NestedMsgDecorator rejects it inside a
 // MsgExec or MsgSubmitProposal at every version.
 //
 // FinalizeBlock runs the ante handler of every tx in a block before any
@@ -32,21 +34,25 @@ type EscrowKeeper interface {
 // funds in escrow could leave the promises it made unpayable. Its owner must
 // withdraw first: the withdrawal delay lets those promises settle, as it does
 // for any withdrawal.
-type ChangePubKeyDecorator struct {
+type KeyRotationDecorator struct {
 	escrows EscrowKeeper
 }
 
-func NewChangePubKeyDecorator(escrows EscrowKeeper) ChangePubKeyDecorator {
-	return ChangePubKeyDecorator{escrows: escrows}
+func NewKeyRotationDecorator(escrows EscrowKeeper) KeyRotationDecorator {
+	return KeyRotationDecorator{escrows: escrows}
 }
 
-func (d ChangePubKeyDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
+func (d KeyRotationDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
+	appVersion := ctx.ConsensusParams().Version.GetApp()
 	for _, msg := range tx.GetMsgs() {
+		if appVersion < appconsts.KeyRotationAppVersion && promiseSignerAddress(msg) != "" {
+			return ctx, sdkerrors.ErrNotSupported.Wrapf("payment promise signer_address is not supported before app version %d (current %d)", appconsts.KeyRotationAppVersion, appVersion)
+		}
 		m, ok := msg.(*authtypes.MsgChangePubKey)
 		if !ok {
 			continue
 		}
-		if appVersion := ctx.ConsensusParams().Version.GetApp(); appVersion < appconsts.KeyRotationAppVersion {
+		if appVersion < appconsts.KeyRotationAppVersion {
 			return ctx, sdkerrors.ErrNotSupported.Wrapf("MsgChangePubKey is not supported before app version %d (current %d)", appconsts.KeyRotationAppVersion, appVersion)
 		}
 		if n := len(tx.GetMsgs()); n != 1 {
@@ -62,4 +68,16 @@ func (d ChangePubKeyDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate b
 		}
 	}
 	return next(ctx, tx, simulate)
+}
+
+// promiseSignerAddress returns the signer address of the payment promise msg
+// carries, if any.
+func promiseSignerAddress(msg sdk.Msg) string {
+	switch m := msg.(type) {
+	case *fibretypes.MsgPayForFibre:
+		return m.PaymentPromise.SignerAddress
+	case *fibretypes.MsgPaymentPromiseTimeout:
+		return m.PaymentPromise.SignerAddress
+	}
+	return ""
 }

@@ -50,9 +50,9 @@ func NewAnteHandler(
 		// Ensure the tx does not contain messages that can never succeed with
 		// this app's configuration, also inside MsgExec or MsgSubmitProposal.
 		NewUnsupportedMsgDecorator(),
-		// Ensure the tx does not change a public key before key rotation is
-		// enabled, or while the account holds a fibre escrow.
-		NewChangePubKeyDecorator(fibreKeeper),
+		// Ensure the tx does not use key rotation before it is enabled, and
+		// does not change a key while the account holds a fibre escrow.
+		NewKeyRotationDecorator(fibreKeeper),
 		// Ensure the tx does not contain any extension options.
 		ante.NewExtensionOptionsDecorator(nil),
 		// Ensure the tx passes ValidateBasic.

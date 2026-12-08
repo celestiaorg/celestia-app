@@ -172,12 +172,6 @@ func (p *PaymentPromise) Validate() error {
 		return fmt.Errorf("height must be positive, got %d", p.Height)
 	}
 
-	if p.SignerAddress != "" {
-		if _, err := types.ParseSignerAddress(p.SignerAddress); err != nil {
-			return fmt.Errorf("invalid signer address: %w", err)
-		}
-	}
-
 	// verify signature
 	signBytes, err := p.SignBytes()
 	if err != nil {

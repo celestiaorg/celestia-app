@@ -1,13 +1,16 @@
 package app_test
 
 import (
+	"bytes"
 	"testing"
+	"time"
 
 	"github.com/celestiaorg/celestia-app/v12/app"
 	"github.com/celestiaorg/celestia-app/v12/app/encoding"
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
 	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	"github.com/celestiaorg/go-square/v4/share"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	clienttx "github.com/cosmos/cosmos-sdk/client/tx"
@@ -245,4 +248,50 @@ func TestChangePubKeyRejectedWithFibreEscrow(t *testing.T) {
 	resp = commitBlock(t, testApp, txBytes)
 	require.Equal(t, sdkerrors.ErrInvalidRequest.ABCICode(), resp.TxResults[0].Code, resp.TxResults[0].Log)
 	require.True(t, oldPriv.PubKey().Equals(committedAccount(testApp, addr).GetPubKey()))
+}
+
+// Before key rotation exists, a payment promise with a signer address is
+// rejected in ante, so no proposal can include one.
+func TestPromiseSignerAddressRejectedBeforeKeyRotationAppVersion(t *testing.T) {
+	testApp := setupKeyRotationApp(t, appconsts.KeyRotationAppVersion-1)
+	priv := genesisSenderKey()
+	addr := sdk.AccAddress(priv.PubKey().Address())
+	// A promise that passes ValidateBasic, so only the key rotation check
+	// can reject it.
+	promise := fibretypes.PaymentPromise{
+		ChainId:           testutil.ChainID,
+		Height:            1,
+		Namespace:         share.MustNewV0Namespace(bytes.Repeat([]byte{1}, share.NamespaceVersionZeroIDSize)).Bytes(),
+		BlobSize:          1000,
+		Commitment:        make([]byte, 32),
+		CreationTimestamp: time.Now().UTC().Truncate(time.Second),
+		SignerPublicKey:   *secp256k1.GenPrivKey().PubKey().(*secp256k1.PubKey),
+		Signature:         make([]byte, 64),
+		SignerAddress:     sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String(),
+	}
+
+	for _, msg := range []sdk.Msg{
+		&fibretypes.MsgPaymentPromiseTimeout{Signer: addr.String(), PaymentPromise: promise},
+		&fibretypes.MsgPayForFibre{Signer: addr.String(), PaymentPromise: promise},
+	} {
+		txBytes := signedTxWithKey(t, testApp, priv, addr, msg)
+		checkResp, err := testApp.CheckTx(&abci.RequestCheckTx{Type: abci.CheckTxType_New, Tx: txBytes})
+		require.NoError(t, err)
+		require.NotEqual(t, abci.CodeTypeOK, checkResp.Code, "%T", msg)
+
+		resp, err := testApp.ProcessProposal(testutil.WithProposalBlockHash(&abci.RequestProcessProposal{
+			Height: testApp.LastBlockHeight() + 1,
+			Time:   time.Now(),
+			Txs:    [][]byte{txBytes},
+		}))
+		require.NoError(t, err)
+		require.Equal(t, abci.ResponseProcessProposal_REJECT, resp.Status, "%T", msg)
+	}
+
+	// The timeout is rejected by the key rotation check itself.
+	timeout := signedTxWithKey(t, testApp, priv, addr, &fibretypes.MsgPaymentPromiseTimeout{Signer: addr.String(), PaymentPromise: promise})
+	checkResp, err := testApp.CheckTx(&abci.RequestCheckTx{Type: abci.CheckTxType_New, Tx: timeout})
+	require.NoError(t, err)
+	require.Equal(t, sdkerrors.ErrNotSupported.ABCICode(), checkResp.Code, checkResp.Log)
+	require.Contains(t, checkResp.Log, "signer_address is not supported")
 }
