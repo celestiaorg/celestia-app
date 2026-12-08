@@ -52,6 +52,9 @@ const (
 	// their commit round and proposer. p99 over ~200 intervals is the third
 	// slowest, so this shows every interval that can decide the p99 assertion.
 	numSlowestBlocks = 5
+	// slowBlockLookupTimeout bounds each commit lookup for the slow-block log,
+	// so a slow RPC endpoint cannot hold up the assertions that follow.
+	slowBlockLookupTimeout = 10 * time.Second
 )
 
 // TestCortoLoad connects to the Corto internal testnet, submits blobs via the
@@ -177,7 +180,7 @@ func (s *CelestiaTestSuite) TestCortoLoad() {
 	t.Logf("Block Time Statistics (%d blocks):", len(blockTimes))
 	t.Logf("  Average: %v", avgBT)
 	t.Logf("  p99:     %v", p99BT)
-	logSlowestBlocks(ctx, t.Logf, rpcClient, slowestIntervals(blockTimes, startHeight, endHeight, numSlowestBlocks))
+	logSlowestBlocks(ctx, t.Logf, rpcClient, slowBlockLookupTimeout, slowestIntervals(blockTimes, startHeight, endHeight, numSlowestBlocks))
 	t.Logf("")
 	t.Logf("Tx Submission Statistics:")
 	t.Logf("  Total Transactions: %d", latencyResults.TotalTxs)
@@ -332,13 +335,15 @@ func slowestIntervals(times map[int64]time.Time, startHeight, endHeight int64, n
 // needed to explain them: the round in which the measured height committed,
 // how many validators did not precommit for it, and which validator proposed
 // it. A round above 0 means a round change, for example a proposer that was
-// down or too slow to propose and propagate its block. Lookup errors are
-// logged and never fail the test.
-func logSlowestBlocks(ctx context.Context, logf func(format string, args ...any), rpcClient *rpchttp.HTTP, slowest []blockInterval) {
+// down or too slow to propose and propagate its block. Each lookup gets
+// lookupTimeout; lookup errors are logged and never fail the test.
+func logSlowestBlocks(ctx context.Context, logf func(format string, args ...any), rpcClient *rpchttp.HTTP, lookupTimeout time.Duration, slowest []blockInterval) {
 	logf("Slowest block intervals (interval ending at H measures height H-1):")
 	for _, iv := range slowest {
 		measured := iv.Height - 1
-		commit, err := rpcClient.Commit(ctx, &measured)
+		lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
+		commit, err := rpcClient.Commit(lookupCtx, &measured)
+		cancel()
 		if err != nil {
 			logf("  H=%d  %v  (commit lookup for height %d failed: %v)", iv.Height, iv.Duration, measured, err)
 			continue

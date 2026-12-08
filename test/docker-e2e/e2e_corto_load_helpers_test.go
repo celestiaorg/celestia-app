@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSlowestIntervals(t *testing.T) {
+func TestCortoSlowestIntervals(t *testing.T) {
 	base := time.Date(2026, 12, 7, 11, 27, 0, 0, time.UTC)
 	// Heights 100..105 with intervals 3s, 9s, 3s, 8s, 2s. Height 103 is
 	// missing, so the intervals ending at 103 and 104 are skipped.
@@ -50,7 +50,7 @@ func TestSlowestIntervals(t *testing.T) {
 	})
 }
 
-func TestP99BlockTimeUnchanged(t *testing.T) {
+func TestCortoP99BlockTime(t *testing.T) {
 	base := time.Date(2026, 12, 7, 11, 27, 0, 0, time.UTC)
 	times := map[int64]time.Time{}
 	// 200 intervals of 3s, then 3 intervals of 9s: p99 is the third-longest.
@@ -63,7 +63,7 @@ func TestP99BlockTimeUnchanged(t *testing.T) {
 	require.Equal(t, 9*time.Second, p99BlockTime(times, 0, 203))
 }
 
-func TestLogSlowestBlocks(t *testing.T) {
+func TestCortoLogSlowestBlocks(t *testing.T) {
 	proposer := cmttypes.Address(make([]byte, 20))
 	proposer[19] = 0xAB
 
@@ -98,7 +98,7 @@ func TestLogSlowestBlocks(t *testing.T) {
 
 	var lines []string
 	logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
-	logSlowestBlocks(context.Background(), logf, rpcClient, []blockInterval{
+	logSlowestBlocks(context.Background(), logf, rpcClient, time.Second, []blockInterval{
 		{Height: 102, Duration: 9 * time.Second},
 		{Height: 50, Duration: 3 * time.Second},
 	})
@@ -106,4 +106,29 @@ func TestLogSlowestBlocks(t *testing.T) {
 	require.Len(t, lines, 3)
 	require.Equal(t, "  H=102  9s  height 101 committed in round 1, 1/3 precommits missing, proposer "+proposer.String(), lines[1])
 	require.True(t, strings.HasPrefix(lines[2], "  H=50  3s  (commit lookup for height 49 failed:"), lines[2])
+}
+
+func TestCortoLogSlowestBlocksTimesOut(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release // never answer until the test ends
+	}))
+	defer server.Close()
+	defer close(release)
+
+	rpcClient, err := newAuthedRPCClient(server.URL, "")
+	require.NoError(t, err)
+
+	var lines []string
+	logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	start := time.Now()
+	logSlowestBlocks(context.Background(), logf, rpcClient, 50*time.Millisecond, []blockInterval{
+		{Height: 102, Duration: 9 * time.Second},
+		{Height: 50, Duration: 3 * time.Second},
+	})
+
+	require.Less(t, time.Since(start), 2*time.Second)
+	require.Len(t, lines, 3)
+	require.Contains(t, lines[1], "commit lookup for height 101 failed")
+	require.Contains(t, lines[2], "commit lookup for height 49 failed")
 }
