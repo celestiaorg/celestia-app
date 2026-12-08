@@ -569,8 +569,12 @@ func (k Keeper) promiseSigner(ctx sdk.Context, promise *types.PaymentPromise) (s
 		return nil, fmt.Errorf("signer_address %s is the address of the signer public key; leave it empty", signer)
 	}
 
+	// Read the account without gas: its encoded length changes with its
+	// sequence, so a later tx of the block from the same account would change
+	// the gas of this read between proposals and FinalizeBlock, which run
+	// messages at different points.
 	var current cryptotypes.PubKey
-	if acc := k.accountKeeper.GetAccount(ctx, signer); acc != nil {
+	if acc := k.accountKeeper.GetAccount(ctx.WithGasMeter(storetypes.NewInfiniteGasMeter()), signer); acc != nil {
 		current = acc.GetPubKey()
 	}
 	switch {

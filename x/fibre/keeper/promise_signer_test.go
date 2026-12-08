@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	storetypes "cosmossdk.io/store/types"
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v12/x/fibre/keeper"
 	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
@@ -112,4 +113,41 @@ func (suite *KeeperTestSuite) TestPromiseSigner() {
 			require.Equal(t, err == nil, timeoutErr == nil, "the timeout path must follow the same rules")
 		})
 	}
+}
+
+// The promise signer's account is read without gas: its length changes with
+// the account sequence, which later txs of a block can move between the
+// proposal and FinalizeBlock.
+func (suite *KeeperTestSuite) TestPromiseSignerGasIndependentOfAccountSequence() {
+	priv := secp256k1.GenPrivKey()
+	promise := suite.createPaymentPromise()
+	promise.SignerPublicKey = *priv.PubKey().(*secp256k1.PubKey)
+	promise = *suite.signPaymentPromise(&promise, priv)
+	addr := sdk.AccAddress(priv.PubKey().Address())
+
+	gasFor := func(sequence uint64) uint64 {
+		accounts := &meteredAccountKeeper{MockAccountKeeper{Accounts: map[string]sdk.AccountI{addr.String(): authtypes.NewBaseAccount(addr, priv.PubKey(), 1, sequence)}}}
+		k := keeper.NewKeeper(suite.cdc, suite.storeKey, suite.bankKeeper, suite.stakingKeeper, accounts, suite.authority, false, nil)
+		payment := types.PaymentAmount(promise.BlobSize)
+		k.SetEscrowAccount(suite.ctx, types.EscrowAccount{Signer: addr.String(), Balance: payment, AvailableBalance: payment})
+		ctx := withAppVersion(suite.ctx, appconsts.KeyRotationAppVersion).WithGasMeter(storetypes.NewInfiniteGasMeter())
+		_, err := k.ValidatePaymentPromiseStateful(ctx, &promise)
+		suite.Require().NoError(err)
+		return ctx.GasMeter().GasConsumed()
+	}
+	suite.Require().Equal(gasFor(127), gasFor(128))
+}
+
+// meteredAccountKeeper charges gas per byte of the account read, as a store
+// read does.
+type meteredAccountKeeper struct {
+	MockAccountKeeper
+}
+
+func (m *meteredAccountKeeper) GetAccount(ctx context.Context, addr sdk.AccAddress) sdk.AccountI {
+	acc := m.MockAccountKeeper.GetAccount(ctx, addr)
+	if sized, ok := acc.(interface{ Size() int }); ok {
+		sdk.UnwrapSDKContext(ctx).GasMeter().ConsumeGas(uint64(sized.Size()), "read account")
+	}
+	return acc
 }
