@@ -50,7 +50,7 @@ Both ADRs use the SDK type `cosmos.crypto.mldsa65.PubKey`. The gate in ADR 035 (
 
 1. Add **ML-DSA-65** as a validator consensus key type: one algorithm per validator, no hybrid signature, no other post-quantum scheme.
 2. Add **`MsgRotateConsPubKey`**, which takes effect two blocks after it executes.
-3. Ship it **disabled**. Ed25519 stays the only allowed consensus key type until `ml_dsa_65` is added to `validator.pub_key_types`, either by the upgrade that ships this change or by a later governance proposal.
+3. Enable it **at the upgrade**. The upgrade handler adds `ml_dsa_65` to `validator.pub_key_types`, so no governance proposal is needed. Ed25519 stays the only allowed consensus key type until then.
 4. Keep Ed25519 valid, with no deadline to rotate.
 5. Charge a burned **rotation fee of 1,000,000 utia (1 TIA)** and allow **one rotation per validator per unbonding period**.
 6. Keep an old key slashable for the evidence window in force at its rotation, and do not change the unbonding time or the evidence age in the upgrade that enables rotation.
@@ -125,16 +125,16 @@ The SDK fork writes the pending new key into those two snapshots. Upstream does 
 
 ### Effect on other app modules
 
-- **x/fibre.** Certificate validation accepts validator signatures of exactly 64 bytes and verifies them with the Ed25519 batch verifier (`x/fibre/types/msgs.go`, `x/fibre/keeper/preverify.go`). A validator that rotates to ML-DSA-65 cannot contribute a Fibre signature until [PROTOCO-4036](https://linear.app/celestia/issue/PROTOCO-4036) adds ML-DSA-65 validator signatures. That work is out of scope here, but it must ship before the first rotation.
-- **x/valaddr.** Fibre provider records are keyed by consensus address, and the module has no staking hooks. Its `EndBlocker` sweep (`RemoveStaleFibreProviders`) deletes a record when no validator has that consensus address, which becomes true for the old address as soon as a rotation applies. Without a change a rotating validator loses its provider record. x/valaddr must implement `AfterValidatorConsKeyUpdated`, registered with the staking keeper next to distribution and slashing, and move the record to the new address.
+- **x/fibre.** Certificate validation accepts validator signatures of exactly 64 bytes and verifies them with the Ed25519 batch verifier (`x/fibre/types/msgs.go`, `x/fibre/keeper/preverify.go`). A validator that rotates to ML-DSA-65 cannot contribute a Fibre signature until [PROTOCO-4036](https://linear.app/celestia/issue/PROTOCO-4036) adds ML-DSA-65 validator signatures. That work is out of scope here, but it must ship in the same upgrade, because a validator can rotate in the first block after it.
+- **x/valaddr.** Fibre provider records are keyed by consensus address, and the module has no staking hooks. Its `EndBlocker` sweep (`RemoveStaleFibreProviders`) deletes a record when no validator has that consensus address, which becomes true for the old address as soon as a rotation applies. Without a change a rotating validator loses its provider record. x/valaddr must implement `AfterValidatorConsKeyUpdated`, registered with the staking keeper next to distribution and slashing, and move the record to the new address. This also ships in the same upgrade.
 
 ### App changes
 
 - **Dependencies.** Bump celestia-core, cosmos-sdk, `cosmossdk.io/api` and `cosmossdk.io/x/evidence` to releases that contain the changes above. They must move together: x/evidence is a separate module with its own `replace` line in `go.mod`, and the two fail differently if they do not. A new x/evidence with an old cosmos-sdk does not compile. An old x/evidence with a new cosmos-sdk compiles but ignores evidence against old keys.
 - **Module account.** Register `key_rotation_fee_pool` with the `Burner` permission in `maccPerms`. The staking keeper checks for it when the app is constructed, so a missing account stops the node at startup instead of at the first rotation.
-- **Upgrade handler.** `RunMigrations` already runs in the upgrade handler and will run the x/staking 5 to 6 migration. If activation is at the upgrade, the handler also writes `[ed25519, ml_dsa_65]` to `validator.pub_key_types`.
-- **Default consensus params.** `DefaultConsensusParams` (`app/default_overrides.go`) copies celestia-core's default, which stays `[ed25519]`. It must return the app's own list, so that a new chain started on the new version gets the intended value.
-- **Param filters.** `consensusParamFilter` compares the validator params with celestia-core's defaults, which stay `[ed25519]`. After the upgrade it must expect the allowlist that is in force, or every later consensus params proposal fails. If governance is to add `ml_dsa_65`, the filter must also allow exactly that change. `stakingParamFilter` checks only the bond denom and the unbonding time, so governance can change `key_rotation_fee`.
+- **Upgrade handler.** `RunMigrations` already runs in the upgrade handler and will run the x/staking 5 to 6 migration. The handler also writes `[ed25519, ml_dsa_65]` to `validator.pub_key_types`.
+- **Default consensus params.** `DefaultConsensusParams` (`app/default_overrides.go`) copies celestia-core's default, which stays `[ed25519]`. It must return `[ed25519, ml_dsa_65]`, so that a new chain (a devnet, for example) starts with ML-DSA-65 enabled.
+- **Param filters.** `consensusParamFilter` compares the validator params with celestia-core's defaults, which stay `[ed25519]`. After the upgrade it must expect `[ed25519, ml_dsa_65]`, or every later consensus params proposal fails. `stakingParamFilter` checks only the bond denom and the unbonding time, so governance can change `key_rotation_fee`.
 
 ### Invariants
 
@@ -188,7 +188,7 @@ A single node can also be stopped, given the new `priv_validator_key.json` and r
 
 - **Remote signers.** The standby procedure above is the one upstream tests, with Ed25519 keys and the file signer. It has not been run with an ML-DSA-65 standby, with a remote signer or KMS, or on a Celestia network. What do operators of remote signers do?
 - **Capacity.** What block time, propagation latency, storage growth and RPC response sizes are acceptable with 100 ML-DSA-65 validators? Agree the limits before running the release benchmark.
-- **Ecosystem readiness.** Which signers, light clients (including celestia-node and Rust clients), Hermes versions and IBC counterparties must be confirmed compatible before the first rotation? A counterparty needs to verify ML-DSA-65, not to allow it in its own validator set.
+- **Ecosystem readiness.** Which signers, light clients (including celestia-node and Rust clients), Hermes versions and IBC counterparties must be confirmed compatible before the first rotation? A counterparty needs to verify ML-DSA-65, not to allow it in its own validator set. Rotation is enabled at the upgrade, so there is no later governance step to wait behind: anything that must be ready has to be ready by then.
 - **Rollout.** In what order do validators rotate? A light client needs enough voting power in common between the header it trusts and the one it verifies, so many rotations close together can break skipping verification even for clients that support ML-DSA-65.
 
 Out of scope: user account keys (ADR 035), validator signatures and signer keys inside Fibre messages ([PROTOCO-4036](https://linear.app/celestia/issue/PROTOCO-4036)), P2P node identity keys, and removing Ed25519 from the allowlist.
