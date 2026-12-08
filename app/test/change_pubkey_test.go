@@ -7,6 +7,7 @@ import (
 	"github.com/celestiaorg/celestia-app/v12/app/encoding"
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	clienttx "github.com/cosmos/cosmos-sdk/client/tx"
@@ -222,4 +223,26 @@ func TestChangePubKeyGrantRejected(t *testing.T) {
 		require.Equal(t, sdkerrors.ErrInvalidType.ABCICode(), resp.TxResults[0].Code, "app version %d: %s", appVersion, resp.TxResults[0].Log)
 		require.Contains(t, resp.TxResults[0].Log, "doesn't exist")
 	}
+}
+
+// An account must empty its fibre escrow before changing its key, so the
+// promises it signed with the old key can still be settled.
+func TestChangePubKeyRejectedWithFibreEscrow(t *testing.T) {
+	testApp := setupKeyRotationApp(t, appconsts.KeyRotationAppVersion)
+	oldPriv := genesisSenderKey()
+	addr := sdk.AccAddress(oldPriv.PubKey().Address())
+
+	deposit := &fibretypes.MsgDepositToEscrow{Signer: addr.String(), Amount: sdk.NewInt64Coin(appconsts.BondDenom, 1_000)}
+	resp := commitBlock(t, testApp, signedTxWithKey(t, testApp, oldPriv, addr, deposit))
+	require.Equal(t, abci.CodeTypeOK, resp.TxResults[0].Code, resp.TxResults[0].Log)
+
+	txBytes := signedTxWithKey(t, testApp, oldPriv, addr, changePubKeyMsg(t, testApp, addr, secp256k1.GenPrivKey()))
+	checkResp, err := testApp.CheckTx(&abci.RequestCheckTx{Type: abci.CheckTxType_New, Tx: txBytes})
+	require.NoError(t, err)
+	require.Equal(t, sdkerrors.ErrInvalidRequest.ABCICode(), checkResp.Code, checkResp.Log)
+	require.Contains(t, checkResp.Log, "fibre escrow")
+
+	resp = commitBlock(t, testApp, txBytes)
+	require.Equal(t, sdkerrors.ErrInvalidRequest.ABCICode(), resp.TxResults[0].Code, resp.TxResults[0].Log)
+	require.True(t, oldPriv.PubKey().Equals(committedAccount(testApp, addr).GetPubKey()))
 }

@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"bytes"
+	"context"
 	"maps"
 	"testing"
 	"time"
@@ -153,7 +154,7 @@ func FuzzPromiseCacheReservations(f *testing.F) {
 		ctx := tctx.Ctx.WithChainID("test-chain").WithBlockHeight(100).WithBlockTime(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
 		// prevCtx is the previous block's ctx; it reads the current store at an older height.
 		prevCtx := ctx
-		k := NewKeeper(codec.NewProtoCodec(codectypes.NewInterfaceRegistry()), key, nil, nil, authtypes.NewModuleAddress("gov").String(), false, nil)
+		k := NewKeeper(codec.NewProtoCodec(codectypes.NewInterfaceRegistry()), key, nil, nil, noAccounts{}, authtypes.NewModuleAddress("gov").String(), false, nil)
 		params := types.DefaultParams()
 		params.WithdrawalDelay = 2 * time.Hour // short enough for sweeps to drop old reservations
 		k.SetParams(ctx, params)
@@ -318,3 +319,8 @@ func FuzzPromiseCacheReservations(f *testing.F) {
 		}
 	})
 }
+
+// noAccounts is an AccountKeeper with no accounts.
+type noAccounts struct{}
+
+func (noAccounts) GetAccount(context.Context, sdk.AccAddress) sdk.AccountI { return nil }

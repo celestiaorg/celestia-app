@@ -49,6 +49,7 @@ func newPromiseKeeper(sigCache keeper.SigCache) *keeper.Keeper {
 		storetypes.NewKVStoreKey(types.StoreKey),
 		&MockBankKeeper{},
 		&MockStakingKeeper{},
+		&MockAccountKeeper{},
 		authtypes.NewModuleAddress("gov").String(),
 		false,
 		sigCache,

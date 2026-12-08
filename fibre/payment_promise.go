@@ -45,6 +45,10 @@ type PaymentPromise struct {
 	Signature []byte
 	// Height is the height used to determine the validator set.
 	Height uint64
+	// SignerAddress is the bech32 address of the escrow account to charge.
+	// Empty means the address of SignerKey. It is set only for an account
+	// that changed its public key, whose address no longer derives from it.
+	SignerAddress string
 
 	// cached sign bytes and hash
 	signBytesOnce   sync.Once
@@ -101,6 +105,7 @@ func (p *PaymentPromise) FromProto(pbMsg *types.PaymentPromise) error {
 		CreationTimestamp: pbMsg.CreationTimestamp,
 		SignerKey:         &pbMsg.SignerPublicKey,
 		Signature:         pbMsg.Signature,
+		SignerAddress:     pbMsg.SignerAddress,
 	}
 	return nil
 }
@@ -120,6 +125,7 @@ func (p *PaymentPromise) ToProto() (*types.PaymentPromise, error) {
 		CreationTimestamp: p.CreationTimestamp,
 		SignerPublicKey:   *p.SignerKey,
 		Signature:         p.Signature,
+		SignerAddress:     p.SignerAddress,
 	}, nil
 }
 
@@ -166,6 +172,12 @@ func (p *PaymentPromise) Validate() error {
 		return fmt.Errorf("height must be positive, got %d", p.Height)
 	}
 
+	if p.SignerAddress != "" {
+		if _, err := types.ParseSignerAddress(p.SignerAddress); err != nil {
+			return fmt.Errorf("invalid signer address: %w", err)
+		}
+	}
+
 	// verify signature
 	signBytes, err := p.SignBytes()
 	if err != nil {
@@ -183,7 +195,7 @@ func (p *PaymentPromise) Validate() error {
 const (
 	// MaxPaymentPromiseSize is the theoretical maximum size of all PaymentPromise fields
 	// (excluding encoding overhead, like protobuf)
-	MaxPaymentPromiseSize = signBytesFixedSize + signatureSize + maxChainIDSize
+	MaxPaymentPromiseSize = signBytesFixedSize + signatureSize + maxChainIDSize + types.MaxSignerAddressSize
 
 	// signBytesPrefix is prepended to the sign bytes to ensure the resulting signed message
 	// can't be confused with a consensus message (domain separation).
@@ -207,6 +219,10 @@ const (
 // Format: signer_bytes || namespace || blob_size_bytes || commitment ||
 //
 //	blob_version_bytes || height_bytes || creation_timestamp_bytes
+//	[ || uvarint(len(signer_address_bytes)) || signer_address_bytes ]
+//
+// The signer address part is present only when SignerAddress is set, so the
+// bytes of a promise without one are unchanged.
 //
 // strippedSignBytes caches the result of the computation for subsequent calls,
 // so it's not allowed to change the promise after signing.
@@ -238,6 +254,16 @@ func (p *PaymentPromise) strippedSignBytes() ([]byte, error) {
 		buf = binary.BigEndian.AppendUint64(buf, p.Height)
 		// append timestamp bytes
 		buf = append(buf, timestampBytes...)
+		// append the escrow account, when it is not the address of the key
+		if p.SignerAddress != "" {
+			addr, err := types.ParseSignerAddress(p.SignerAddress)
+			if err != nil {
+				p.signBytesErr = fmt.Errorf("parsing signer address: %w", err)
+				return
+			}
+			buf = binary.AppendUvarint(buf, uint64(len(addr)))
+			buf = append(buf, addr...)
+		}
 
 		p.cachedSignBytes = buf
 	})

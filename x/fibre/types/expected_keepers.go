@@ -18,3 +18,9 @@ type StakingKeeper interface {
 	// HasHistoricalInfo reports whether GetHistoricalInfo would find height, without decoding it.
 	HasHistoricalInfo(ctx context.Context, height int64) (bool, error)
 }
+
+// AccountKeeper reads accounts, whose public key a payment promise must be
+// signed with.
+type AccountKeeper interface {
+	GetAccount(ctx context.Context, addr sdk.AccAddress) sdk.AccountI
+}

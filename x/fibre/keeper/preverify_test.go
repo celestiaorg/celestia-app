@@ -68,7 +68,7 @@ func (f *preverifyFixture) withFreshCache(t *testing.T) *preverifyFixture {
 	fresh := *f
 	fresh.cache = sigcache.New(fixtureCacheSize)
 	fresh.keeper = keeper.NewKeeper(codec.NewProtoCodec(codectypes.NewInterfaceRegistry()), f.storeKey,
-		&MockBankKeeper{}, f.stakingKeeper, authtypes.NewModuleAddress("gov").String(), false, fresh.cache)
+		&MockBankKeeper{}, f.stakingKeeper, &MockAccountKeeper{}, authtypes.NewModuleAddress("gov").String(), false, fresh.cache)
 	return &fresh
 }
 
@@ -117,7 +117,7 @@ func newPreverifyFixtureWithValidators(t *testing.T, validators int) *preverifyF
 	cache := sigcache.New(fixtureCacheSize)
 	stakingKeeper := &MockStakingKeeper{}
 	k := keeper.NewKeeper(codec.NewProtoCodec(codectypes.NewInterfaceRegistry()), storeKey,
-		&MockBankKeeper{}, stakingKeeper, authtypes.NewModuleAddress("gov").String(), false, cache)
+		&MockBankKeeper{}, stakingKeeper, &MockAccountKeeper{}, authtypes.NewModuleAddress("gov").String(), false, cache)
 
 	valPrivKeys := make([]ed25519.PrivKey, validators)
 	valset := make([]stakingtypes.Validator, validators)

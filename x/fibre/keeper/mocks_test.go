@@ -73,3 +73,13 @@ func (m *MockStakingKeeper) HasHistoricalInfo(ctx context.Context, height int64)
 	}
 	return err == nil, err
 }
+
+// MockAccountKeeper returns the accounts in Accounts, keyed by address
+// string, and nil for any other address.
+type MockAccountKeeper struct {
+	Accounts map[string]sdk.AccountI
+}
+
+func (m *MockAccountKeeper) GetAccount(_ context.Context, addr sdk.AccAddress) sdk.AccountI {
+	return m.Accounts[addr.String()]
+}

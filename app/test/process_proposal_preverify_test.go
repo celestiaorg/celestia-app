@@ -137,7 +137,7 @@ func (c hookedSigCache) Add(key sigcache.Key) {
 func useFibreSigCache(testApp *app.App, cache fibrekeeper.SigCache) {
 	*testApp.FibreKeeper = *fibrekeeper.NewKeeper(testApp.AppCodec(), testApp.GetKey(fibretypes.StoreKey),
 		testApp.BankKeeper, proposalStakingKeeper{testApp.StakingKeeper, runtime.NewKVStoreService(testApp.GetKey(stakingtypes.StoreKey))},
-		testApp.FibreKeeper.GetAuthority(), false, cache)
+		testApp.AccountKeeper, testApp.FibreKeeper.GetAuthority(), false, cache)
 }
 
 // proposalStakingKeeper mirrors the app's fibre staking adapter for the rebuilt keeper.

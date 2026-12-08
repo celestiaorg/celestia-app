@@ -134,7 +134,11 @@ func (k Keeper) ValidatePaymentPromise(c context.Context, req *types.QueryValida
 		if err != nil {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
-		signer := sdk.AccAddress(req.Promise.SignerPublicKey.Address()).String()
+		escrowAddr, err := req.Promise.EscrowSigner()
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+		signer := escrowAddr.String()
 		if err := k.promiseCache.Reserve(ctx, signer, hash, req.Promise.BlobSize, req.Promise.CreationTimestamp); err != nil {
 			return nil, status.Error(codes.ResourceExhausted, err.Error())
 		}

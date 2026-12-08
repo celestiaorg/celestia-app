@@ -71,7 +71,7 @@ func newPFFServerFixture(t *testing.T, header *fuzzutil.Consumer) *pffServerFixt
 	s.SetT(t)
 	s.SetupTest()
 	s.ctx = s.ctx.WithBlockTime(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)).WithBlockHeight(pffServerHeight).WithLogger(log.NewNopLogger())
-	s.keeper = keeper.NewKeeper(s.cdc, s.storeKey, s.bankKeeper, s.stakingKeeper, s.authority, false, sigcache.New(64))
+	s.keeper = keeper.NewKeeper(s.cdc, s.storeKey, s.bankKeeper, s.stakingKeeper, &MockAccountKeeper{}, s.authority, false, sigcache.New(64))
 	s.msgServer = keeper.NewMsgServerImpl(*s.keeper)
 
 	valset := make([]stakingtypes.Validator, len(pffServerValKeys))

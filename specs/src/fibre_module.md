@@ -166,8 +166,11 @@ message PaymentPromise {
   google.protobuf.Timestamp creation_timestamp = 7 [(gogoproto.nullable) = false, (gogoproto.stdtime) = true];
   cosmos.crypto.secp256k1.PubKey signer_public_key = 8 [(gogoproto.nullable) = false];
   bytes signature = 9;
+  string signer_address = 10 [(cosmos_proto.scalar) = "cosmos.AddressString"];
 }
 ```
+
+`signer_address` names the escrow account when it is not the address of `signer_public_key`, which is the case for an account that changed its key with `MsgChangePubKey`. It is supported from app version 13 and must otherwise be empty.
 
 ### Sign Bytes And Hash
 
@@ -181,8 +184,11 @@ stripped_sign_bytes =
   commitment_32 ||
   big_endian_u32(blob_version) ||
   big_endian_u64(height) ||
-  creation_timestamp.UTC().MarshalBinary()
+  creation_timestamp.UTC().MarshalBinary() ||
+  [ uvarint(len(signer_address_bytes)) || signer_address_bytes ]
 ```
+
+The last part is present only when `signer_address` is set, so a promise without one has the same bytes as before the field existed.
 
 The bytes signed by the escrow owner and by validators are `core.RawBytesMessageSignBytes(chain_id, "fibre/pp:v0", stripped_sign_bytes)`. The chain ID and `"fibre/pp:v0"` prefix are applied by CometBFT raw-bytes domain separation and are not raw-concatenated into `stripped_sign_bytes`.
 
@@ -196,13 +202,13 @@ The internal `Hash` method requires a non-empty signature before computing this 
 
 ### Stateless Validation
 
-The SDK `PaymentPromise.ValidateBasic` checks that `chain_id` is non-empty, `namespace` is exactly 29 bytes and valid for blob use, `blob_size` is positive, `commitment` is exactly 32 bytes, `blob_version` is `0`, `height` is positive, `creation_timestamp` is nonzero, `signer_public_key.key` is exactly 33 bytes, and `signature` is non-empty.
+The SDK `PaymentPromise.ValidateBasic` checks that `chain_id` is non-empty, `namespace` is exactly 29 bytes and valid for blob use, `blob_size` is positive, `commitment` is exactly 32 bytes, `blob_version` is `0`, `height` is positive, `creation_timestamp` is nonzero, `signer_public_key.key` is exactly 33 bytes, `signer_address`, when set, is a bech32 account address of at most 90 bytes, and `signature` is non-empty.
 
 The message handlers also convert the protobuf value to `fibre.PaymentPromise` and call the internal `Validate` method. Internal validation requires a non-nil 33-byte secp256k1 signer key, non-empty chain ID no longer than 20 bytes, positive upload size, nonzero creation timestamp, a 64-byte compact secp256k1 signature, positive height, and a valid signature over the canonical sign bytes.
 
 ### Stateful Validation
 
-`ValidatePaymentPromiseStateful` checks the current chain state and returns the promise expiration time on success. Both paths require the promise chain ID to match the executing chain. They require `creation_timestamp` to be strictly after `max(block_time - withdrawal_delay, promise_freshness_floor)` and no later than `block_time + 10m`. The persisted floor only advances, preventing an increased withdrawal delay from reviving a promise whose replay record was pruned. Normal validation rejects promises at or after `creation_timestamp + payment_promise_timeout`, rejects promises more than `payment_promise_height_window` blocks behind the current height, rejects promises more than one block ahead of the current height, rejects already processed promises, requires an escrow account for `sdk.AccAddress(signer_public_key.Address())`, and requires total escrow `balance` to cover the payment amount.
+`ValidatePaymentPromiseStateful` checks the current chain state and returns the promise expiration time on success. Both paths require the promise chain ID to match the executing chain. They require `creation_timestamp` to be strictly after `max(block_time - withdrawal_delay, promise_freshness_floor)` and no later than `block_time + 10m`. The persisted floor only advances, preventing an increased withdrawal delay from reviving a promise whose replay record was pruned. Normal validation rejects promises at or after `creation_timestamp + payment_promise_timeout`, rejects promises more than `payment_promise_height_window` blocks behind the current height, rejects promises more than one block ahead of the current height, rejects already processed promises, requires an escrow account for the escrow signer, and requires total escrow `balance` to cover the payment amount. The escrow signer is `signer_address` when set, otherwise `sdk.AccAddress(signer_public_key.Address())`. From app version 13, `signer_public_key` must be the escrow signer's current account public key: a promise is rejected if the account stores another key, and one with `signer_address` is also rejected if the account has no key or if `signer_address` is the address of `signer_public_key`. Before app version 13, a promise with `signer_address` is rejected and no account is read. Queries carry no app version and always apply the app version 13 rules.
 
 `ValidatePaymentPromiseStatefulForTimeout` performs the same checks except that it skips the normal expiration check and the normal height-window checks. Timeout processing still enforces the freshness cutoff and future-timestamp limit, still rejects already processed promises, and still requires an escrow account. It requires total escrow `balance` to be positive rather than to cover the payment amount, because a timeout charges at most the remaining balance.
 
@@ -254,7 +260,7 @@ message MsgPayForFibre {
 }
 ```
 
-`ValidateBasic` requires a valid transaction signer, a valid payment promise by `PaymentPromise.ValidateBasic`, and at least one validator signature. The handler converts the promise to the internal Fibre type, verifies the internal stateless validation and escrow-owner secp256k1 signature, runs normal stateful validation, hashes the promise, derives the escrow signer from `payment_promise.signer_public_key`, deducts the calculated payment amount from escrow, stores the processed payment, and emits `EventPayForFibre`.
+`ValidateBasic` requires a valid transaction signer, a valid payment promise by `PaymentPromise.ValidateBasic`, and at least one validator signature. The handler converts the promise to the internal Fibre type, verifies the internal stateless validation and escrow-owner secp256k1 signature, runs normal stateful validation, hashes the promise, takes the escrow signer from `payment_promise.signer_address`, or derives it from `payment_promise.signer_public_key` when that is empty, deducts the calculated payment amount from escrow, stores the processed payment, and emits `EventPayForFibre`.
 
 Validator-signature verification runs in the ante handler in CheckTx and ProcessProposal, with a cache keyed by the payment promise and validator signatures, excluding the transaction submitter. CheckTx and recheck also run read-only stateful promise validation to keep unsettleable PFFs out of the mempool; proposal execution remains the authoritative settlement check. It is skipped during simulation and FinalizeBlock; the message server does not repeat it. Deterministic signature gas is charged separately. See [`x/fibre/ante/ante.go`](../../x/fibre/ante/ante.go).
 
@@ -381,7 +387,7 @@ message EventProcessedPaymentPruned {
 }
 ```
 
-`EventPayForFibre.signer` is the escrow signer derived from the payment promise public key, not necessarily the transaction signer. `EventPaymentPromiseTimeout.processor` is the transaction signer that submitted the timeout, while `escrow_signer` is derived from the payment promise public key.
+`EventPayForFibre.signer` is the escrow signer of the payment promise, not necessarily the transaction signer. `EventPaymentPromiseTimeout.processor` is the transaction signer that submitted the timeout, while `escrow_signer` is the escrow signer of the payment promise.
 
 ## Queries
 

@@ -9,9 +9,11 @@ import (
 	"cosmossdk.io/math"
 	storetypes "cosmossdk.io/store/types"
 	"github.com/celestiaorg/celestia-app/v12/fibre"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v12/pkg/sigcache"
 	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	"github.com/cosmos/cosmos-sdk/codec"
+	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	lru "github.com/hashicorp/golang-lru/v2"
 )
@@ -22,6 +24,7 @@ type Keeper struct {
 	storeKey      storetypes.StoreKey
 	bankKeeper    types.BankKeeper
 	stakingKeeper types.StakingKeeper
+	accountKeeper types.AccountKeeper
 	// authority is the address that has the authority to update module parameters.
 	// This is typically the governance module address.
 	authority string
@@ -49,12 +52,13 @@ type SigCache interface {
 // keeps the double-spend protection from silently depending on call order. The
 // cache is a non-consensus, query-path-only dependency and is never consulted from
 // the ABCI path.
-func NewKeeper(cdc codec.Codec, storeKey storetypes.StoreKey, bankKeeper types.BankKeeper, stakingKeeper types.StakingKeeper, authority string, enableCache bool, sigCache SigCache) *Keeper {
+func NewKeeper(cdc codec.Codec, storeKey storetypes.StoreKey, bankKeeper types.BankKeeper, stakingKeeper types.StakingKeeper, accountKeeper types.AccountKeeper, authority string, enableCache bool, sigCache SigCache) *Keeper {
 	k := &Keeper{
 		cdc:           cdc,
 		storeKey:      storeKey,
 		bankKeeper:    bankKeeper,
 		stakingKeeper: stakingKeeper,
+		accountKeeper: accountKeeper,
 		authority:     authority,
 		sigCache:      sigCache,
 		valSetCache:   newValidatorSetCache(),
@@ -458,7 +462,10 @@ func (k Keeper) validatePaymentPromiseStatefulInternal(ctx sdk.Context, promise 
 	}
 
 	// Check escrow account exists
-	signerAddr := sdk.AccAddress(promise.SignerPublicKey.Address())
+	signerAddr, err := k.promiseSigner(ctx, promise)
+	if err != nil {
+		return time.Time{}, err
+	}
 	signerAddrStr := signerAddr.String()
 	escrowAccount, found := k.GetEscrowAccount(ctx, signerAddrStr)
 	if !found {
@@ -534,4 +541,44 @@ func (k Keeper) ReduceWithdrawalsForPayment(ctx sdk.Context, signer string, rema
 	}
 
 	return nil
+}
+
+// promiseSigner returns the escrow account promise charges, after checking
+// that the promise key is the account's current public key. Once an account
+// changes its key with MsgChangePubKey, its old key no longer signs for it,
+// and a promise from its new key names it in SignerAddress.
+//
+// Before appconsts.KeyRotationAppVersion no account can have changed its key,
+// so the escrow is the address of the key and no account is read, which keeps
+// gas unchanged. Query contexts carry no consensus params and always check.
+func (k Keeper) promiseSigner(ctx sdk.Context, promise *types.PaymentPromise) (sdk.AccAddress, error) {
+	derived := sdk.AccAddress(promise.SignerPublicKey.Address())
+	if v := ctx.ConsensusParams().Version; v != nil && v.App < appconsts.KeyRotationAppVersion {
+		if promise.SignerAddress != "" {
+			return nil, fmt.Errorf("signer_address is not supported before app version %d", appconsts.KeyRotationAppVersion)
+		}
+		return derived, nil
+	}
+
+	signer, err := promise.EscrowSigner()
+	if err != nil {
+		return nil, err
+	}
+	explicit := promise.SignerAddress != ""
+	if explicit && signer.Equals(derived) {
+		return nil, fmt.Errorf("signer_address %s is the address of the signer public key; leave it empty", signer)
+	}
+
+	var current cryptotypes.PubKey
+	if acc := k.accountKeeper.GetAccount(ctx, signer); acc != nil {
+		current = acc.GetPubKey()
+	}
+	switch {
+	case current != nil && !current.Equals(&promise.SignerPublicKey):
+		return nil, fmt.Errorf("signer public key is not the current public key of account %s", signer)
+	case current == nil && explicit:
+		// Nothing binds the key to an address it does not derive.
+		return nil, fmt.Errorf("account %s has no public key", signer)
+	}
+	return signer, nil
 }

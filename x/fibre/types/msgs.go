@@ -1,6 +1,8 @@
 package types
 
 import (
+	"fmt"
+
 	errorsmod "cosmossdk.io/errors"
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	"github.com/celestiaorg/go-square/v4/share"
@@ -18,7 +20,28 @@ const (
 	// format. Both are what the promise sign-bytes layout allows.
 	MaxChainIDSize       = 20
 	PromiseSignatureSize = 64
+	// MaxSignerAddressSize bounds PaymentPromise.SignerAddress: a bech32
+	// string is at most 90 characters.
+	MaxSignerAddressSize = 90
 )
+
+// ParseSignerAddress parses PaymentPromise.SignerAddress.
+func ParseSignerAddress(addr string) (sdk.AccAddress, error) {
+	if len(addr) > MaxSignerAddressSize {
+		return nil, fmt.Errorf("signer address must be at most %d bytes, got %d", MaxSignerAddressSize, len(addr))
+	}
+	return sdk.AccAddressFromBech32(addr)
+}
+
+// EscrowSigner returns the address of the escrow account the promise
+// charges: SignerAddress when set, otherwise the address of SignerPublicKey.
+// SignerPublicKey must be a valid key; ValidateBasic checks it.
+func (msg *PaymentPromise) EscrowSigner() (sdk.AccAddress, error) {
+	if msg.SignerAddress == "" {
+		return sdk.AccAddress(msg.SignerPublicKey.Address()), nil
+	}
+	return ParseSignerAddress(msg.SignerAddress)
+}
 
 // ValidateBasic performs stateless validation for MsgDepositToEscrow
 func (msg *MsgDepositToEscrow) ValidateBasic() error {
@@ -111,6 +134,12 @@ func (msg *PaymentPromise) ValidateBasic() error {
 
 	if len(msg.SignerPublicKey.Key) != secp256k1.PubKeySize {
 		return errorsmod.Wrapf(sdkerrors.ErrInvalidPubKey, "signer public key must be %d bytes, got %d", secp256k1.PubKeySize, len(msg.SignerPublicKey.Key))
+	}
+
+	if msg.SignerAddress != "" {
+		if _, err := ParseSignerAddress(msg.SignerAddress); err != nil {
+			return errorsmod.Wrapf(sdkerrors.ErrInvalidAddress, "invalid signer address: %s", err)
+		}
 	}
 
 	// Nothing of another length could ever verify: secp256k1 accepts the

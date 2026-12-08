@@ -524,6 +524,7 @@ func newApp(
 		keys[fibretypes.StoreKey],
 		app.BankKeeper,
 		fibreStakingKeeper{app.StakingKeeper, stakingStore},
+		app.AccountKeeper,
 		govModuleAddr,
 		enablePromiseCache,
 		app.sigCache,

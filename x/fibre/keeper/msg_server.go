@@ -37,7 +37,7 @@ func (ms msgServer) DepositToEscrow(goCtx context.Context, msg *types.MsgDeposit
 	}
 	// Key the escrow account by the canonical address string. msg.Signer may be
 	// the uppercase form of the same bech32 address, and settlement looks the
-	// account up by sdk.AccAddress(pubKey.Address()).String().
+	// account up by PaymentPromise.EscrowSigner().String().
 	signer := signerAddr.String()
 
 	// Get or create escrow account
@@ -156,8 +156,11 @@ func (ms msgServer) PayForFibre(goCtx context.Context, msg *types.MsgPayForFibre
 	}
 
 	// Get escrow account for the payment promise signer
-	signerPubKey := msg.PaymentPromise.SignerPublicKey
-	signerAddr := sdk.AccAddress(signerPubKey.Address()).String()
+	escrowAddr, err := msg.PaymentPromise.EscrowSigner()
+	if err != nil {
+		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidAddress, "invalid signer address: %s", err)
+	}
+	signerAddr := escrowAddr.String()
 
 	escrowAccount, found := ms.GetEscrowAccount(ctx, signerAddr)
 	if !found {
@@ -256,8 +259,11 @@ func (ms msgServer) PaymentPromiseTimeout(goCtx context.Context, msg *types.MsgP
 	}
 
 	// Get escrow account for the payment promise signer
-	signerPubKey := msg.PaymentPromise.SignerPublicKey
-	escrowSigner := sdk.AccAddress(signerPubKey.Address()).String()
+	escrowAddr, err := msg.PaymentPromise.EscrowSigner()
+	if err != nil {
+		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidAddress, "invalid signer address: %s", err)
+	}
+	escrowSigner := escrowAddr.String()
 
 	escrowAccount, found := ms.GetEscrowAccount(ctx, escrowSigner)
 	if !found {
