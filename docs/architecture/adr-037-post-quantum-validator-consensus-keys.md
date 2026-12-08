@@ -128,6 +128,17 @@ The SDK fork writes the pending new key into those two snapshots. Upstream does 
 - **x/fibre.** Certificate validation accepts validator signatures of exactly 64 bytes and verifies them with the Ed25519 batch verifier (`x/fibre/types/msgs.go`, `x/fibre/keeper/preverify.go`). A validator that rotates to ML-DSA-65 cannot contribute a Fibre signature until [PROTOCO-4036](https://linear.app/celestia/issue/PROTOCO-4036) adds ML-DSA-65 validator signatures. That work is out of scope here, but it must ship in the same upgrade, because a validator can rotate in the first block after it.
 - **x/valaddr.** Fibre provider records are keyed by consensus address, and the module has no staking hooks. Its `EndBlocker` sweep (`RemoveStaleFibreProviders`) deletes a record when no validator has that consensus address, which becomes true for the old address as soon as a rotation applies. Without a change a rotating validator loses its provider record. x/valaddr must implement `AfterValidatorConsKeyUpdated`, registered with the staking keeper next to distribution and slashing, and move the record to the new address. This also ships in the same upgrade.
 
+### Effect on IBC
+
+A counterparty chain tracks Celestia with a Tendermint light client. Every client update carries a Celestia commit, the validator set that signed it and the validator set the client already trusts, and the counterparty decodes and verifies all three with its own software.
+
+- **One ML-DSA-65 validator is enough.** Every bonded validator is in the validator set, so once a single validator with an ML-DSA-65 key is active, every update contains that key. A counterparty whose CometBFT does not know the key type rejects the update: the transaction decoder refuses the unknown field, and the light client fails to convert the validator set. This does not depend on that validator's voting power.
+- **What a counterparty needs.** A CometBFT release with ML-DSA-65 keys. Upstream added the key type in v0.38.26 and v0.40.0 at the same protobuf field number, and celestia-core uses the same key implementation. Earlier v0.38 releases, the v0.39 line and v1.0 do not have it. The counterparty does not need to allow ML-DSA-65 in its own validator set.
+- **What happens otherwise.** Updates fail, the client is not frozen, and packets stop being relayed. If no update succeeds within the client's trusting period the client expires, and recovering it needs a governance proposal on the counterparty.
+- **Size.** With 100 ML-DSA-65 validators an update is about 720 KB (one commit and two validator sets), up from about 13 KB. It must fit the counterparty's transaction size and gas limits.
+
+Clients that Celestia hosts for other chains are not affected.
+
 ### App changes
 
 - **Dependencies.** Bump celestia-core, cosmos-sdk, `cosmossdk.io/api` and `cosmossdk.io/x/evidence` to releases that contain the changes above. They must move together: x/evidence is a separate module with its own `replace` line in `go.mod`, and the two fail differently if they do not. A new x/evidence with an old cosmos-sdk does not compile. An old x/evidence with a new cosmos-sdk compiles but ignores evidence against old keys.
@@ -176,6 +187,7 @@ A single node can also be stopped, given the new `priv_validator_key.json` and r
 - Commits and validator sets are about 50 to 60 times larger for ML-DSA-65 validators. The block header itself does not grow, because it holds only hashes of the validator set and the commit. What grows is everything that carries the commit or the validator set: blocks (each includes the previous block's commit), light client updates, IBC client updates and block storage.
 - Less block space for transactions from the first block after the upgrade, because the commit reserve is sized for ML-DSA-65.
 - Mixed validator sets lose Ed25519 batch verification.
+- IBC client updates fail on any counterparty that cannot verify ML-DSA-65 as soon as one validator rotates (see [Effect on IBC](#effect-on-ibc)).
 - Rotating without missing blocks needs a second node for the handover.
 - The unbonding time and the evidence age cannot be raised freely once validators have rotated.
 
