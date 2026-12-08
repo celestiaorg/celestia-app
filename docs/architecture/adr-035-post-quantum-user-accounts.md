@@ -6,6 +6,7 @@
 - 2026-12-04: Correct the wallet advice on omitting public keys, the migration path for staked and vesting tokens, the cutoff limitation for accounts that never signed, and the note on message keys
 - 2026-12-07: Resolve open questions: one flag, AI-agent audit before merge, Fibre keys out of scope
 - 2026-12-07: Use the threshold rule for multisigs at the cutoff; note that `MsgChangePubKey` recovery needs a cutoff exception
+- 2026-12-08: Make the `MsgChangePubKey` backport a precondition for any cutoff
 
 ## Status
 
@@ -54,7 +55,7 @@ Merging that SDK change into celestia-app without more work would enable ML-DSA-
 1. In app v13, add two account types: **ML-DSA-65 only** and **hybrid 2-of-2 (secp256k1 + ML-DSA-65)**. No other post-quantum scheme.
 2. Ship them **disabled**. A governance-controlled param, `ml_dsa_65_enabled` (default `false`), turns them on without a binary release. While it is `false`, the ante handler rejects every transaction that uses an ML-DSA-65 key.
 3. Governance must not turn the gate on before PQHD is merged and backported, and before at least one wallet can create ML-DSA-65 keys from a mnemonic.
-4. Do not reject ECDSA-only accounts in v13. Rejecting new ECDSA-only accounts after a cutoff height is a separate change for v14 ([PROTOCO-4048](https://linear.app/celestia/issue/PROTOCO-4048)). This ADR records the recommended cutoff policy.
+4. Do not reject ECDSA-only accounts in v13. Rejecting new ECDSA-only accounts after a cutoff height is a separate change for v14 ([PROTOCO-4048](https://linear.app/celestia/issue/PROTOCO-4048)). Any cutoff requires the `MsgChangePubKey` backport first ([cosmos/cosmos-sdk#26865](https://github.com/cosmos/cosmos-sdk/pull/26865)). This ADR records the recommended cutoff policy.
 5. Use the upstream address derivation for ML-DSA-65 keys (`SHA256(pubkey)[:20]`) and the upstream gas default (750), so Celestia stays interoperable with upstream wallets.
 
 ## Detailed Design
@@ -164,6 +165,8 @@ Upstream `MsgChangePubKey` ([cosmos/cosmos-sdk#26865](https://github.com/cosmos/
 
 ### Cutoff height for ECDSA-only accounts (v14, PROTOCO-4048)
 
+**Precondition:** do not activate any cutoff until `MsgChangePubKey` ([cosmos/cosmos-sdk#26865](https://github.com/cosmos/cosmos-sdk/pull/26865)) is merged upstream and backported to Celestia, with the cutoff exception in option 3 below. Without it, anyone can send tokens to an ECDSA-derived address after the cutoff. x/bank `SendCoins` then creates the account with `NewAccountWithAddress`, which gives it an account number at or above the cutoff. The owner's first transaction is rejected, and because the address is derived from the ECDSA key, no new key can unlock it. `MsgChangePubKey` lets that owner rotate to a post-quantum key in place, keeping the address and the funds.
+
 From the cutoff, the chain rejects a signer whose account has no public key in state when the key in the signer info has only classical members (secp256k1, secp256r1 or ed25519). Accounts that already have a key keep working. A multisig counts as classical when its classical members alone can meet its threshold, counted recursively through nested multisigs. So a 2-of-2 hybrid account is allowed, but a 1-of-2 multisig of a secp256k1 key and an ML-DSA-65 key is rejected, because the classical key alone can authorize every transaction. #8883 currently allows any multisig with at least one post-quantum member and must be changed to this threshold rule, which is the rule the governance freeze in [celestia-app#8884](https://github.com/celestiaorg/celestia-app/pull/8884) already uses.
 
 The implementation in [celestia-app#8883](https://github.com/celestiaorg/celestia-app/pull/8883) (`ClassicalAccountCreationDecorator`) activates at app version 14, not at a governance-set height, and it checks only whether the account has a public key in state. This has a limitation: **it also catches existing addresses that received tokens but never signed a transaction**, including vesting accounts from genesis that never signed. Those accounts have no public key in state, so their first transaction after the cutoff is rejected. Their address is derived from the ECDSA key, so a new key cannot unlock them, and without `MsgChangePubKey` the funds stay locked.
@@ -172,9 +175,9 @@ Ways to avoid locking these funds, in order of preference:
 
 1. **Grandfather existing accounts.** The v14 upgrade records the next account number. The rule applies only to accounts with an account number at or above it, that is accounts created after the cutoff. Existing addresses expose only a 20-byte hash until they sign, so letting them register a classical key once is no worse than today.
 2. **Announce in advance.** Ask holders of receive-only addresses (exchanges, custodians, genesis and vesting accounts) to send one transaction, such as a self-send, before the cutoff. This registers the key, after which the account keeps working. It cannot reach every holder, so it is not enough alone.
-3. **`MsgChangePubKey`.** Once backported, it lets such an account register a post-quantum key in place. Upstream requires the current key to authorize the change, so the transaction still carries a classical signer key and the cutoff rejects it before the message runs. This option therefore also needs an explicit cutoff exception: a transaction whose only message is a valid `MsgChangePubKey` to a post-quantum key is allowed.
+3. **`MsgChangePubKey`** (required, see the precondition above). Once backported, it lets such an account register a post-quantum key in place. Upstream requires the current key to authorize the change, so the transaction still carries a classical signer key and the cutoff rejects it before the message runs. This option therefore also needs an explicit cutoff exception: a transaction whose only message is a valid `MsgChangePubKey` to a post-quantum key is allowed.
 
-Recommended policy: set the cutoff only after a wallet ships ML-DSA-65 accounts, and announce it well in advance (at least one full upgrade cycle), so that exchanges, custodians and wallets can switch account creation. This ADR recommends a governance param in `x/pqaccount` for the cutoff height, because the date depends on wallet readiness that the protocol team does not control. #8883 uses the v14 app version instead; the two should be reconciled before v14.
+Recommended policy: set the cutoff only after `MsgChangePubKey` is backported and a wallet ships ML-DSA-65 accounts, and announce it well in advance (at least one full upgrade cycle), so that exchanges, custodians and wallets can switch account creation. This ADR recommends a governance param in `x/pqaccount` for the cutoff height, because the date depends on wallet readiness that the protocol team does not control. #8883 uses the v14 app version instead; the two should be reconciled before v14.
 
 ## Alternative Approaches
 
