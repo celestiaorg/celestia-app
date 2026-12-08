@@ -45,6 +45,7 @@ jobs:
         run: |
           go test -run '^$' ./...
           go test ./networks ./internal
+          go test -run '^TestCorto' .
 
   go-test:
     # Coverage runs the same tests in the merge queue. Release/manual runs keep
