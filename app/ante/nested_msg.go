@@ -7,6 +7,7 @@ import (
 	zkismtypes "github.com/celestiaorg/celestia-app/v12/x/zkism/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
@@ -22,6 +23,8 @@ var _ sdk.AnteDecorator = NestedMsgDecorator{}
 // because their deferred execution would bypass the per-block proof-work budget.
 // Hyperlane MsgProcessMessage is rejected there for the same reason, as is
 // MsgRecvPacket, whose ICA payload could carry one.
+// MsgChangePubKey is rejected in both: an authz grantee or a proposal must not
+// replace an account's key, which would hand over the account.
 // It also rejects a nested MsgExec or MsgSubmitProposal so
 // those can't be smuggled one level deeper.
 type NestedMsgDecorator struct{}
@@ -68,6 +71,8 @@ func rejectWrapped(msgs []sdk.Msg, container string) error {
 			return sdkerrors.ErrNotSupported.Wrapf("MsgDepositToEscrow inside %s is not supported", container)
 		case *fibretypes.MsgRequestWithdrawal:
 			return sdkerrors.ErrNotSupported.Wrapf("MsgRequestWithdrawal inside %s is not supported", container)
+		case *authtypes.MsgChangePubKey:
+			return sdkerrors.ErrNotSupported.Wrapf("MsgChangePubKey inside %s is not supported", container)
 		case *authz.MsgExec:
 			return sdkerrors.ErrNotSupported.Wrapf("MsgExec inside %s is not supported", container)
 		case *govv1.MsgSubmitProposal:

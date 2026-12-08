@@ -49,6 +49,8 @@ func NewAnteHandler(
 		// Ensure the tx does not contain messages that can never succeed with
 		// this app's configuration, also inside MsgExec or MsgSubmitProposal.
 		NewUnsupportedMsgDecorator(),
+		// Ensure the tx does not change a public key before key rotation is enabled.
+		NewChangePubKeyDecorator(),
 		// Ensure the tx does not contain any extension options.
 		ante.NewExtensionOptionsDecorator(nil),
 		// Ensure the tx passes ValidateBasic.

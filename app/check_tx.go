@@ -248,7 +248,19 @@ func signerDataFromTx(tx sdk.Tx) (addr []byte, seq uint64, err error) {
 		return nil, 0, fmt.Errorf("tx signer %d has no associated pubkey", 0)
 	}
 
-	return sigs[0].PubKey.Address().Bytes(), sigs[0].Sequence, nil
+	// Report the account, not the address of the public key: they differ once
+	// the account has changed its key with MsgChangePubKey. Ante, which
+	// passed, rejects a public key that is neither the signer's nor the one
+	// stored on its account.
+	signers, err := sigTx.GetSigners()
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(signers) != len(sigs) {
+		return nil, 0, fmt.Errorf("tx has %d signers and %d signatures", len(signers), len(sigs))
+	}
+
+	return signers[0], sigs[0].Sequence, nil
 }
 
 // validatePayForFibreTxShape rejects txs that mix MsgPayForFibre with other

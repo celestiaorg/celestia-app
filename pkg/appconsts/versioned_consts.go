@@ -2,6 +2,10 @@ package appconsts
 
 import "time"
 
+// KeyRotationAppVersion is the first app version in which an account can
+// replace its public key with MsgChangePubKey.
+const KeyRotationAppVersion uint64 = 13
+
 // GetUpgradeHeightDelay returns the delay in blocks after a quorum has been
 // reached that the chain should upgrade to the new version.
 func GetUpgradeHeightDelay(chainID string, appVersion uint64) int64 {

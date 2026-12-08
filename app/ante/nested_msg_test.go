@@ -13,6 +13,7 @@ import (
 	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -43,6 +44,8 @@ func TestNestedMsgDecorator(t *testing.T) {
 	proposalWithRecvPacket := newMsgSubmitProposal(t, &channeltypes.MsgRecvPacket{})
 	msgExecWithRecvPacket := authz.NewMsgExec(sdk.AccAddress{}, []sdk.Msg{&channeltypes.MsgRecvPacket{}})
 	msgExecWithProposal := authz.NewMsgExec(sdk.AccAddress{}, []sdk.Msg{newMsgSubmitProposal(t, &banktypes.MsgSend{})})
+	msgExecWithChangePubKey := authz.NewMsgExec(sdk.AccAddress{}, []sdk.Msg{&authtypes.MsgChangePubKey{}})
+	proposalWithChangePubKey := newMsgSubmitProposal(t, &authtypes.MsgChangePubKey{})
 
 	tests := []struct {
 		name    string
@@ -159,6 +162,21 @@ func TestNestedMsgDecorator(t *testing.T) {
 		{
 			name:    "Reject MsgExec with proposal",
 			msg:     &msgExecWithProposal,
+			wantErr: sdkerrors.ErrNotSupported,
+		},
+		{
+			name:    "Accept MsgChangePubKey",
+			msg:     &authtypes.MsgChangePubKey{},
+			wantErr: nil,
+		},
+		{
+			name:    "Reject MsgExec with MsgChangePubKey",
+			msg:     &msgExecWithChangePubKey,
+			wantErr: sdkerrors.ErrNotSupported,
+		},
+		{
+			name:    "Reject proposal with MsgChangePubKey",
+			msg:     proposalWithChangePubKey,
 			wantErr: sdkerrors.ErrNotSupported,
 		},
 	}
