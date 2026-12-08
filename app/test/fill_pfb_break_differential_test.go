@@ -60,7 +60,8 @@ func TestPrepareProposalDifferentialPFB(t *testing.T) {
 		}
 		return out
 	}
-	// expiring blob txs pass CheckTx at the committed height but fail ante in the proposal.
+	// expiring blob txs time out at the committed height: CheckTx rejects them, and so does ante
+	// in the proposal.
 	expiring := blobTxs(numExpiring, 100, 300_000, user.SetTimeoutHeight(uint64(testApp.LastBlockHeight())))
 	isExpiring := make(map[string]bool, len(expiring))
 	for _, tx := range expiring {

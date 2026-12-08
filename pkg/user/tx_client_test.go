@@ -355,34 +355,18 @@ func TestRejections(t *testing.T) {
 	fee := user.SetFee(1e6)
 	gas := user.SetGasLimit(1e6)
 
-	// Submit a blob tx with user set ttl. After the ttl expires, the tx will be rejected.
+	// A tx that times out at the current height can only run in the next block,
+	// where it has expired, so the node rejects it before it reaches the mempool.
 	currentHeight, err := ctx.LatestHeight()
 	require.NoError(t, err)
-	timeoutHeight := uint64(currentHeight) // Set timeout to current height (should expire immediately)
+	timeoutHeight := uint64(currentHeight)
 	sender := txClient.Signer().Account(txClient.DefaultAccountName())
 	seqBeforeSubmission := sender.Sequence()
 	blobs := blobfactory.ManyRandBlobs(random.New(), 2, 2)
-	resp, err := txClient.BroadcastPayForBlob(ctx.GoContext(), blobs, fee, gas, user.SetTimeoutHeight(timeoutHeight))
-	var rejectedHash string
-	if err != nil {
-		// A block can commit between LatestHeight and CheckTx, in which case
-		// the node correctly rejects the expired tx during broadcast.
-		var broadcastErr *user.BroadcastTxError
-		require.ErrorAs(t, err, &broadcastErr)
-		require.Equal(t, sdkerrors.ErrTxTimeoutHeight.ABCICode(), broadcastErr.Code)
-		rejectedHash = broadcastErr.TxHash
-	} else {
-		rejectedHash = resp.TxHash
-		require.NoError(t, ctx.WaitForBlocks(1))
-		_, err = txClient.ConfirmTx(ctx.GoContext(), rejectedHash)
-		require.ErrorContains(t, err, "was rejected by the node with execution code: 30 and log:")
-	}
-	// TestConfirmationRejection also exercises deferred rejection deterministically.
-	require.NotEmpty(t, rejectedHash)
-	seqAfterRejection := sender.Sequence()
-	require.Equal(t, seqBeforeSubmission, seqAfterRejection)
-	_, _, _, exists := txClient.GetTxFromTxTracker(rejectedHash)
-	require.False(t, exists)
+	_, err = txClient.BroadcastPayForBlob(ctx.GoContext(), blobs, fee, gas, user.SetTimeoutHeight(timeoutHeight))
+	require.ErrorContains(t, err, sdkerrors.ErrTxTimeoutHeight.Error())
+	// TestConfirmationRejection exercises rejection after broadcast.
+	require.Equal(t, seqBeforeSubmission, sender.Sequence())
 
 	// Now submit the same blob transaction again
 	submitBlobResp, err := txClient.SubmitPayForBlob(ctx.GoContext(), blobs, fee, gas)
