@@ -2,12 +2,14 @@ package app_test
 
 import (
 	"bytes"
+	"encoding/hex"
 	"testing"
 	"time"
 
 	"github.com/celestiaorg/celestia-app/v12/app"
 	"github.com/celestiaorg/celestia-app/v12/app/encoding"
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/pkg/user"
 	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
 	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	square "github.com/celestiaorg/go-square/v4"
@@ -15,6 +17,8 @@ import (
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	clienttx "github.com/cosmos/cosmos-sdk/client/tx"
+	"github.com/cosmos/cosmos-sdk/crypto/hd"
+	"github.com/cosmos/cosmos-sdk/crypto/keyring"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
@@ -331,4 +335,40 @@ func TestKeyChangeAndEscrowUseInOneBlock(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, [][]byte{changeTx}, prepareResp.Txs)
 	require.Equal(t, abci.ResponseProcessProposal_ACCEPT, processTxs(t, testApp, height, blockTime, changeTx))
+}
+
+// TestChangePubKeyWithUserSigner changes the key of an account with
+// pkg/user and keeps sending from the account with the new key.
+func TestChangePubKeyWithUserSigner(t *testing.T) {
+	testApp := setupKeyRotationApp(t, appconsts.KeyRotationAppVersion)
+	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
+	kr := keyring.NewInMemory(enc.Codec)
+	oldPriv := genesisSenderKey()
+	require.NoError(t, kr.ImportPrivKeyHex("old", hex.EncodeToString(oldPriv.Key), "secp256k1"))
+	_, _, err := kr.NewMnemonic("new", keyring.English, sdk.FullFundraiserPath, keyring.DefaultBIP39Passphrase, hd.Secp256k1)
+	require.NoError(t, err)
+
+	addr := sdk.AccAddress(oldPriv.PubKey().Address())
+	acc := committedAccount(testApp, addr)
+	signer, err := user.NewSigner(kr, enc.TxConfig, testutil.ChainID, user.NewAccount("old", acc.GetAccountNumber(), acc.GetSequence()))
+	require.NoError(t, err)
+
+	msg, err := signer.NewMsgChangePubKey("old", "new")
+	require.NoError(t, err)
+	txBytes, _, err := signer.CreateTx([]sdk.Msg{msg}, user.SetGasLimitAndGasPrice(200_000, 1))
+	require.NoError(t, err)
+	resp := commitBlock(t, testApp, txBytes)
+	require.Equal(t, abci.CodeTypeOK, resp.TxResults[0].Code, resp.TxResults[0].Log)
+
+	// Sign for the account with the new key.
+	acc = committedAccount(testApp, addr)
+	require.NoError(t, signer.AddAccount(user.NewAccountWithAddress("new", addr, acc.GetAccountNumber(), acc.GetSequence())))
+	require.Equal(t, addr, signer.Account("new").Address())
+	require.Equal(t, signer.Account("new"), signer.AccountByAddress(addr))
+
+	txBytes, _, err = signer.CreateTx([]sdk.Msg{sendMsg(addr)}, user.SetGasLimitAndGasPrice(200_000, 1))
+	require.NoError(t, err)
+	resp = commitBlock(t, testApp, txBytes)
+	require.Equal(t, abci.CodeTypeOK, resp.TxResults[0].Code, resp.TxResults[0].Log)
+	require.Equal(t, acc.GetSequence()+1, committedAccount(testApp, addr).GetSequence())
 }

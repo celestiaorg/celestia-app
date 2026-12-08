@@ -17,6 +17,7 @@ import (
 	sdktypes "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 )
 
 var defaultSignMode = signing.SignMode_SIGN_MODE_DIRECT
@@ -265,17 +266,49 @@ func (s *Signer) AddAccount(acc *Account) error {
 		return fmt.Errorf("getting public key for account %s: %w", acc.name, err)
 	}
 
-	acc.address = addr
+	// An account that changed its key keeps an address its key does not derive.
+	if acc.address == nil {
+		acc.address = addr
+	}
 	acc.pubKey = pk
 	s.accounts[acc.name] = acc
 
-	addrStr, err := s.addressCodec.BytesToString(addr)
+	addrStr, err := s.addressCodec.BytesToString(acc.address)
 	if err != nil {
 		return nil
 	}
 
 	s.addressToAccountMap[addrStr] = acc.name
 	return nil
+}
+
+// NewMsgChangePubKey returns a MsgChangePubKey that replaces the public key of
+// the account accountName with that of the key newKeyName in the keyring,
+// which signs the proof of possession. Once it is committed, sign for the
+// account with NewAccountWithAddress(newKeyName, ...).
+func (s *Signer) NewMsgChangePubKey(accountName, newKeyName string) (*authtypes.MsgChangePubKey, error) {
+	acc, exists := s.accounts[accountName]
+	if !exists {
+		return nil, fmt.Errorf("account %s does not exist", accountName)
+	}
+	record, err := s.keys.Key(newKeyName)
+	if err != nil {
+		return nil, fmt.Errorf("retrieving key %s: %w", newKeyName, err)
+	}
+	pk, err := record.GetPubKey()
+	if err != nil {
+		return nil, fmt.Errorf("getting public key for key %s: %w", newKeyName, err)
+	}
+	signBytes := authtypes.ChangePubKeySignBytes(s.chainID, acc.accountNumber, acc.address, pk)
+	sig, _, err := s.keys.Sign(newKeyName, signBytes, signing.SignMode_SIGN_MODE_DIRECT)
+	if err != nil {
+		return nil, fmt.Errorf("signing proof of possession with key %s: %w", newKeyName, err)
+	}
+	addrStr, err := s.addressCodec.BytesToString(acc.address)
+	if err != nil {
+		return nil, err
+	}
+	return authtypes.NewMsgChangePubKey(addrStr, pk, sig)
 }
 
 // Keyring exposes the signers underlying keyring

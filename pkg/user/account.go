@@ -29,6 +29,15 @@ func NewAccount(keyName string, accountNumber, sequenceNumber uint64) *Account {
 	}
 }
 
+// NewAccountWithAddress returns the account at address, signed for by the key
+// keyName. Use it for an account that changed its public key with
+// MsgChangePubKey, whose address no longer derives from its key.
+func NewAccountWithAddress(keyName string, address types.AccAddress, accountNumber, sequenceNumber uint64) *Account {
+	acc := NewAccount(keyName, accountNumber, sequenceNumber)
+	acc.address = address
+	return acc
+}
+
 func (a Account) Name() string {
 	return a.name
 }
