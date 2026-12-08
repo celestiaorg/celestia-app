@@ -10,8 +10,16 @@ import (
 var _ sdk.AnteDecorator = ChangePubKeyDecorator{}
 
 // ChangePubKeyDecorator rejects MsgChangePubKey before
-// appconsts.KeyRotationAppVersion. NestedMsgDecorator rejects it inside a
-// MsgExec or MsgSubmitProposal at every version.
+// appconsts.KeyRotationAppVersion, and in a tx with other messages.
+// NestedMsgDecorator rejects it inside a MsgExec or MsgSubmitProposal at every
+// version.
+//
+// FinalizeBlock runs the ante handler of every tx in a block before any
+// message, so a key change applies from the next block on. Proposals instead
+// run the messages of a tx with a fibre escrow message right after its ante
+// handler. A key change in such a tx would apply to later txs in proposals
+// but not in FinalizeBlock, letting a proposal include txs that then pay no
+// fee. Alone in its tx, it is never run in proposals.
 type ChangePubKeyDecorator struct{}
 
 func NewChangePubKeyDecorator() ChangePubKeyDecorator {
@@ -25,6 +33,9 @@ func (ChangePubKeyDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate boo
 		}
 		if appVersion := ctx.ConsensusParams().Version.GetApp(); appVersion < appconsts.KeyRotationAppVersion {
 			return ctx, sdkerrors.ErrNotSupported.Wrapf("MsgChangePubKey is not supported before app version %d (current %d)", appconsts.KeyRotationAppVersion, appVersion)
+		}
+		if n := len(tx.GetMsgs()); n != 1 {
+			return ctx, sdkerrors.ErrInvalidRequest.Wrapf("MsgChangePubKey must be the only message in its tx, got %d messages", n)
 		}
 	}
 	return next(ctx, tx, simulate)

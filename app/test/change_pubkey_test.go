@@ -18,6 +18,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	"github.com/cosmos/cosmos-sdk/x/authz"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	"github.com/stretchr/testify/require"
 )
@@ -41,8 +42,15 @@ func setupKeyRotationApp(t *testing.T, appVersion uint64) *app.App {
 // the account at addr. priv need not be the key addr derives from.
 func signedTxWithKey(t *testing.T, testApp *app.App, priv cryptotypes.PrivKey, addr sdk.AccAddress, msgs ...sdk.Msg) []byte {
 	t.Helper()
+	return signedTxWithKeyAt(t, testApp, priv, addr, committedAccount(testApp, addr).GetSequence(), msgs...)
+}
+
+// signedTxWithKeyAt is signedTxWithKey at the given sequence.
+func signedTxWithKeyAt(t *testing.T, testApp *app.App, priv cryptotypes.PrivKey, addr sdk.AccAddress, sequence uint64, msgs ...sdk.Msg) []byte {
+	t.Helper()
 	acc := committedAccount(testApp, addr)
 	require.NotNil(t, acc)
+	require.NoError(t, acc.SetSequence(sequence))
 	txConfig := encoding.MakeConfig(app.ModuleEncodingRegisters...).TxConfig
 
 	builder := txConfig.NewTxBuilder()
@@ -103,17 +111,31 @@ func TestChangePubKey(t *testing.T) {
 			oldPriv := genesisSenderKey()
 			addr := sdk.AccAddress(oldPriv.PubKey().Address())
 
-			resp := commitBlock(t, testApp, signedTxWithKey(t, testApp, oldPriv, addr, changePubKeyMsg(t, testApp, addr, newPriv)))
+			// The change and a later tx signed by the old key both enter the
+			// mempool; the later one stays pending.
+			changeTx := signedTxWithKey(t, testApp, oldPriv, addr, changePubKeyMsg(t, testApp, addr, newPriv))
+			pendingOldTx := signedTxWithKeyAt(t, testApp, oldPriv, addr, 1, sendMsg(addr))
+			for _, txBytes := range [][]byte{changeTx, pendingOldTx} {
+				checkResp, err := testApp.CheckTx(&abci.RequestCheckTx{Type: abci.CheckTxType_New, Tx: txBytes})
+				require.NoError(t, err)
+				require.Equal(t, abci.CodeTypeOK, checkResp.Code, checkResp.Log)
+			}
+			resp := commitBlock(t, testApp, changeTx)
 			require.Equal(t, abci.CodeTypeOK, resp.TxResults[0].Code, resp.TxResults[0].Log)
 			require.True(t, newPriv.PubKey().Equals(committedAccount(testApp, addr).GetPubKey()))
 
+			// Recheck evicts the pending old-key tx.
+			checkResp, err := testApp.CheckTx(&abci.RequestCheckTx{Type: abci.CheckTxType_Recheck, Tx: pendingOldTx})
+			require.NoError(t, err)
+			require.Equal(t, sdkerrors.ErrInvalidPubKey.ABCICode(), checkResp.Code, checkResp.Log)
+
 			// The old key no longer signs for the account.
 			oldTx := signedTxWithKey(t, testApp, oldPriv, addr, sendMsg(addr))
-			checkResp, err := testApp.CheckTx(&abci.RequestCheckTx{Type: abci.CheckTxType_New, Tx: oldTx})
+			checkResp, err = testApp.CheckTx(&abci.RequestCheckTx{Type: abci.CheckTxType_New, Tx: oldTx})
 			require.NoError(t, err)
-			require.Equal(t, sdkerrors.ErrUnauthorized.ABCICode(), checkResp.Code, checkResp.Log)
+			require.Equal(t, sdkerrors.ErrInvalidPubKey.ABCICode(), checkResp.Code, checkResp.Log)
 			resp = commitBlock(t, testApp, oldTx)
-			require.Equal(t, sdkerrors.ErrUnauthorized.ABCICode(), resp.TxResults[0].Code, resp.TxResults[0].Log)
+			require.Equal(t, sdkerrors.ErrInvalidPubKey.ABCICode(), resp.TxResults[0].Code, resp.TxResults[0].Log)
 
 			// The new key does, and CheckTx reports the account, not the
 			// address of the new key, to the mempool.
@@ -149,4 +171,55 @@ func TestChangePubKeyRejectedBeforeKeyRotationAppVersion(t *testing.T) {
 	resp := commitBlock(t, testApp, txBytes)
 	require.Equal(t, sdkerrors.ErrNotSupported.ABCICode(), resp.TxResults[0].Code, resp.TxResults[0].Log)
 	require.True(t, oldPriv.PubKey().Equals(committedAccount(testApp, addr).GetPubKey()))
+}
+
+// FinalizeBlock runs every tx's ante handler before any message, so a key
+// change applies from the next block: a later tx in the same block is still
+// checked against the old key.
+func TestChangePubKeyAppliesFromNextBlock(t *testing.T) {
+	testApp := setupKeyRotationApp(t, appconsts.KeyRotationAppVersion)
+	oldPriv, newPriv := genesisSenderKey(), secp256k1.GenPrivKey()
+	addr := sdk.AccAddress(oldPriv.PubKey().Address())
+	seq := committedAccount(testApp, addr).GetSequence()
+
+	changeTx := signedTxWithKeyAt(t, testApp, oldPriv, addr, seq, changePubKeyMsg(t, testApp, addr, newPriv))
+	oldKeyTx := signedTxWithKeyAt(t, testApp, oldPriv, addr, seq+1, sendMsg(addr))
+	resp := commitBlock(t, testApp, changeTx, oldKeyTx)
+	for i, res := range resp.TxResults {
+		require.Equal(t, abci.CodeTypeOK, res.Code, "tx %d: %s", i, res.Log)
+	}
+
+	resp = commitBlock(t, testApp, signedTxWithKey(t, testApp, oldPriv, addr, sendMsg(addr)))
+	require.Equal(t, sdkerrors.ErrInvalidPubKey.ABCICode(), resp.TxResults[0].Code, resp.TxResults[0].Log)
+}
+
+// Proposals run the messages of some txs right after their ante handler, so
+// a key change must not share a tx with other messages.
+func TestChangePubKeyMustBeAlone(t *testing.T) {
+	testApp := setupKeyRotationApp(t, appconsts.KeyRotationAppVersion)
+	oldPriv := genesisSenderKey()
+	addr := sdk.AccAddress(oldPriv.PubKey().Address())
+
+	txBytes := signedTxWithKey(t, testApp, oldPriv, addr, changePubKeyMsg(t, testApp, addr, secp256k1.GenPrivKey()), sendMsg(addr))
+	checkResp, err := testApp.CheckTx(&abci.RequestCheckTx{Type: abci.CheckTxType_New, Tx: txBytes})
+	require.NoError(t, err)
+	require.Equal(t, sdkerrors.ErrInvalidRequest.ABCICode(), checkResp.Code, checkResp.Log)
+	require.Contains(t, checkResp.Log, "only message")
+}
+
+// No authz grant can be made for MsgChangePubKey; it fails as it did before
+// the message existed.
+func TestChangePubKeyGrantRejected(t *testing.T) {
+	for _, appVersion := range []uint64{appconsts.KeyRotationAppVersion - 1, appconsts.KeyRotationAppVersion} {
+		testApp := setupKeyRotationApp(t, appVersion)
+		priv := genesisSenderKey()
+		granter := sdk.AccAddress(priv.PubKey().Address())
+		grantee := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address())
+		grant, err := authz.NewMsgGrant(granter, grantee, authz.NewGenericAuthorization(sdk.MsgTypeURL(&authtypes.MsgChangePubKey{})), nil)
+		require.NoError(t, err)
+
+		resp := commitBlock(t, testApp, signedTxWithKey(t, testApp, priv, granter, grant))
+		require.Equal(t, sdkerrors.ErrInvalidType.ABCICode(), resp.TxResults[0].Code, "app version %d: %s", appVersion, resp.TxResults[0].Log)
+		require.Contains(t, resp.TxResults[0].Log, "doesn't exist")
+	}
 }

@@ -352,7 +352,7 @@ func newApp(
 		logger,
 	)
 
-	app.AuthzKeeper = authzkeeper.NewKeeper(runtime.NewKVStoreService(keys[authzkeeper.StoreKey]), encodingConfig.Codec, app.MsgServiceRouter(), app.AccountKeeper)
+	app.AuthzKeeper = authzkeeper.NewKeeper(runtime.NewKVStoreService(keys[authzkeeper.StoreKey]), encodingConfig.Codec, authzRouter{app.MsgServiceRouter()}, app.AccountKeeper)
 
 	stakingStore := runtime.NewKVStoreService(keys[stakingtypes.StoreKey])
 	app.StakingKeeper = stakingkeeper.NewKeeper(
