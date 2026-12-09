@@ -358,7 +358,10 @@ func TestRejections(t *testing.T) {
 	// A tx whose timeout is at or below the committed height can only run in a
 	// later block, where it has expired, so the node rejects it before it reaches
 	// the mempool. The RPC height can be one block ahead of the app's committed
-	// height, so use the height below it.
+	// height, so use the height below it. Wait for height 2 so that it is not 0,
+	// which means no timeout.
+	_, err := ctx.WaitForHeight(2)
+	require.NoError(t, err)
 	currentHeight, err := ctx.LatestHeight()
 	require.NoError(t, err)
 	timeoutHeight := uint64(currentHeight - 1)
