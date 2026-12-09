@@ -10,7 +10,9 @@ import (
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	consensustypes "github.com/cosmos/cosmos-sdk/x/consensus/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -85,6 +87,30 @@ func TestCortoGovernancePolicy(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// A queued proposal that changes send-enabled flags fails at execution on
+// every chain, even if it was submitted before the ante filter existed.
+func TestGovMsgHandlerRejectsSetSendEnabled(t *testing.T) {
+	msg := &banktypes.MsgSetSendEnabled{
+		Authority:   authtypes.NewModuleAddress(govtypes.ModuleName).String(),
+		SendEnabled: []*banktypes.SendEnabled{{Denom: appconsts.BondDenom, Enabled: false}},
+	}
+	proposal, err := govv1.NewMsgSubmitProposal([]sdk.Msg{msg}, nil, "", "", "title", "summary", false)
+	require.NoError(t, err)
+	nested := authz.NewMsgExec(sdk.AccAddress(make([]byte, 20)), []sdk.Msg{proposal})
+	for _, chain := range []string{appconsts.CortoChainID, appconsts.MochaChainID, appconsts.MainnetChainID} {
+		ctx := sdk.NewContext(nil, cmtproto.Header{ChainID: chain}, false, log.NewNopLogger()).
+			WithConsensusParams(cmtproto.ConsensusParams{Version: &cmtproto.VersionParams{App: appconsts.Version}}).
+			WithValue(govEndBlockKey{}, true)
+		for _, wrapped := range []sdk.Msg{msg, proposal, &nested} {
+			called := false
+			handler := govMsgHandler(func(sdk.Context, sdk.Msg) (*sdk.Result, error) { called = true; return &sdk.Result{}, nil })
+			_, err := handler(ctx, wrapped)
+			require.ErrorIs(t, err, sdkerrors.ErrUnauthorized, "chain=%s", chain)
+			require.False(t, called)
 		}
 	}
 }
