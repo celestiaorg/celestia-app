@@ -18,7 +18,6 @@ import (
 func (app *App) GovParamFilters() map[string]ante.ParamFilter {
 	return map[string]ante.ParamFilter{
 		sdk.MsgTypeURL((*banktypes.MsgUpdateParams)(nil)):      bankParamFilter,
-		sdk.MsgTypeURL((*banktypes.MsgSetSendEnabled)(nil)):    bankSendEnabledFilter,
 		sdk.MsgTypeURL((*stakingtypes.MsgUpdateParams)(nil)):   stakingParamFilter,
 		sdk.MsgTypeURL((*consensustypes.MsgUpdateParams)(nil)): consensusParamFilter,
 	}
@@ -38,15 +37,6 @@ func bankParamFilter(_ sdk.Context, msg sdk.Msg) error {
 	}
 
 	return nil
-}
-
-// bankSendEnabledFilter rejects every MsgSetSendEnabled, because send-enabled
-// flags can only change in a hardfork.
-func bankSendEnabledFilter(_ sdk.Context, msg sdk.Msg) error {
-	if _, ok := msg.(*banktypes.MsgSetSendEnabled); !ok {
-		return errors.Wrapf(sdkerrors.ErrInvalidType, "expected %T, got %T", (*banktypes.MsgSetSendEnabled)(nil), msg)
-	}
-	return errors.Wrapf(sdkerrors.ErrUnauthorized, "modification of SendEnabled is not allowed")
 }
 
 // stakingParamFilter ensures that the parameters in the MsgUpdateParams contain only valid changes.
