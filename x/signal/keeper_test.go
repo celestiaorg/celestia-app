@@ -202,6 +202,33 @@ func TestSignalVersionRejectsUnbondedValidator(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrValidatorNotBonded)
 }
 
+// TestUnbondedValidatorCanReplaceItsSignal checks that a validator that left
+// the bonded set can still replace the signal it stored while bonded, so an
+// old signal is not counted again when it rejoins the set.
+func TestUnbondedValidatorCanReplaceItsSignal(t *testing.T) {
+	k, ctx, stakingKeeper := setup(t)
+	val := testutil.ValAddrs[0]
+	_, err := k.SignalVersion(ctx, &types.MsgSignalVersion{ValidatorAddress: val.String(), Version: 2})
+	require.NoError(t, err)
+
+	// The validator leaves the bonded set.
+	delete(stakingKeeper.validators, val.String())
+	stakingKeeper.unbonded[val.String()] = struct{}{}
+
+	_, err = k.SignalVersion(ctx, &types.MsgSignalVersion{ValidatorAddress: val.String(), Version: 3})
+	require.NoError(t, err)
+
+	// It rejoins with its power: only the new signal counts.
+	delete(stakingKeeper.unbonded, val.String())
+	stakingKeeper.validators[val.String()] = 40
+	res, err := k.VersionTally(ctx, &types.QueryVersionTallyRequest{Version: 2})
+	require.NoError(t, err)
+	require.EqualValues(t, 0, res.VotingPower)
+	res, err = k.VersionTally(ctx, &types.QueryVersionTallyRequest{Version: 3})
+	require.NoError(t, err)
+	require.EqualValues(t, 40, res.VotingPower)
+}
+
 // TestTallyCostDoesNotGrowWithStaleSignals checks that signals stored for
 // validators outside the bonded set do not add to the gas of a tally.
 func TestTallyCostDoesNotGrowWithStaleSignals(t *testing.T) {

@@ -87,9 +87,11 @@ func (k Keeper) SignalVersion(ctx context.Context, req *types.MsgSignalVersion) 
 	if err != nil {
 		return nil, err
 	}
-	// Only bonded validators can signal, so the store stays bounded by the
-	// bonded set.
-	if !val.IsBonded() {
+	// Only bonded validators can add a signal, so the store holds only
+	// validators that were bonded when they signalled. A validator that left the
+	// bonded set can still replace its stored signal, so an old signal is not
+	// counted again when it rejoins.
+	if !val.IsBonded() && !sdkCtx.KVStore(k.storeKey).Has(valAddr) {
 		return nil, types.ErrValidatorNotBonded.Wrapf("validator %s", req.ValidatorAddress)
 	}
 
