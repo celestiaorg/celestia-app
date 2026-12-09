@@ -75,19 +75,28 @@ func (app App) RegisterUpgradeHandlers() {
 		func(ctx context.Context, _ upgradetypes.Plan, fromVM module.VersionMap) (module.VersionMap, error) {
 			sdkCtx := sdk.UnwrapSDKContext(ctx)
 			sdkCtx.Logger().Info("running upgrade handler", "upgrade-name", upgradeName)
-			// Guarantee the blob params store key so that
-			// BlobKeeper.GetParams needs no legacy subspace fallback.
-			blobMigrator := blobkeeper.NewMigrator(app.BlobKeeper)
-			if err := blobMigrator.EnsureParams(sdkCtx); err != nil {
-				return nil, fmt.Errorf("failed to ensure blob params: %w", err)
+			// x/signal lets a chain at app version 11 upgrade straight to 13,
+			// skipping the v12 upgrade on the v12.x branch. Run v12's steps
+			// only then: repeating the rescale after v12 would undo governance
+			// changes. x/fibre's consensus version became 2 at v12.
+			skippedV12 := fromVM[fibretypes.ModuleName] < 2
+			if skippedV12 {
+				// Guarantee the blob params store key so that
+				// BlobKeeper.GetParams needs no legacy subspace fallback.
+				blobMigrator := blobkeeper.NewMigrator(app.BlobKeeper)
+				if err := blobMigrator.EnsureParams(sdkCtx); err != nil {
+					return nil, fmt.Errorf("failed to ensure blob params: %w", err)
+				}
 			}
 			versionMap, err := app.ModuleManager.RunMigrations(ctx, app.configurator, fromVM)
 			if err != nil {
 				return nil, err
 			}
-			// After migrations, so no migration can overwrite the rescaled params.
-			if err := app.rescaleForBlockInterval(sdkCtx); err != nil {
-				return nil, fmt.Errorf("failed to rescale block-count parameters: %w", err)
+			if skippedV12 {
+				// After migrations, so no migration can overwrite the rescaled params.
+				if err := app.rescaleForBlockInterval(sdkCtx); err != nil {
+					return nil, fmt.Errorf("failed to rescale block-count parameters: %w", err)
+				}
 			}
 			return versionMap, nil
 		},
@@ -123,7 +132,7 @@ func (app App) rescaleForBlockInterval(ctx sdk.Context) error {
 		return err
 	}
 	stakingParams.HistoricalEntries = appconsts.HistoricalEntries
-	if ctx.ChainID() == appconsts.CortoChainID && appconsts.Version == 12 {
+	if appconsts.CortoV12Active(ctx.ChainID(), appconsts.Version) {
 		stakingParams.UnbondingTime = appconsts.CortoUnbondingTime
 	}
 	if err := app.StakingKeeper.SetParams(ctx, stakingParams); err != nil {

@@ -8,10 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestVersion checks that main is app version 12. v11 is released from the
-// v11.x branch, so main's consensus-breaking changes ship in v12.
+// TestVersion checks that main is app version 13. v12 is released from the
+// v12.x branch, so main's consensus-breaking changes ship in v13.
 func TestVersion(t *testing.T) {
-	require.Equal(t, uint64(12), Version)
+	require.Equal(t, uint64(13), Version)
 }
 
 // TestMaxExpectedTimePerBlock fails if MaxExpectedTimePerBlock is not 5x the

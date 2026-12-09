@@ -51,7 +51,7 @@ func TestInitCortoV12Genesis(t *testing.T) {
 			enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
 			require.NoError(t, enc.Codec.UnmarshalJSON(modules[stakingtypes.ModuleName], &staking))
 			require.Equal(t, appconsts.GetUnbondingTime(chain, 12), staking.Params.UnbondingTime)
-			require.Equal(t, uint64(12), genesis.Consensus.Params.Version.App)
+			require.Equal(t, uint64(13), genesis.Consensus.Params.Version.App)
 			evidence := genesis.Consensus.Params.Evidence
 			if chain == appconsts.CortoChainID {
 				require.Equal(t, appconsts.CortoMaxAgeDuration, evidence.MaxAgeDuration)
