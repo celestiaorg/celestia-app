@@ -165,6 +165,32 @@ func (suite *KeeperTestSuite) TestMigrateEscrowsAcrossBatches() {
 	}
 }
 
+func (suite *KeeperTestSuite) TestMigrateEscrowsEmitsNoEvents() {
+	refundCount := 0
+	suite.bankKeeper.(*MockBankKeeper).SendCoinsFromModuleToAccountFn = func(ctx context.Context, _ string, _ sdk.AccAddress, _ sdk.Coins) error {
+		// The real bank keeper emits events for every send.
+		sdk.UnwrapSDKContext(ctx).EventManager().EmitEvent(sdk.NewEvent("transfer"))
+		refundCount++
+		return nil
+	}
+	const legacyEscrowCount = 10
+	for n := range uint64(legacyEscrowCount) {
+		addr := make([]byte, 20)
+		binary.BigEndian.PutUint64(addr, n)
+		suite.keeper.SetEscrowAccount(suite.ctx, types.EscrowAccount{
+			Signer:           sdk.AccAddress(addr).String(),
+			Balance:          sdk.NewInt64Coin("stake", 20),
+			AvailableBalance: sdk.NewInt64Coin("stake", 20),
+		})
+	}
+
+	ctx := suite.ctx.WithEventManager(sdk.NewEventManager())
+	suite.Require().NoError(keeper.NewMigrator(*suite.keeper).Migrate1to2(ctx))
+
+	suite.Equal(legacyEscrowCount, refundCount)
+	suite.Empty(ctx.EventManager().Events(), "the migration must not add events to the upgrade block")
+}
+
 func (suite *KeeperTestSuite) TestMigrateEscrowsUppercaseOnly() {
 	lower := sdk.AccAddress(bytes.Repeat([]byte{1}, 20)).String()
 	upper := strings.ToUpper(lower)
