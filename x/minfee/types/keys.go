@@ -9,4 +9,8 @@ const (
 
 	// ParamsKey defines the key used for storing module parameters
 	ParamsKey = "params"
+
+	// ClassicalAccountCutoffKey stores the first account number that the
+	// app's ClassicalAccountCreationDecorator applies to.
+	ClassicalAccountCutoffKey = "classical_account_cutoff"
 )

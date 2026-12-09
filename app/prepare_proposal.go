@@ -48,6 +48,11 @@ func (app *App) PrepareProposalHandler(ctx sdk.Context, req *abci.RequestPrepare
 	if err := app.FibreKeeper.BeginBlocker(ctx); err != nil {
 		return nil, fmt.Errorf("failed to run fibre begin blocker on proposal branch: %w", err)
 	}
+	// Record the classical account cutoff on the branch as PreBlocker will in
+	// FinalizeBlock, so txs here see the same cutoff.
+	if err := app.recordClassicalAccountCutoff(ctx); err != nil {
+		return nil, fmt.Errorf("failed to record classical account cutoff on proposal branch: %w", err)
+	}
 
 	txs := fsb.Fill(ctx, req.Txs, req.MaxTxBytes)
 

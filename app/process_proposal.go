@@ -64,6 +64,12 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 		logInvalidPropBlockError(app.Logger(), blockHeader, "failed to run fibre begin blocker on proposal branch", err)
 		return reject(), nil
 	}
+	// Record the classical account cutoff on the branch as PreBlocker will in
+	// FinalizeBlock, so txs here see the same cutoff.
+	if err := app.recordClassicalAccountCutoff(ctx); err != nil {
+		logInvalidPropBlockError(app.Logger(), blockHeader, "failed to record classical account cutoff on proposal branch", err)
+		return reject(), nil
+	}
 
 	var (
 		msgCounts       blockMsgCounts

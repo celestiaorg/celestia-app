@@ -608,6 +608,7 @@ func newApp(
 	app.SetPreBlocker(app.PreBlocker)
 	app.SetBeginBlocker(app.BeginBlocker)
 	app.SetEndBlocker(app.EndBlocker)
+	app.SetPrepareCheckStater(app.PrepareCheckStater)
 	app.SetPrepareProposal(app.PrepareProposalHandler)
 	app.SetProcessProposal(app.ProcessProposalHandler)
 
@@ -672,6 +673,9 @@ func (app *App) PreBlocker(ctx sdk.Context, req *abci.RequestFinalizeBlock) (*sd
 	app.IsmKeeper.PreverifyProofs(ctx, zkProofMsgs(app.encodingConfig.TxConfig.TxDecoder(), req.Txs))
 	res, err := app.ModuleManager.PreBlock(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := app.recordClassicalAccountCutoff(ctx); err != nil {
 		return nil, err
 	}
 	if err := app.applyStateFixes(ctx, req); err != nil {
