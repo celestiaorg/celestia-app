@@ -191,3 +191,47 @@ func (mockBlobKeeper) GetParams(sdk.Context) blob.Params {
 		GovMaxSquareSize: testGovMaxSquareSize,
 	}
 }
+
+// TestMaxBlobGas checks that MaxBlobGas returns the largest blob gas of the
+// MsgPayForBlobs in a tx, including ones nested in MsgExec.
+func TestMaxBlobGas(t *testing.T) {
+	newPFB := func(shares int) *blob.MsgPayForBlobs {
+		return &blob.MsgPayForBlobs{
+			BlobSizes:     []uint32{uint32(share.AvailableBytesFromSparseShares(shares))},
+			ShareVersions: []uint32{uint32(share.ShareVersionZero)},
+		}
+	}
+	gasOfShares := func(shares uint64) uint64 {
+		return shares * share.ShareSize * uint64(appconsts.GasPerBlobByte)
+	}
+	small, large := newPFB(1), newPFB(3)
+	execWithLarge := authz.NewMsgExec(sdk.AccAddress{}, []sdk.Msg{large})
+	nestedExecWithLarge := authz.NewMsgExec(sdk.AccAddress{}, []sdk.Msg{&execWithLarge})
+	shortShareVersions := &blob.MsgPayForBlobs{BlobSizes: []uint32{1}}
+
+	testCases := []struct {
+		name    string
+		msgs    []sdk.Msg
+		want    uint64
+		wantErr bool
+	}{
+		{name: "no msgs", msgs: nil, want: 0},
+		{name: "no pfb", msgs: []sdk.Msg{&authz.MsgRevoke{}}, want: 0},
+		{name: "one pfb", msgs: []sdk.Msg{small}, want: gasOfShares(1)},
+		{name: "largest of two pfbs", msgs: []sdk.Msg{small, large}, want: gasOfShares(3)},
+		{name: "pfb in MsgExec", msgs: []sdk.Msg{small, &execWithLarge}, want: gasOfShares(3)},
+		{name: "pfb in nested MsgExec", msgs: []sdk.Msg{&nestedExecWithLarge}, want: gasOfShares(3)},
+		{name: "fewer share versions than blob sizes", msgs: []sdk.Msg{shortShareVersions}, wantErr: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ante.MaxBlobGas(tc.msgs)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
