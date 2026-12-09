@@ -11,7 +11,7 @@ The module manages escrow balances, delayed withdrawals, payment deduction, proc
 1. The escrow owner funds an escrow account with `MsgDepositToEscrow`.
 2. The escrow owner creates a signed `PaymentPromise` off-chain. The promise names the chain, validator-set height, namespace, blob size, blob version, commitment, creation timestamp, escrow-owner secp256k1 public key, and secp256k1 signature.
 3. A validator or Fibre server performs stateless validation locally and can call `Query/ValidatePaymentPromise` for stateful validation. The query checks freshness, expiry, height window, replay status, escrow existence, and total escrow balance. With the default local promise cache enabled, it also verifies the owner signature and reserves a local budget; see [Queries](#queries).
-4. A normal settlement submits `MsgPayForFibre` containing exactly one payment promise and validator signatures. The ante handler verifies validator signatures in CheckTx and ProcessProposal. The message server validates the promise, deducts the payment from escrow, records the promise hash as processed, and emits `EventPayForFibre`.
+4. A normal settlement submits `MsgPayForFibre` containing exactly one payment promise and validator signatures. The ante handler verifies validator signatures in CheckTx and ProcessProposal. In PrepareProposal, ProcessProposal and FinalizeBlock the ante handler then validates the promise, deducts the payment from escrow, records the promise hash as processed, and emits `EventPayForFibre`. The message handler does nothing.
 5. A timeout settlement submits `MsgPaymentPromiseTimeout` after `creation_timestamp + payment_promise_timeout`. The message server validates the promise and state, skips normal expiry and height-window checks, deducts the same payment amount from escrow (or the remaining escrow balance if it is lower), records the promise hash as processed, and emits `EventPaymentPromiseTimeout`.
 6. At the beginning of each block, the module advances the promise freshness floor, processes available withdrawals, and prunes processed payments outside the retention window.
 
@@ -23,7 +23,7 @@ sequenceDiagram
     participant FS as Fibre server / validator
     participant Q as x/fibre query service
     participant A as App proposal path
-    participant M as x/fibre msg server
+    participant M as x/fibre module
     participant P as Timeout processor
 
     C->>M: MsgDepositToEscrow(amount)
@@ -42,7 +42,7 @@ sequenceDiagram
     C->>A: Tx containing one MsgPayForFibre
     A->>A: Verify signatures and settlement on proposal state
     A->>A: Append PFF tx and synthesize Fibre system blob
-    A->>M: Execute MsgPayForFibre
+    A->>M: Settle MsgPayForFibre in the ante handler
     M->>M: Validate promise and state
     M->>M: Deduct escrow and record processed payment
     M-->>C: EventPayForFibre
@@ -53,14 +53,14 @@ sequenceDiagram
     Note over M,A: Timeout settlement does not synthesize a Fibre system blob
 ```
 
-`ValidatePaymentPromise` checks chain state and, with the default local promise cache enabled, verifies and reserves the promise locally. The cache is used only by the query, never by consensus execution. The Fibre server and `MsgPayForFibre` handler also validate the escrow-owner signature.
+`ValidatePaymentPromise` checks chain state and, with the default local promise cache enabled, verifies and reserves the promise locally. The cache is used only by the query, never by consensus execution. The Fibre server and `MsgPayForFibre` settlement also validate the escrow-owner signature.
 
 ### Withdrawal Processing
 
 ```mermaid
 sequenceDiagram
     participant C as Escrow owner
-    participant M as x/fibre msg server
+    participant M as x/fibre module
     participant B as BeginBlocker
     participant Bank as Bank keeper
 
@@ -198,7 +198,7 @@ The internal `Hash` method requires a non-empty signature before computing this 
 
 The SDK `PaymentPromise.ValidateBasic` checks that `chain_id` is non-empty, `namespace` is exactly 29 bytes and valid for blob use, `blob_size` is positive, `commitment` is exactly 32 bytes, `blob_version` is `0`, `height` is positive, `creation_timestamp` is nonzero, `signer_public_key.key` is exactly 33 bytes, and `signature` is non-empty.
 
-The message handlers also convert the protobuf value to `fibre.PaymentPromise` and call the internal `Validate` method. Internal validation requires a non-nil 33-byte secp256k1 signer key, non-empty chain ID no longer than 20 bytes, positive upload size, nonzero creation timestamp, a 64-byte compact secp256k1 signature, positive height, and a valid signature over the canonical sign bytes.
+`MsgPayForFibre` settlement and the `MsgPaymentPromiseTimeout` handler also convert the protobuf value to `fibre.PaymentPromise` and call the internal `Validate` method. Internal validation requires a non-nil 33-byte secp256k1 signer key, non-empty chain ID no longer than 20 bytes, positive upload size, nonzero creation timestamp, a 64-byte compact secp256k1 signature, positive height, and a valid signature over the canonical sign bytes.
 
 ### Stateful Validation
 
@@ -254,9 +254,9 @@ message MsgPayForFibre {
 }
 ```
 
-`ValidateBasic` requires a valid transaction signer, a valid payment promise by `PaymentPromise.ValidateBasic`, and at least one validator signature. The handler converts the promise to the internal Fibre type, verifies the internal stateless validation and escrow-owner secp256k1 signature, runs normal stateful validation, hashes the promise, derives the escrow signer from `payment_promise.signer_public_key`, deducts the calculated payment amount from escrow, stores the processed payment, and emits `EventPayForFibre`.
+`ValidateBasic` requires a valid transaction signer, a valid payment promise by `PaymentPromise.ValidateBasic`, and at least one validator signature. Settlement (`Keeper.SettlePayForFibre`, called by the ante handler) converts the promise to the internal Fibre type, verifies the internal stateless validation and escrow-owner secp256k1 signature, runs normal stateful validation, hashes the promise, derives the escrow signer from `payment_promise.signer_public_key`, deducts the calculated payment amount from escrow, stores the processed payment, and emits `EventPayForFibre`.
 
-Validator-signature verification runs in the ante handler in CheckTx and ProcessProposal, with a cache keyed by the payment promise and validator signatures, excluding the transaction submitter. CheckTx and recheck also run read-only stateful promise validation to keep unsettleable PFFs out of the mempool; proposal execution remains the authoritative settlement check. It is skipped during simulation and FinalizeBlock; the message server does not repeat it. Deterministic signature gas is charged separately. See [`x/fibre/ante/ante.go`](../../x/fibre/ante/ante.go).
+Validator-signature verification runs in the ante handler in CheckTx and ProcessProposal, with a cache keyed by the payment promise and validator signatures, excluding the transaction submitter. CheckTx and recheck also run read-only stateful promise validation to keep unsettleable PFFs out of the mempool. In every other mode the ante handler settles the promise as its last step, after every other check has passed. Settlement runs in the ante handler because FinalizeBlock runs the ante handlers of all transactions before any message, and PrepareProposal and ProcessProposal run only ante handlers: a promise that settles in a proposal therefore settles in FinalizeBlock, whatever the messages of earlier transactions do. A deposit, timeout or withdrawal request in the same block takes effect after the settlement. After settling, the transaction must have `PayForFibreMsgPhaseGas = 1,000` gas left for the message phase. Validator-signature verification is skipped during simulation and FinalizeBlock. Deterministic signature gas is charged separately. See [`x/fibre/ante/ante.go`](../../x/fibre/ante/ante.go).
 
 Signatures are positional in the historical validator set. A slice longer than that set is rejected, including trailing empty entries. Empty entries are skipped. Verification stops once verified signatures reach `floor(2 * total_voting_power / 3)`, so later entries within the allowed slice length are not necessarily checked. Exactly two thirds can pass; there is no separate validator-count threshold. `EventPayForFibre.validator_count` is the submitted slice length, including empty entries. See [`validateValidatorSignatures`](../../x/fibre/keeper/msg_server.go) and [`SignatureSet`](../../fibre/validator/signature_set.go).
 

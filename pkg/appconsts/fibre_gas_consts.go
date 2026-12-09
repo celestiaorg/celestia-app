@@ -25,6 +25,12 @@ const (
 	// 828 for state reads + crypto.
 	PFFibreGasPerValidatorSignature uint64 = 1_000
 
+	// PayForFibreMsgPhaseGas is the gas the message phase of a MsgPayForFibre
+	// tx uses in FinalizeBlock. The message handler does nothing, so this is
+	// the one store lookup (HasCost) of the circuit breaker check that the
+	// message router runs before every handler.
+	PayForFibreMsgPhaseGas uint64 = 1_000
+
 	// MaxFibreValidatorSignatures is a stateless ceiling on a MsgPayForFibre's
 	// signatures; keep it >= MaxValidators (the keeper enforces the exact bound).
 	MaxFibreValidatorSignatures = 1_000

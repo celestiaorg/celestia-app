@@ -20,6 +20,7 @@ import (
 type FibreKeeper interface {
 	fibreante.FibreKeeper
 	fibreante.FibrePromiseKeeper
+	fibreante.FibreSettlementKeeper
 }
 
 func NewAnteHandler(
@@ -119,6 +120,10 @@ func NewAnteHandler(
 		ante.NewIncrementSequenceDecorator(accountKeeper),
 		// Ensure that the tx is not an IBC packet or update message that has already been processed.
 		ibcante.NewRedundantRelayDecorator(channelKeeper),
+		// Charge the escrow account for a MsgPayForFibre, except in CheckTx and recheck.
+		// Contract: must be the last decorator, see FibreSettlementDecorator.
+		// Side effect: debits the escrow account and records the promise as processed.
+		fibreante.NewFibreSettlementDecorator(fibreKeeper),
 	)
 }
 

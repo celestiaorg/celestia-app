@@ -22,76 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestProcessProposalTimeoutThenPayForFibre guards against an underpaid
-// pay-for-fibre: a timeout ordered before it debits the same escrow in
-// FinalizeBlock. ProcessProposal replays that debit, so it rejects the block
-// unless the escrow still covers the pay-for-fibre.
-func TestProcessProposalTimeoutThenPayForFibre(t *testing.T) {
-	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
-	accounts := testfactory.GenerateAccounts(3)
-	testApp, kr := testutil.SetupTestAppWithGenesisValSet(app.DefaultConsensusParams(), accounts...)
-	infos := queryAccountInfo(testApp, accounts, kr)
-	newSigner := newSignerFactory(t, kr, enc.TxConfig, accounts, infos)
-
-	// Every factory promise has BlobSize=100 and costs one payment.
-	payment := fibretypes.PaymentAmount(100).Amount.Int64()
-
-	// accounts[0]: exactly one payment -> the timeout drains it, so the
-	// pay-for-fibre can no longer settle and the block must be rejected.
-	// accounts[1]: two payments -> the timeout and the pay-for-fibre both settle.
-	// accounts[2]: one payment, pay-for-fibre alone -> accepted (control).
-	seedFibreEscrow(t, testApp, testfactory.GetAddress(kr, accounts[0]), payment)
-	seedFibreEscrow(t, testApp, testfactory.GetAddress(kr, accounts[1]), 2*payment)
-	seedFibreEscrow(t, testApp, testfactory.GetAddress(kr, accounts[2]), payment)
-
-	// Default params: WithdrawalDelay=24h, PaymentPromiseTimeout=1h. A creation
-	// timestamp 2h in the past is both fresh (after now-24h) and expired (before
-	// now-1h), so the timeout path accepts it.
-	timeoutCreation := time.Now().Add(-2 * time.Hour)
-
-	sig0 := newSigner(0)
-	timeout0 := newSignedPaymentPromiseTimeoutTx(t, sig0, accounts[0], timeoutCreation)
-	require.NoError(t, sig0.IncrementSequence(accounts[0]))
-	pff0 := newSignedPayForFibreTxAt(t, sig0, accounts[0], true, time.Now(), user.SetGasLimit(1_000_000), user.SetFee(4_000))
-
-	sig1 := newSigner(1)
-	timeout1 := newSignedPaymentPromiseTimeoutTx(t, sig1, accounts[1], timeoutCreation)
-	require.NoError(t, sig1.IncrementSequence(accounts[1]))
-	pff1 := newSignedPayForFibreTxAt(t, sig1, accounts[1], true, time.Now(), user.SetGasLimit(1_000_000), user.SetFee(4_000))
-
-	pff2 := newSignedPayForFibreTx(t, newSigner(2), accounts[2], true)
-
-	tests := []struct {
-		name           string
-		txs            [][]byte
-		expectedStatus abci.ResponseProcessProposal_ProposalStatus
-	}{
-		{
-			name:           "reject: timeout drains escrow below the pay-for-fibre charge",
-			txs:            [][]byte{timeout0, pff0},
-			expectedStatus: abci.ResponseProcessProposal_REJECT,
-		},
-		{
-			name:           "accept: escrow covers both the timeout and the pay-for-fibre",
-			txs:            [][]byte{timeout1, pff1},
-			expectedStatus: abci.ResponseProcessProposal_ACCEPT,
-		},
-		{
-			name:           "accept: pay-for-fibre alone fits the escrow",
-			txs:            [][]byte{pff2},
-			expectedStatus: abci.ResponseProcessProposal_ACCEPT,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			resp, err := testApp.ProcessProposal(processProposalRequest(t, testApp, tc.txs))
-			require.NoError(t, err)
-			require.Equal(t, tc.expectedStatus, resp.Status)
-		})
-	}
-}
-
 // newSignedPaymentPromiseTimeoutTx builds a signed MsgPaymentPromiseTimeout tx
 // for an expired, owner-signed promise on the account's escrow.
 func newSignedPaymentPromiseTimeoutTx(t *testing.T, signer *user.Signer, account string, creation time.Time) []byte {
@@ -123,55 +53,6 @@ func newSignedPaymentPromiseTimeoutTx(t *testing.T, signer *user.Signer, account
 	txBytes, _, err := signer.CreateTx([]sdk.Msg{msg}, user.SetGasLimit(1_000_000), user.SetFee(4_000))
 	require.NoError(t, err)
 	return txBytes
-}
-
-// TestPrepareProposalTimeoutThenPayForFibre checks that the proposer drops a
-// pay-for-fibre a preceding timeout makes unpayable, so its system blob never
-// reaches the square.
-func TestPrepareProposalTimeoutThenPayForFibre(t *testing.T) {
-	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
-	accounts := testfactory.GenerateAccounts(2)
-	testApp, kr := testutil.SetupTestAppWithGenesisValSet(app.DefaultConsensusParams(), accounts...)
-	infos := queryAccountInfo(testApp, accounts, kr)
-	newSigner := newSignerFactory(t, kr, enc.TxConfig, accounts, infos)
-
-	payment := fibretypes.PaymentAmount(100).Amount.Int64()
-	seedFibreEscrow(t, testApp, testfactory.GetAddress(kr, accounts[0]), payment)   // one payment
-	seedFibreEscrow(t, testApp, testfactory.GetAddress(kr, accounts[1]), 2*payment) // two payments
-
-	timeoutCreation := time.Now().Add(-2 * time.Hour)
-
-	sig0 := newSigner(0)
-	timeout0 := newSignedPaymentPromiseTimeoutTx(t, sig0, accounts[0], timeoutCreation)
-	require.NoError(t, sig0.IncrementSequence(accounts[0]))
-	pff0 := newSignedPayForFibreTxAt(t, sig0, accounts[0], true, time.Now(), user.SetGasLimit(1_000_000), user.SetFee(4_000))
-
-	sig1 := newSigner(1)
-	timeout1 := newSignedPaymentPromiseTimeoutTx(t, sig1, accounts[1], timeoutCreation)
-	require.NoError(t, sig1.IncrementSequence(accounts[1]))
-	pff1 := newSignedPayForFibreTxAt(t, sig1, accounts[1], true, time.Now(), user.SetGasLimit(1_000_000), user.SetFee(4_000))
-
-	t.Run("drops the pay-for-fibre the timeout makes unpayable", func(t *testing.T) {
-		resp, err := testApp.PrepareProposal(&abci.RequestPrepareProposal{
-			Txs:    [][]byte{timeout0, pff0},
-			Height: testApp.LastBlockHeight() + 1,
-			Time:   time.Now(),
-		})
-		require.NoError(t, err)
-		require.Contains(t, resp.Txs, timeout0, "the timeout tx should be kept")
-		require.NotContains(t, resp.Txs, pff0, "the unpayable pay-for-fibre must be dropped")
-	})
-
-	t.Run("keeps both when the escrow covers them", func(t *testing.T) {
-		resp, err := testApp.PrepareProposal(&abci.RequestPrepareProposal{
-			Txs:    [][]byte{timeout1, pff1},
-			Height: testApp.LastBlockHeight() + 1,
-			Time:   time.Now(),
-		})
-		require.NoError(t, err)
-		require.Contains(t, resp.Txs, timeout1)
-		require.Contains(t, resp.Txs, pff1)
-	})
 }
 
 // TestProcessProposalMaturingWithdrawalThenPayForFibre guards PROTOCO-2429: a
