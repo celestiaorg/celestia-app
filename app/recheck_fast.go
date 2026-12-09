@@ -220,7 +220,9 @@ func (f *fastRecheck) recheck(tx []byte) (*abci.ResponseCheckTx, bool) {
 // replay applies rec's writes to ctx's state if the full ante would read the
 // same values, and returns the response that pass would give.
 func (f *fastRecheck) replay(ctx sdk.Context, rec *fastRecord) (*abci.ResponseCheckTx, bool) {
-	if rec.timeoutHeight > 0 && uint64(ctx.BlockHeight()) > rec.timeoutHeight {
+	// CheckTx runs at the committed height, so the SDK rejects a tx whose
+	// timeout equals it. Leave that and later heights to the full ante.
+	if rec.timeoutHeight > 0 && uint64(ctx.BlockHeight()) >= rec.timeoutHeight {
 		return nil, false
 	}
 	ms := ctx.MultiStore()

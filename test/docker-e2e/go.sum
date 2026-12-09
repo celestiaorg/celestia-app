@@ -165,8 +165,8 @@ github.com/celestiaorg/celestia-core v0.43.0 h1:gICahC5TwvONopC2XtZa+y6hnsHL9fW+
 github.com/celestiaorg/celestia-core v0.43.0/go.mod h1:9sUE0FlFAk2b7PGhDqx+I9UrdxAPmOQRkyDbFCIRWFU=
 github.com/celestiaorg/cosmos-db v1.1.3-celestia.1 h1:XjoepEwTROcy2J7q6Oe9vjaRLpgFP4PYrQDKiCYFJpY=
 github.com/celestiaorg/cosmos-db v1.1.3-celestia.1/go.mod h1:kN+wGsnwUJZYn8Sy5Q2O0vCYA99MJllkKASbs6Unb9U=
-github.com/celestiaorg/cosmos-sdk v0.53.9 h1:awBk+39QCQbsy5b52m3QDtYTK9VRXdhUQH4A7Vusvfg=
-github.com/celestiaorg/cosmos-sdk v0.53.9/go.mod h1:lVY5Bqm0fKKdbZSVONZ9Lvj7s7/6DXcHrbvrnJGSz/4=
+github.com/celestiaorg/cosmos-sdk v0.53.10 h1:T3dkGv9ky//aYPuw+HZ9FWArYes/hg23Z4MMJXr+qIM=
+github.com/celestiaorg/cosmos-sdk v0.53.10/go.mod h1:lVY5Bqm0fKKdbZSVONZ9Lvj7s7/6DXcHrbvrnJGSz/4=
 github.com/celestiaorg/cosmos-sdk/api v0.7.9 h1:BtGOGyul/3e37nQ4vlmudIAQMvm80ZpsiCpkwdo2QHw=
 github.com/celestiaorg/cosmos-sdk/api v0.7.9/go.mod h1:b4dz6uqnyB2WcB3Eoy1vGGVRruSbNbskUpxohqepSWY=
 github.com/celestiaorg/cosmos-sdk/log v1.3.0 h1:DfckA2UihWckeKHBQU3UXkF2G/qEmsPxd3LtGYB9HeM=
