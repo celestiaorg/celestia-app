@@ -67,6 +67,34 @@ func (d MinGasPFBDecorator) validatePFBHasEnoughGas(msgs []sdk.Msg, gasPerByte u
 	return nil
 }
 
+// MaxBlobGas returns the largest gas that any MsgPayForBlobs in msgs needs to
+// pay for its blobs. That is the gas MinGasPFBDecorator requires to be left
+// when it runs. Like the decorator, it also looks inside authz MsgExec. It
+// returns 0 if msgs has no MsgPayForBlobs.
+func MaxBlobGas(msgs []sdk.Msg) (uint64, error) {
+	var maxBlobGas uint64
+	for _, m := range msgs {
+		if execMsg, ok := m.(*authz.MsgExec); ok {
+			nestedMsgs, err := execMsg.GetMessages()
+			if err != nil {
+				return 0, err
+			}
+			nestedBlobGas, err := MaxBlobGas(nestedMsgs)
+			if err != nil {
+				return 0, err
+			}
+			maxBlobGas = max(maxBlobGas, nestedBlobGas)
+		}
+		if pfb, ok := m.(*types.MsgPayForBlobs); ok {
+			if err := types.ValidateShareVersionsCoverBlobSizes(pfb); err != nil {
+				return 0, err
+			}
+			maxBlobGas = max(maxBlobGas, pfb.Gas(appconsts.GasPerBlobByte))
+		}
+	}
+	return maxBlobGas, nil
+}
+
 // validateEnoughGas returns an error if the gas needed to pay for the blobs is
 // greater than the txGas.
 func validateEnoughGas(msg *types.MsgPayForBlobs, gasPerByte uint32, txGas uint64) error {
