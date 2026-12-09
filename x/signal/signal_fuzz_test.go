@@ -107,6 +107,20 @@ func (m *fuzzStakingKeeper) IterateValidators(_ context.Context, cb func(int64, 
 	return nil
 }
 
+// IterateLastValidatorPowers visits bonded validators in address order, as
+// staking does. The fuzz addresses are created in increasing byte order.
+func (m *fuzzStakingKeeper) IterateLastValidatorPowers(_ context.Context, cb func(sdk.ValAddress, int64) bool) error {
+	for i, a := range m.addrs {
+		if !m.exists[i] || !m.bonded[i] {
+			continue
+		}
+		if cb(a, m.power[i]) {
+			break
+		}
+	}
+	return nil
+}
+
 // FuzzSignalTryUpgrade drives a fuzz-chosen sequence of SignalVersion,
 // TryUpgrade, validator power/bonding/removal changes, upgrade activation and
 // VersionTally queries. Each message runs on a cache context kept only on
@@ -209,8 +223,8 @@ func fuzzSignalTryUpgrade(t *testing.T, script []byte) {
 			msg := &types.MsgSignalVersion{ValidatorAddress: addr.String(), Version: version}
 			require.NoError(t, msg.ValidateBasic())
 			err := deliver(func(c sdk.Context) error { _, err := k.SignalVersion(c, msg); return err })
-			exists := vi < n && staking.exists[vi]
-			wantOK := pendingUpgrade == nil && version >= appVersion && exists
+			bonded := vi < n && staking.exists[vi] && staking.bonded[vi]
+			wantOK := pendingUpgrade == nil && version >= appVersion && bonded
 			require.Equal(t, wantOK, err == nil, "SignalVersion(%d) at app version %d: %v", version, appVersion, err)
 			if err == nil {
 				signals[addr.String()] = version
