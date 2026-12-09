@@ -223,8 +223,10 @@ func fuzzSignalTryUpgrade(t *testing.T, script []byte) {
 			msg := &types.MsgSignalVersion{ValidatorAddress: addr.String(), Version: version}
 			require.NoError(t, msg.ValidateBasic())
 			err := deliver(func(c sdk.Context) error { _, err := k.SignalVersion(c, msg); return err })
-			bonded := vi < n && staking.exists[vi] && staking.bonded[vi]
-			wantOK := pendingUpgrade == nil && version >= appVersion && bonded
+			exists := vi < n && staking.exists[vi]
+			_, hasSignal := signals[addr.String()]
+			canSignal := exists && (staking.bonded[vi] || hasSignal)
+			wantOK := pendingUpgrade == nil && version >= appVersion && canSignal
 			require.Equal(t, wantOK, err == nil, "SignalVersion(%d) at app version %d: %v", version, appVersion, err)
 			if err == nil {
 				signals[addr.String()] = version
