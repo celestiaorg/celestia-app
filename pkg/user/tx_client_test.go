@@ -352,23 +352,22 @@ func TestRejections(t *testing.T) {
 	fee := user.SetFee(1e6)
 	gas := user.SetGasLimit(1e6)
 
-	// Submit a blob tx with user set ttl. After the ttl expires, the tx will be rejected.
+	// A tx whose timeout is at or below the committed height can only run in a
+	// later block, where it has expired, so the node rejects it before it reaches
+	// the mempool. The RPC height can be one block ahead of the app's committed
+	// height, so use the height below it. Wait for height 2 so that it is not 0,
+	// which means no timeout.
+	_, err := ctx.WaitForHeight(2)
+	require.NoError(t, err)
 	currentHeight, err := ctx.LatestHeight()
 	require.NoError(t, err)
-	timeoutHeight := uint64(currentHeight) // Set timeout to current height (should expire immediately)
+	timeoutHeight := uint64(currentHeight - 1)
 	sender := txClient.Signer().Account(txClient.DefaultAccountName())
 	seqBeforeSubmission := sender.Sequence()
 	blobs := blobfactory.ManyRandBlobs(random.New(), 2, 2)
-	resp, err := txClient.BroadcastPayForBlob(ctx.GoContext(), blobs, fee, gas, user.SetTimeoutHeight(timeoutHeight))
-	require.NoError(t, err)
-
-	require.NoError(t, ctx.WaitForBlocks(1)) // Skip one block to allow the tx to be rejected
-
-	_, err = txClient.ConfirmTx(ctx.GoContext(), resp.TxHash)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "was rejected by the node with execution code: 30 and log:")
-	seqAfterRejection := sender.Sequence()
-	require.Equal(t, seqBeforeSubmission, seqAfterRejection)
+	_, err = txClient.BroadcastPayForBlob(ctx.GoContext(), blobs, fee, gas, user.SetTimeoutHeight(timeoutHeight))
+	require.ErrorContains(t, err, sdkerrors.ErrTxTimeoutHeight.Error())
+	require.Equal(t, seqBeforeSubmission, sender.Sequence())
 
 	// Now submit the same blob transaction again
 	submitBlobResp, err := txClient.SubmitPayForBlob(ctx.GoContext(), blobs, fee, gas)
@@ -377,9 +376,6 @@ func TestRejections(t *testing.T) {
 	// Sequence should have increased
 	seqAfterConfirmation := sender.Sequence()
 	require.Equal(t, seqBeforeSubmission+1, seqAfterConfirmation)
-	// Was removed from the tx tracker
-	_, _, _, exists := txClient.GetTxFromTxTracker(resp.TxHash)
-	require.False(t, exists)
 }
 
 func TestEvictions(t *testing.T) {
