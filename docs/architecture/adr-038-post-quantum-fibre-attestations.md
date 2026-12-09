@@ -6,6 +6,7 @@
 - 2026-12-09: Promises travel as mempool transactions; attestations are a protocol message instead of vote extensions
 - 2026-12-09: After two adversarial reviews: per-validator attestation sequence, canonical encodings, stake counted at the promise height
 - 2026-12-09: Attestations list promise hashes; a promise goes on chain once, when it is certified. Promise numbers and bitmaps move to a later optimisation. Old-style PFFs are switched off at the upgrade, with no dual-run window
+- 2026-12-09: Removed the per-validator quota on table entries, which a client could fill to block honest promises
 
 ## Status
 
@@ -101,19 +102,21 @@ Validator upload receipts stay, as an off-chain courtesy for fast client feedbac
 
 - **Contents.** The validator's address, its attestation sequence, and a sorted list of 32-byte promise hashes.
 - **Sequence.** The chain keeps a counter per validator. An attestation is valid only if it carries the next value, and the counter advances when it is included. An attestation therefore can be included exactly once, and the mempool orders a validator's attestations like an account's transactions.
-- **New hashes only.** An attestation carries hashes the chain has not recorded for this validator yet. A validator with nothing new sends nothing, and it need not attest to a promise that already has 2/3. If an attestation is not included or is dropped, the validator signs a new one with the sequence the chain expects, covering every hash not yet recorded.
+- **New hashes only.** An attestation carries hashes the chain has not recorded for this validator yet. When more promises are waiting than fit, a Fibre server fills its attestation fairly across escrows. A validator with nothing new sends nothing, and it need not attest to a promise that already has 2/3. If an attestation is not included or is dropped, the validator signs a new one with the sequence the chain expects, covering every hash not yet recorded.
 - **Signature.** One signature over a domain-separated encoding of chain ID, validator address, sequence and the hashes.
-- **Admission.** The signer is in the current validator set; the signature verifies; the sequence is the validator's next; the block contains no other attestation from that validator; the hashes are sorted and unique; the count is within the cap; the validator's quota is not exceeded; and at least one hash is not yet recorded for this validator.
+- **Admission.** The signer is in the current validator set; the signature verifies; the sequence is the validator's next; the block contains no other attestation from that validator; the hashes are sorted and unique; the count is within the cap; and at least one hash is not yet recorded for this validator.
 - **Limits.** At most one attestation per validator per block, and at most `MaxAttestedHashes` hashes in one attestation. Both are block validity rules. `MaxAttestedHashes` is set close to `MaxPayForFibreMessages`, so promises cannot enter the table faster than blocks can settle them. An attestation takes about 3.4 KB for the signature plus 32 B per hash.
 - **Inclusion.** Attestations get the highest mempool priority, are placed before all other transactions, and do not count against the per-block message limit. A proposer never waits for them.
 
 ### Attestation table
 
 - **Entry.** Promise hash, a bitmap of the validators that attested, and the height of the first attestation.
-- **Unverified hashes.** The chain cannot tell whether a hash belongs to a real promise. Three rules bound the table:
+- **Unverified hashes.** The chain cannot tell whether a hash belongs to a real promise, because it has not seen the promise yet. Such a hash can never be charged or certified; it only occupies an entry. Two rules bound the table:
   - **Expiry.** An entry is removed a fixed number of blocks after its first attestation, whether or not the promise settled. The timeout branch does not read the table, so the expiry is independent of `PaymentPromiseTimeout` and can be short, for example 5 to 10 minutes. At 500 hashes per block that bounds the table at about 375,000 entries, roughly 20 MB.
-  - **Quota.** Each validator may have at most a fixed number of live entries that it was the first to attest to. An attestation that would exceed the quota is invalid.
-  - **Attribution.** Every entry was signed by the validators in its bitmap, so a validator that fills the table with hashes of promises that never appear is identifiable.
+  - **Cap.** A validator adds at most `MaxAttestedHashes` hashes per block.
+
+  Every entry was signed by the validators in its bitmap, so a validator that fills the table with hashes of promises that never appear is identifiable. There is no per-validator limit on live entries: a client could fill such a limit with promises sent to one validator each, and block honest promises.
+- **After expiry.** A hash whose entry has expired counts as new again, so validators that still hold the shard may attest to it again. An upload that takes longer than the expiry therefore needs its attestations repeated.
 - **Settled entries stay until expiry.** Validators that attest after the promise settled are still recorded. Their attestations stay valid, and the record of who held the data is complete.
 
 ### Promise transactions
@@ -254,7 +257,8 @@ Earlier revisions went through a security review, a performance/DoS review and t
 |---|---|---|---|---|
 | Validator | Attests to a promise without holding the shard | A promise can be certified with less than 2/3 really holding data | Same trust as a false signature today; needs more than 1/3 of stake to matter; the attestation is signed and attributable | Open (question 2) |
 | Validator | Never attests, or attests late | Certification is delayed, or the promise is charged at timeout without being certified | Same outcome as refusing to sign today | Accepted (question 3) |
-| Validator | Attests to hashes of promises that do not exist | Attestation table grows | Cap per attestation, quota per validator, expiry; entries are signed | Solved |
+| Validator | Attests to hashes of promises that do not exist | Attestation table and block space | Cap per attestation and expiry; entries are signed. Nodes could also drop attestations for promises they have not seen; see open question 5 | Accepted |
+| Client | Sends a different set of promises to each validator, backed by one escrow | Each validator attests alone; one set is paid at the timeout and the others are not. Up to 100 times more attestation data than is paid for | Each validator checks the escrow against the promises it has seen, as today. Fibre servers fill attestations fairly across escrows, so one escrow cannot crowd out others | Accepted |
 | Validator | Sends an oversized attestation, or many of them | Free block space, or a full mempool | Hash cap; one per validator per block; the sequence allows one next attestation at a time | Solved |
 | Proposer | Leaves attestations or promise transactions out | Certification is delayed | Any later proposer can include them | Accepted |
 | Client | Signs more promises than its escrow covers | Validators store shards that are never paid | Later promises fail at inclusion; validators guard locally. Same as today | Accepted |
@@ -314,7 +318,7 @@ There is no dual-run window. Tools that read PFFs with validator signatures stop
 2. **False attestation evidence.** Should an attestation be slashable, and how would anyone prove a validator did not hold the data?
 3. **Payment without certification.** With gas-free timeouts, an uncertified promise will be charged in practice, which is rare today. Validators are paid whether or not they attested. Should payment go only to validators recorded in the attestation table, and should `PaymentPromiseTimeout` (one hour today) change?
 4. **Hash width.** 16-byte prefixes would halve the hash cost. Is that safe against a client that grinds promises to collide with another promise's prefix?
-5. **Table limits.** Values for the per-validator quota and the entry expiry.
+5. **Table limits.** The entry expiry, and whether nodes should drop attestations that name promises they have not seen. That filter needs promises to spread between validators before certification, and no change to chain rules, so it can be added later.
 6. **Attestation key.** The consensus key, as Fibre servers use today, or a separately registered Fibre key? A separate key keeps the consensus key out of the Fibre signing path and fits delegating the Fibre server to a third party.
 7. **Mempool prototype.** Confirm the stand-in signer, the sequence query, resubmission, recheck cost and the priority scale against ordinary transactions.
 8. **When to adopt bitmaps.** See the next section.
