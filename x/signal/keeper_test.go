@@ -1,10 +1,13 @@
 package signal_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"math/big"
+	"sort"
 	"testing"
 
 	"cosmossdk.io/core/header"
@@ -185,6 +188,46 @@ func TestSignalVersion(t *testing.T) {
 		require.Equal(t, sdk.AttributeKeyAction, actionAttribute.Key)
 		require.Equal(t, types.URLMsgSignalVersion, actionAttribute.Value)
 	})
+}
+
+func TestSignalVersionRejectsUnbondedValidator(t *testing.T) {
+	k, ctx, stakingKeeper := setup(t)
+	unbonded := sdk.ValAddress(bytes.Repeat([]byte{0}, 20))
+	stakingKeeper.unbonded[unbonded.String()] = struct{}{}
+
+	_, err := k.SignalVersion(ctx, &types.MsgSignalVersion{
+		ValidatorAddress: unbonded.String(),
+		Version:          2,
+	})
+	require.ErrorIs(t, err, types.ErrValidatorNotBonded)
+}
+
+// TestTallyCostDoesNotGrowWithStaleSignals checks that signals stored for
+// validators outside the bonded set do not add to the gas of a tally.
+func TestTallyCostDoesNotGrowWithStaleSignals(t *testing.T) {
+	tallyGas := func(stale int) uint64 {
+		k, ctx, stakingKeeper := setup(t)
+		for i := range stale {
+			addr := sdk.ValAddress(binary.BigEndian.AppendUint32(make([]byte, 16), uint32(i)))
+			stakingKeeper.unbonded[addr.String()] = struct{}{}
+			k.SetValidatorVersion(ctx, addr, 2)
+		}
+		_, err := k.SignalVersion(ctx, &types.MsgSignalVersion{
+			ValidatorAddress: testutil.ValAddrs[0].String(),
+			Version:          2,
+		})
+		require.NoError(t, err)
+
+		ctx = ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
+		threshold, err := k.GetVotingPowerThreshold(ctx)
+		require.NoError(t, err)
+		reached, _, err := k.TallyVotingPower(ctx, threshold.Int64())
+		require.NoError(t, err)
+		require.False(t, reached)
+		return ctx.GasMeter().GasConsumed()
+	}
+
+	require.Equal(t, tallyGas(0), tallyGas(1000))
 }
 
 func TestTallyingLogic(t *testing.T) {
@@ -621,6 +664,8 @@ var _ signal.StakingKeeper = (*mockStakingKeeper)(nil)
 type mockStakingKeeper struct {
 	totalVotingPower sdkmath.Int
 	validators       map[string]int64
+	// unbonded holds validators that exist but are not bonded.
+	unbonded map[string]struct{}
 }
 
 func newMockStakingKeeper(validators map[string]int64) *mockStakingKeeper {
@@ -634,6 +679,7 @@ func newMockStakingKeeper(validators map[string]int64) *mockStakingKeeper {
 	return &mockStakingKeeper{
 		totalVotingPower: totalVotingPower,
 		validators:       validators,
+		unbonded:         map[string]struct{}{},
 	}
 }
 
@@ -658,7 +704,32 @@ func (m *mockStakingKeeper) GetValidator(_ context.Context, addr sdk.ValAddress)
 			OperatorAddress: addrStr,
 		}, nil
 	}
+	if _, ok := m.unbonded[addrStr]; ok {
+		return stakingtypes.Validator{
+			Status:          stakingtypes.Unbonded,
+			Description:     stakingtypes.Description{Moniker: addrStr},
+			OperatorAddress: addrStr,
+		}, nil
+	}
 	return stakingtypes.Validator{}, stakingtypes.ErrNoValidatorFound
+}
+
+func (m *mockStakingKeeper) IterateLastValidatorPowers(_ context.Context, cb func(operator sdk.ValAddress, power int64) (stop bool)) error {
+	addrs := make([]string, 0, len(m.validators))
+	for addr := range m.validators {
+		addrs = append(addrs, addr)
+	}
+	sort.Strings(addrs)
+	for _, addr := range addrs {
+		valAddr, err := sdk.ValAddressFromBech32(addr)
+		if err != nil {
+			return err
+		}
+		if cb(valAddr, m.validators[addr]) {
+			break
+		}
+	}
+	return nil
 }
 
 func (m *mockStakingKeeper) IterateValidators(_ context.Context, cb func(index int64, validator stakingtypes.ValidatorI) (stop bool)) error {
