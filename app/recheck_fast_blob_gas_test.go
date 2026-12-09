@@ -9,8 +9,10 @@ import (
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v12/pkg/user"
 	blobtypes "github.com/celestiaorg/celestia-app/v12/x/blob/types"
+	minttypes "github.com/celestiaorg/celestia-app/v12/x/mint/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	abci "github.com/cometbft/cometbft/abci/types"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/stretchr/testify/require"
 )
@@ -116,4 +118,43 @@ func TestFastRecheckBlobGas(t *testing.T) {
 	code, fastHit = e.recheckOnBoth(estimated)
 	require.Equal(t, abci.CodeTypeOK, code)
 	require.True(t, fastHit, "an estimated-gas blob tx must be replayed")
+}
+
+// TestRecheckRejectsBlobTxShortOfBlobGas checks that recheck rejects a blob tx
+// that no longer has its blob gas left after the ante gas, with and without
+// fast recheck. The ante gas of a tx grows with the number of digits in its
+// fee payer's balance, so a blob tx admitted with an exact gas limit falls
+// short once that balance gains a digit.
+func TestRecheckRejectsBlobTxShortOfBlobGas(t *testing.T) {
+	e := newEqEnv(t, 62, 8)
+	defer e.full.Close()
+	defer e.fast.Close()
+	const payer = 1
+	e.commit([][]byte{e.outsideTx()})
+
+	exact := e.admitExactGasBlobTx(payer)
+	estimated := e.admitEstimatedGasBlobTx(payer)
+
+	// Control: the payer's balance is unchanged, so both txs stay.
+	e.commit([][]byte{e.outsideTx()})
+	code, _ := e.recheckOnBoth(exact)
+	require.Equal(t, abci.CodeTypeOK, code)
+	code, _ = e.recheckOnBoth(estimated)
+	require.Equal(t, abci.CodeTypeOK, code)
+
+	// Ten times the balance has one more digit.
+	balanceBefore := e.committedBalance(payer)
+	topUp := sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, balanceBefore.MulRaw(9)))
+	e.both(func(a *app.App, ctx sdk.Context) {
+		require.NoError(t, a.BankKeeper.MintCoins(ctx, minttypes.ModuleName, topUp))
+		require.NoError(t, a.BankKeeper.SendCoinsFromModuleToAccount(ctx, minttypes.ModuleName, e.addrs[payer], topUp))
+	})
+	e.commit([][]byte{e.outsideTx()})
+	require.Greater(t, len(e.committedBalance(payer).String()), len(balanceBefore.String()))
+
+	code, _ = e.recheckOnBoth(exact)
+	require.Equal(t, sdkerrors.ErrInsufficientFee.ABCICode(), code, "the exact-gas blob tx must be rejected")
+	// The next tx of the same signer goes with it: its sequence is now ahead.
+	code, _ = e.recheckOnBoth(estimated)
+	require.Equal(t, sdkerrors.ErrWrongSequence.ABCICode(), code)
 }
