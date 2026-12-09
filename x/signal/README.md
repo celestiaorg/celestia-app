@@ -11,7 +11,7 @@ Note: this module won't be used for upgrading from app version v1 to v2 but will
 
 ## State
 
-This module persists a map in state from validator address to version that they are signalling for.
+This module persists a map in state from validator address to version that they are signalling for. When staking removes a validator, the `AfterValidatorRemoved` staking hook deletes its entry.
 
 ## State Transitions
 
