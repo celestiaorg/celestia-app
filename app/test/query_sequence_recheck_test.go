@@ -233,14 +233,14 @@ func TestQuerySequenceMonotonicDuringRecheck(t *testing.T) {
 func TestQuerySequenceAfterEviction(t *testing.T) {
 	h := newRecheckHarness(t, 1, true)
 	start := testutil.DirectQueryAccount(h.app, h.addrs[0]).GetSequence()
-	height := uint64(h.app.LastBlockHeight())
+	next := uint64(h.app.LastBlockHeight()) + 1
 
 	// The last two txs expire at the next height, so recheck evicts them.
 	txs := make([][]byte, 0, 5)
 	for i := range uint64(5) {
 		var opts []user.TxOption
 		if i >= 3 {
-			opts = append(opts, user.SetTimeoutHeight(height))
+			opts = append(opts, user.SetTimeoutHeight(next))
 		}
 		txs = append(txs, h.sendTx(0, start+i, opts...))
 		require.NoError(t, h.addTx(txs[i]))

@@ -176,10 +176,14 @@ func TestRecheckPayForFibreMatchesBaseApp(t *testing.T) {
 	}
 	require.True(t, lite.RecheckTxCached(pending[0]))
 
-	both(func(a *app.App) {
-		commitAt(t, a, now.Add(3*time.Second))
-		commitAt(t, a, now.Add(4*time.Second))
-	})
+	// CheckTx runs at the committed height, so a tx that times out at it can
+	// only expire in the next block.
+	both(func(a *app.App) { commitAt(t, a, now.Add(3*time.Second)) })
+	require.Equal(t, int64(5), lite.LastBlockHeight())
+	recheckAll("timeout height reached")
+	require.NotEqual(t, abci.CodeTypeOK, code(pending[7]))
+
+	both(func(a *app.App) { commitAt(t, a, now.Add(4*time.Second)) })
 	recheckAll("timeout height passed")
 	require.NotEqual(t, abci.CodeTypeOK, code(pending[7]))
 
