@@ -355,11 +355,13 @@ func TestRejections(t *testing.T) {
 	fee := user.SetFee(1e6)
 	gas := user.SetGasLimit(1e6)
 
-	// A tx that times out at the current height can only run in the next block,
-	// where it has expired, so the node rejects it before it reaches the mempool.
+	// A tx whose timeout is at or below the committed height can only run in a
+	// later block, where it has expired, so the node rejects it before it reaches
+	// the mempool. The RPC height can be one block ahead of the app's committed
+	// height, so use the height below it.
 	currentHeight, err := ctx.LatestHeight()
 	require.NoError(t, err)
-	timeoutHeight := uint64(currentHeight)
+	timeoutHeight := uint64(currentHeight - 1)
 	sender := txClient.Signer().Account(txClient.DefaultAccountName())
 	seqBeforeSubmission := sender.Sequence()
 	blobs := blobfactory.ManyRandBlobs(random.New(), 2, 2)
