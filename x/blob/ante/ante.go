@@ -2,8 +2,8 @@ package ante
 
 import (
 	"cosmossdk.io/errors"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/x/blob/types"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/x/blob/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/x/authz"
@@ -22,10 +22,6 @@ func NewMinGasPFBDecorator() MinGasPFBDecorator {
 // if the transaction contains a MsgPayForBlobs and if so, checks that
 // the transaction has allocated enough gas.
 func (d MinGasPFBDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
-	if ctx.IsReCheckTx() {
-		return next(ctx, tx, simulate)
-	}
-
 	// Skip gas checks during genesis initialization
 	if ctx.BlockHeight() == 0 {
 		return next(ctx, tx, simulate)
@@ -65,6 +61,34 @@ func (d MinGasPFBDecorator) validatePFBHasEnoughGas(msgs []sdk.Msg, gasPerByte u
 		}
 	}
 	return nil
+}
+
+// MaxBlobGas returns the largest gas that any MsgPayForBlobs in msgs needs to
+// pay for its blobs. That is the gas MinGasPFBDecorator requires to be left
+// when it runs. Like the decorator, it also looks inside authz MsgExec. It
+// returns 0 if msgs has no MsgPayForBlobs.
+func MaxBlobGas(msgs []sdk.Msg) (uint64, error) {
+	var maxBlobGas uint64
+	for _, m := range msgs {
+		if execMsg, ok := m.(*authz.MsgExec); ok {
+			nestedMsgs, err := execMsg.GetMessages()
+			if err != nil {
+				return 0, err
+			}
+			nestedBlobGas, err := MaxBlobGas(nestedMsgs)
+			if err != nil {
+				return 0, err
+			}
+			maxBlobGas = max(maxBlobGas, nestedBlobGas)
+		}
+		if pfb, ok := m.(*types.MsgPayForBlobs); ok {
+			if err := types.ValidateShareVersionsCoverBlobSizes(pfb); err != nil {
+				return 0, err
+			}
+			maxBlobGas = max(maxBlobGas, pfb.Gas(appconsts.GasPerBlobByte))
+		}
+	}
+	return maxBlobGas, nil
 }
 
 // validateEnoughGas returns an error if the gas needed to pay for the blobs is

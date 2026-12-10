@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"cosmossdk.io/log"
-	"github.com/celestiaorg/celestia-app/v12/app"
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	apperrors "github.com/celestiaorg/celestia-app/v12/app/errors"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/pkg/user"
-	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
-	"github.com/celestiaorg/celestia-app/v12/test/util/testfactory"
+	"github.com/celestiaorg/celestia-app/v13/app"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	apperrors "github.com/celestiaorg/celestia-app/v13/app/errors"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/pkg/user"
+	testutil "github.com/celestiaorg/celestia-app/v13/test/util"
+	"github.com/celestiaorg/celestia-app/v13/test/util/testfactory"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtcfg "github.com/cometbft/cometbft/config"
 	cmtlog "github.com/cometbft/cometbft/libs/log"
@@ -233,14 +233,14 @@ func TestQuerySequenceMonotonicDuringRecheck(t *testing.T) {
 func TestQuerySequenceAfterEviction(t *testing.T) {
 	h := newRecheckHarness(t, 1, true)
 	start := testutil.DirectQueryAccount(h.app, h.addrs[0]).GetSequence()
-	height := uint64(h.app.LastBlockHeight())
+	next := uint64(h.app.LastBlockHeight()) + 1
 
 	// The last two txs expire at the next height, so recheck evicts them.
 	txs := make([][]byte, 0, 5)
 	for i := range uint64(5) {
 		var opts []user.TxOption
 		if i >= 3 {
-			opts = append(opts, user.SetTimeoutHeight(height))
+			opts = append(opts, user.SetTimeoutHeight(next))
 		}
 		txs = append(txs, h.sendTx(0, start+i, opts...))
 		require.NoError(t, h.addTx(txs[i]))

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v12/fibre"
-	"github.com/celestiaorg/celestia-app/v12/fibre/state"
-	"github.com/celestiaorg/celestia-app/v12/fibre/validator"
-	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v13/fibre"
+	"github.com/celestiaorg/celestia-app/v13/fibre/state"
+	"github.com/celestiaorg/celestia-app/v13/fibre/validator"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/cometbft/cometbft/crypto"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	core "github.com/cometbft/cometbft/types"
@@ -256,6 +256,7 @@ func TestServerStartLogsStoreConfig(t *testing.T) {
 	require.Contains(t, output, "storage_backend=object")
 	require.Contains(t, output, "object_configured=true")
 	require.Contains(t, output, "object_markers_present=false")
+	require.Contains(t, output, "packed_markers_present=false")
 	require.Contains(t, output, "object_namespace.endpoint_host=account.r2.cloudflarestorage.com")
 	require.NotContains(t, output, "https://account.r2.cloudflarestorage.com/api")
 	require.Contains(t, output, "object_namespace.bucket=fibre-shards")
@@ -306,7 +307,7 @@ func TestServerStartDoesNotLogObjectNamespaceForLocalStorage(t *testing.T) {
 	})
 
 	output := logs.String()
-	require.Contains(t, output, `msg="store ready" storage_backend=local object_configured=false object_markers_present=false`)
+	require.Contains(t, output, `msg="store ready" storage_backend=local object_configured=false object_markers_present=false packed_markers_present=false`)
 	require.NotContains(t, output, "object storage configuration is invalid")
 	require.NotContains(t, output, "object_namespace")
 }

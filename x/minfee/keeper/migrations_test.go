@@ -4,10 +4,10 @@ import (
 	"testing"
 
 	"cosmossdk.io/math"
-	"github.com/celestiaorg/celestia-app/v12/app"
-	"github.com/celestiaorg/celestia-app/v12/test/util"
-	"github.com/celestiaorg/celestia-app/v12/x/minfee/keeper"
-	minfeetypes "github.com/celestiaorg/celestia-app/v12/x/minfee/types"
+	"github.com/celestiaorg/celestia-app/v13/app"
+	"github.com/celestiaorg/celestia-app/v13/test/util"
+	"github.com/celestiaorg/celestia-app/v13/x/minfee/keeper"
+	minfeetypes "github.com/celestiaorg/celestia-app/v13/x/minfee/types"
 	"github.com/stretchr/testify/require"
 )
 

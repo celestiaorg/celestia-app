@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/celestiaorg/celestia-app/v12/x/mint/types"
+	"github.com/celestiaorg/celestia-app/v13/x/mint/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 

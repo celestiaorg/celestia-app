@@ -6,16 +6,17 @@ import (
 	"time"
 
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
+	ismkeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/keeper"
 	ismtypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/types"
 	hooktypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/02_post_dispatch/types"
 	coretypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	warptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
-	"github.com/celestiaorg/celestia-app/v12/app"
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/pkg/user"
-	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
-	"github.com/celestiaorg/celestia-app/v12/test/util/testfactory"
+	"github.com/celestiaorg/celestia-app/v13/app"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/pkg/user"
+	testutil "github.com/celestiaorg/celestia-app/v13/test/util"
+	"github.com/celestiaorg/celestia-app/v13/test/util/testfactory"
 	cmttypes "github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/gogoproto/proto"
@@ -84,10 +85,10 @@ var expectedHyperlaneVerifyResults = []hyperlaneVerifyResult{
 const expectedHyperlaneVerifyResultsHash = "601ab587253260f490fa69ce2368b8af5a68866ef5cc82a3c0e5b684ef30573b"
 
 // TestHyperlaneVerifyConsensus executes MsgProcessMessage through
-// FinalizeBlock for leaf, routing, cyclic and misconfigured ISMs at several
-// gas limits. The tx results must match the results recorded with
-// hyperlane-cosmos v1.3.0, so that an upgraded node computes the same
-// LastResultsHash as a node that has not upgraded.
+// FinalizeBlock for previously stored leaf, routing, cyclic and misconfigured
+// ISMs at several gas limits. These verification paths must retain the tx
+// results and LastResultsHash recorded with hyperlane-cosmos v1.3.0, even
+// though v1.4.0 rejects creating new nested routing configurations.
 func TestHyperlaneVerifyConsensus(t *testing.T) {
 	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
 	accounts := testfactory.GenerateAccounts(1)
@@ -113,8 +114,14 @@ func TestHyperlaneVerifyConsensus(t *testing.T) {
 			deliver(&ismtypes.MsgCreateRoutingIsm{Creator: owner}, &resp)
 			return resp.Id
 		}
+		// Import legacy routes: v1.4.0 rejects nested routing ISMs in new
+		// transactions, but must still verify routes stored before the upgrade.
 		setRoute := func(ism, to util.HexAddress) {
-			deliver(&ismtypes.MsgSetRoutingIsmDomain{Owner: owner, IsmId: ism, Route: ismtypes.Route{Ism: to, Domain: 1}}, &ismtypes.MsgSetRoutingIsmDomainResponse{})
+			isms, err := util.PackAnys([]proto.Message{&ismtypes.RoutingISM{
+				Id: ism, Owner: owner, Routes: []ismtypes.Route{{Ism: to, Domain: 1}},
+			}})
+			require.NoError(t, err)
+			ismkeeper.InitGenesis(ctx, testApp.HyperlaneKeeper.IsmKeeper, &ismtypes.GenesisState{Isms: isms})
 		}
 		var hook hooktypes.MsgCreateNoopHookResponse
 		deliver(&hooktypes.MsgCreateNoopHook{Owner: owner}, &hook)

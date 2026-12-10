@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v12/fibre"
+	"github.com/celestiaorg/celestia-app/v13/fibre"
 	"github.com/stretchr/testify/require"
 )
 

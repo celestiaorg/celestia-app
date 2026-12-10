@@ -8,9 +8,9 @@ import (
 	"cosmossdk.io/log"
 	"cosmossdk.io/math"
 	storetypes "cosmossdk.io/store/types"
-	"github.com/celestiaorg/celestia-app/v12/fibre"
-	"github.com/celestiaorg/celestia-app/v12/pkg/sigcache"
-	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v13/fibre"
+	"github.com/celestiaorg/celestia-app/v13/pkg/sigcache"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -388,7 +388,8 @@ func promiseSigCacheKeyFromSignBytes(pp *fibre.PaymentPromise, signBytes []byte)
 
 // validatePaymentPromiseStatefulInternal performs the core stateful validation logic.
 // The isTimeout parameter indicates whether this is being called for timeout processing,
-// which skips expiration and height validation to allow processing older promises.
+// which skips expiration and height validation to allow processing older promises,
+// and requires only a positive escrow balance instead of the full payment.
 func (k Keeper) validatePaymentPromiseStatefulInternal(ctx sdk.Context, promise *types.PaymentPromise, isTimeout bool) (time.Time, error) {
 	if promise.ChainId != ctx.ChainID() {
 		return time.Time{}, fmt.Errorf("payment promise chain_id %q does not match executing chain %q", promise.ChainId, ctx.ChainID())
@@ -464,11 +465,14 @@ func (k Keeper) validatePaymentPromiseStatefulInternal(ctx sdk.Context, promise 
 		return time.Time{}, fmt.Errorf("escrow account not found for signer %v", signerAddrStr)
 	}
 
-	// Check sufficient balance (includes funds locked in pending withdrawals)
+	// Check sufficient balance (includes funds locked in pending withdrawals).
+	// The normal flow requires the full payment. A timeout settles against
+	// whatever the escrow still holds, so it only requires a positive balance.
 	requiredAmount := types.PaymentAmount(promise.BlobSize)
 
-	hasSufficientBalance := escrowAccount.Balance.IsGTE(requiredAmount)
-	if !hasSufficientBalance {
+	coversFullPayment := escrowAccount.Balance.IsGTE(requiredAmount)
+	canSettleTimeout := isTimeout && escrowAccount.Balance.IsPositive()
+	if !coversFullPayment && !canSettleTimeout {
 		return time.Time{}, fmt.Errorf("insufficient balance in escrow account. required: %v, balance: %v", requiredAmount, escrowAccount.Balance)
 	}
 
@@ -489,6 +493,8 @@ func (k Keeper) ValidatePaymentPromiseStateful(ctx sdk.Context, promise *types.P
 // ValidatePaymentPromiseStatefulForTimeout performs stateful validation of a payment promise for timeout processing.
 // It performs the same checks as ValidatePaymentPromiseStateful except it skips expiration and height validation
 // to allow processing older promises that may be outside the normal validation windows.
+// It also accepts an escrow that holds less than the full payment, as long as its
+// balance is positive, because a timeout charges at most the remaining balance.
 //
 // This method does NOT perform stateless validation.
 // Callers should perform stateless validation separately via pp.Validate().

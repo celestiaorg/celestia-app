@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v12/app"
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/pkg/user"
-	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
-	"github.com/celestiaorg/celestia-app/v12/test/util/testfactory"
+	"github.com/celestiaorg/celestia-app/v13/app"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/pkg/user"
+	testutil "github.com/celestiaorg/celestia-app/v13/test/util"
+	"github.com/celestiaorg/celestia-app/v13/test/util/testfactory"
 	"github.com/celestiaorg/go-square/v4/share"
 	abci "github.com/cometbft/cometbft/abci/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -87,8 +87,9 @@ func TestPrepareProposalDifferential(t *testing.T) {
 		seedFibreEscrow(t, testApp, addr, 1_000_000)
 		pffs[i] = newSignedPayForFibreTx(t, signer, name, true)
 	}
-	// expiring txs pass CheckTx at the committed height but fail ante in the proposal, so
-	// they are never included and must not push included txs out.
+	// expiring txs time out at the committed height, so CheckTx now rejects them, but a proposer
+	// may still pass them in. They fail ante in the proposal, so they are never included and
+	// must not push included txs out.
 	expiring := make([][]byte, numExpiring)
 	for i := range expiring {
 		expiring[i] = sendTx(1, user.SetTimeoutHeight(uint64(testApp.LastBlockHeight())))

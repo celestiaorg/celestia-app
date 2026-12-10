@@ -5,16 +5,16 @@ import (
 	"time"
 
 	"cosmossdk.io/math"
-	"github.com/celestiaorg/celestia-app/v12/app"
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	"github.com/celestiaorg/celestia-app/v12/fibre"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/pkg/user"
-	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
-	"github.com/celestiaorg/celestia-app/v12/test/util/blobfactory"
-	"github.com/celestiaorg/celestia-app/v12/test/util/testfactory"
-	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
-	minfeetypes "github.com/celestiaorg/celestia-app/v12/x/minfee/types"
+	"github.com/celestiaorg/celestia-app/v13/app"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	"github.com/celestiaorg/celestia-app/v13/fibre"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/pkg/user"
+	testutil "github.com/celestiaorg/celestia-app/v13/test/util"
+	"github.com/celestiaorg/celestia-app/v13/test/util/blobfactory"
+	"github.com/celestiaorg/celestia-app/v13/test/util/testfactory"
+	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
+	minfeetypes "github.com/celestiaorg/celestia-app/v13/x/minfee/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
@@ -176,10 +176,14 @@ func TestRecheckPayForFibreMatchesBaseApp(t *testing.T) {
 	}
 	require.True(t, lite.RecheckTxCached(pending[0]))
 
-	both(func(a *app.App) {
-		commitAt(t, a, now.Add(3*time.Second))
-		commitAt(t, a, now.Add(4*time.Second))
-	})
+	// CheckTx runs at the committed height, so a tx that times out at it can
+	// only expire in the next block.
+	both(func(a *app.App) { commitAt(t, a, now.Add(3*time.Second)) })
+	require.Equal(t, int64(5), lite.LastBlockHeight())
+	recheckAll("timeout height reached")
+	require.NotEqual(t, abci.CodeTypeOK, code(pending[7]))
+
+	both(func(a *app.App) { commitAt(t, a, now.Add(4*time.Second)) })
 	recheckAll("timeout height passed")
 	require.NotEqual(t, abci.CodeTypeOK, code(pending[7]))
 

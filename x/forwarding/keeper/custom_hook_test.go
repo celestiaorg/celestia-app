@@ -5,8 +5,8 @@ import (
 
 	"cosmossdk.io/math"
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/x/forwarding/types"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/x/forwarding/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 )
@@ -53,7 +53,7 @@ func TestMsgForward_ProtoRoundTrip(t *testing.T) {
 func setupSuccessfulForward(s *testIGPSetup) {
 	s.bankKeeper.Balances[s.forwardAddr.String()] = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(1000)))
 	s.bankKeeper.Balances[s.signer.String()] = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(200)))
-	s.hyperlaneKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(100)))
+	s.warpKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(100)))
 	messageId, _ := util.DecodeHexAddress("0x0000000000000000000000000000000000000000000000000000000000001234")
 	s.warpKeeper.TransferMessageId = messageId
 	forwarded := math.NewInt(1000)
@@ -91,10 +91,10 @@ func TestForward_CustomHookId_RoutesToChosenHook(t *testing.T) {
 	require.NoError(t, err)
 
 	// Fee was quoted against our hook (not the default zero hook).
-	require.Equal(t, want, s.hyperlaneKeeper.CapturedHook, "fee must be quoted against the custom hook")
+	require.Equal(t, want.String(), s.warpKeeper.CapturedQuote.CustomHookId, "fee must be quoted against the custom hook")
 	// Fee was quoted against the same metadata the dispatch will use, so hooks
 	// that price off metadata are charged what the relayer's max_igp_fee covers.
-	require.Equal(t, wantMeta, s.hyperlaneKeeper.CapturedQuoteMeta, "fee must be quoted against the custom hook metadata")
+	require.Equal(t, util.EncodeEthHex(wantMeta), s.warpKeeper.CapturedQuote.CustomHookMetadata, "fee must be quoted against the custom hook metadata")
 	// The warp transfer dispatched through our hook and metadata.
 	require.NotNil(t, s.warpKeeper.CapturedHookId, "custom hook id must be passed to the warp transfer")
 	require.Equal(t, want, *s.warpKeeper.CapturedHookId, "warp transfer must use the custom hook")
@@ -116,7 +116,7 @@ func TestForward_NoCustomHook_UsesDefault(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 
-	require.Equal(t, util.NewZeroAddress(), s.hyperlaneKeeper.CapturedHook, "empty custom hook must quote against the default (zero) hook")
+	require.Equal(t, util.NewZeroAddress().String(), s.warpKeeper.CapturedQuote.CustomHookId, "empty custom hook must quote against the default (zero) hook")
 	require.Nil(t, s.warpKeeper.CapturedHookId, "empty custom hook must pass nil to the warp transfer (mailbox default)")
 }
 
@@ -139,7 +139,7 @@ func TestForward_ZeroAddressCustomHook_UsesDefault(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 
-	require.Equal(t, util.NewZeroAddress(), s.hyperlaneKeeper.CapturedHook, "zero-address custom hook must quote against the default (zero) hook")
+	require.Equal(t, util.NewZeroAddress().String(), s.warpKeeper.CapturedQuote.CustomHookId, "zero-address custom hook must quote against the default (zero) hook")
 	require.Nil(t, s.warpKeeper.CapturedHookId, "zero-address custom hook must pass nil to the warp transfer (mailbox default)")
 }
 
@@ -176,7 +176,7 @@ func bindAddress(t *testing.T, s *testIGPSetup, hook, metadata string) {
 func fundForwardAddr(s *testIGPSetup) {
 	s.bankKeeper.Balances[s.forwardAddr.String()] = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(1000)))
 	s.bankKeeper.Balances[s.signer.String()] = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(500)))
-	s.hyperlaneKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(100)))
+	s.warpKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(100)))
 }
 
 func forwardMsg(s *testIGPSetup, hook, metadata string) *types.MsgForward {
@@ -254,7 +254,7 @@ func TestForward_BindingMatchAccepted(t *testing.T) {
 			}
 			want, err := util.DecodeHexAddress(tc.wantDispatchHook)
 			require.NoError(t, err)
-			require.Equal(t, want, s.hyperlaneKeeper.CapturedHook, "fee must be quoted against the bound hook")
+			require.Equal(t, want.String(), s.warpKeeper.CapturedQuote.CustomHookId, "fee must be quoted against the bound hook")
 			require.NotNil(t, s.warpKeeper.CapturedHookId)
 			require.Equal(t, want, *s.warpKeeper.CapturedHookId, "dispatch must use the bound hook")
 		})
