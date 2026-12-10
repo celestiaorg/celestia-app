@@ -1,7 +1,6 @@
 package signal
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -84,9 +83,16 @@ func (k Keeper) SignalVersion(ctx context.Context, req *types.MsgSignalVersion) 
 		return nil, types.ErrInvalidSignalVersion.Wrapf("signalled version %d, current version %d", req.Version, currentVersion)
 	}
 
-	_, err = k.stakingKeeper.GetValidator(sdkCtx, valAddr)
+	val, err := k.stakingKeeper.GetValidator(sdkCtx, valAddr)
 	if err != nil {
 		return nil, err
+	}
+	// Only bonded validators can add a signal, so the store holds only
+	// validators that were bonded when they signalled. A validator that left the
+	// bonded set can still replace its stored signal, so an old signal is not
+	// counted again when it rejoins.
+	if !val.IsBonded() && !sdkCtx.KVStore(k.storeKey).Has(valAddr) {
+		return nil, types.ErrValidatorNotBonded.Wrapf("validator %s", req.ValidatorAddress)
 	}
 
 	k.SetValidatorVersion(sdkCtx, valAddr, req.Version)
@@ -160,21 +166,14 @@ func (k Keeper) VersionTally(ctx context.Context, req *types.QueryVersionTallyRe
 	}
 	currentVotingPower := math.NewInt(0)
 	store := sdkCtx.KVStore(k.storeKey)
-	iterator := store.Iterator(types.FirstSignalKey, nil)
-	defer iterator.Close()
-	for ; iterator.Valid(); iterator.Next() {
-		if bytes.Equal(iterator.Key(), types.UpgradeKey) {
-			continue
-		}
-		valAddress := sdk.ValAddress(iterator.Key())
-		power, err := k.stakingKeeper.GetLastValidatorPower(sdkCtx, valAddress)
-		if err != nil {
-			return nil, err
-		}
-		version := VersionFromBytes(iterator.Value())
-		if version == req.Version {
+	err = k.stakingKeeper.IterateLastValidatorPowers(sdkCtx, func(valAddress sdk.ValAddress, power int64) bool {
+		if value := store.Get(valAddress); value != nil && VersionFromBytes(value) == req.Version {
 			currentVotingPower = currentVotingPower.AddRaw(power)
 		}
+		return false
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	threshold, err := k.GetVotingPowerThreshold(sdkCtx)
@@ -251,47 +250,48 @@ func (k Keeper) DeleteValidatorVersion(ctx sdk.Context, valAddress sdk.ValAddres
 
 // TallyVotingPower tallies the voting power for each version and returns true
 // and the version if any version has reached the quorum in voting power.
-// Returns false and 0 otherwise.
+// Returns false and 0 otherwise. It walks the last validator set, not the
+// signal store, so its cost is bounded by the number of bonded validators.
 func (k Keeper) TallyVotingPower(ctx sdk.Context, threshold int64) (bool, uint64, error) {
 	versionToPower := make(map[uint64]int64)
 	store := ctx.KVStore(k.storeKey)
-	iterator := store.Iterator(types.FirstSignalKey, nil)
-	defer iterator.Close()
-	for ; iterator.Valid(); iterator.Next() {
-		if bytes.Equal(iterator.Key(), types.UpgradeKey) {
-			continue
+	var (
+		reached    bool
+		winner     uint64
+		iterateErr error
+	)
+	err := k.stakingKeeper.IterateLastValidatorPowers(ctx, func(valAddress sdk.ValAddress, power int64) bool {
+		value := store.Get(valAddress)
+		if value == nil {
+			return false
 		}
-		valAddress := sdk.ValAddress(iterator.Key())
 		// check that the validator is still part of the bonded set
-		found := true
 		val, err := k.stakingKeeper.GetValidator(ctx, valAddress)
 		if err != nil {
 			if errors.Is(err, stakingtypes.ErrNoValidatorFound) {
-				k.DeleteValidatorVersion(ctx, valAddress)
-				found = false
-			} else {
-				return false, 0, err
+				return false
 			}
+			iterateErr = err
+			return true
 		}
-		// if the validator is not bonded, skip it's voting power
-		if !found || !val.IsBonded() {
-			continue
+		if !val.IsBonded() {
+			return false
 		}
-		power, err := k.stakingKeeper.GetLastValidatorPower(ctx, valAddress)
-		if err != nil {
-			return false, 0, err
-		}
-		version := VersionFromBytes(iterator.Value())
-		if _, ok := versionToPower[version]; !ok {
-			versionToPower[version] = power
-		} else {
-			versionToPower[version] += power
-		}
+		version := VersionFromBytes(value)
+		versionToPower[version] += power
 		if versionToPower[version] >= threshold {
-			return true, version, nil
+			reached, winner = true, version
+			return true
 		}
+		return false
+	})
+	if err != nil {
+		return false, 0, err
 	}
-	return false, 0, nil
+	if iterateErr != nil {
+		return false, 0, iterateErr
+	}
+	return reached, winner, nil
 }
 
 // GetVotingPowerThreshold returns the voting power threshold required to
