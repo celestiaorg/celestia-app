@@ -1,6 +1,25 @@
 package appconsts
 
-import "time"
+import (
+	"slices"
+	"time"
+
+	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
+)
+
+// ValidatorPubKeyTypesAllowed reports whether governance may replace the
+// validator key allowlist current with pubKeyTypes. Chains keep
+// celestia-core's Ed25519-only default, and governance may add ML-DSA-65.
+// It may not remove it again: celestia-core checks every validator update
+// with non-zero power against the allowlist, so the next power change of a
+// validator signing with ML-DSA-65 would halt the chain.
+func ValidatorPubKeyTypesAllowed(current, pubKeyTypes []string) bool {
+	if slices.Equal(pubKeyTypes, []string{ed25519.KeyType}) {
+		return !slices.Contains(current, mldsa65.KeyType)
+	}
+	return slices.Equal(pubKeyTypes, []string{ed25519.KeyType, mldsa65.KeyType})
+}
 
 // GetUpgradeHeightDelay returns the delay in blocks after a quorum has been
 // reached that the chain should upgrade to the new version.
