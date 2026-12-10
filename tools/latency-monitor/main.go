@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v12/app"
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	"github.com/celestiaorg/celestia-app/v12/pkg/user"
+	"github.com/celestiaorg/celestia-app/v13/app"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	"github.com/celestiaorg/celestia-app/v13/pkg/user"
 	"github.com/celestiaorg/go-square/v4/share"
 	"github.com/cosmos/cosmos-sdk/crypto/keyring"
 	"github.com/spf13/cobra"

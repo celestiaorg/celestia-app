@@ -5,9 +5,9 @@ import (
 
 	errorsmod "cosmossdk.io/errors"
 	"cosmossdk.io/math"
-	"github.com/celestiaorg/celestia-app/v12/fibre"
-	"github.com/celestiaorg/celestia-app/v12/fibre/validator"
-	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v13/fibre"
+	"github.com/celestiaorg/celestia-app/v13/fibre/validator"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
@@ -262,6 +262,12 @@ func (ms msgServer) PaymentPromiseTimeout(goCtx context.Context, msg *types.MsgP
 	escrowAccount, found := ms.GetEscrowAccount(ctx, escrowSigner)
 	if !found {
 		return nil, errorsmod.Wrapf(sdkerrors.ErrNotFound, "escrow account not found for signer: %s", escrowSigner)
+	}
+
+	// An escrow that cannot cover the full payment is charged its remaining
+	// balance, so the timeout still settles.
+	if escrowAccount.Balance.IsLT(paymentAmount) {
+		paymentAmount = escrowAccount.Balance
 	}
 
 	// Deduct payment from escrow account (may reduce pending withdrawals if needed)

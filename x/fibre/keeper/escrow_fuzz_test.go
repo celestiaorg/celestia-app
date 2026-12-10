@@ -12,11 +12,11 @@ import (
 	"cosmossdk.io/log"
 	"cosmossdk.io/math"
 	storetypes "cosmossdk.io/store/types"
-	"github.com/celestiaorg/celestia-app/v12/fibre"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/test/util/fuzzutil"
-	"github.com/celestiaorg/celestia-app/v12/x/fibre/keeper"
-	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v13/fibre"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/test/util/fuzzutil"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/keeper"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
@@ -132,6 +132,14 @@ func FuzzEscrowMsgSequence(f *testing.F) {
 		[]byte{4, 0, 0x05, 0xdc, 1},
 		[]byte{4, 0, 0, 1, 1},
 	))
+	// A timeout against an escrow that cannot cover the payment takes the
+	// remaining balance; its replay and a timeout on the empty escrow fail.
+	f.Add(fuzzutil.Records(escrowFuzzRecord,
+		[]byte{0, 0, 1, 200}, // deposit 200 for signer 0
+		[]byte{3, 1, 0, 0, 0, 0x10, 0, 0xff, 0x88, 0, 3, 0}, // time out a 4096-byte promise of signer 0 created 2h ago
+		[]byte{3, 1, 0xc0}, // replay it
+		[]byte{3, 1, 0, 0, 0, 0x10, 0, 0xff, 0x88, 0, 4, 0}, // time out another promise against the empty escrow
+	))
 	f.Fuzz(func(t *testing.T, script []byte) {
 		fuzzEscrowMsgSequence(t, script)
 	})
@@ -235,6 +243,12 @@ func fuzzEscrowMsgSequence(t *testing.T, script []byte) {
 				settled[string(hash)] = true
 				require.True(t, s.keeper.IsPaymentPromiseProcessed(s.ctx, &promise))
 				charge := types.PaymentAmount(promise.BlobSize)
+				// A timeout settles against whatever the escrow still holds.
+				isTimeout := op == 3
+				if isTimeout && before.Balance.IsLT(charge) {
+					charge = before.Balance
+				}
+				require.True(t, charge.IsPositive(), "settlement charged nothing")
 				after, _ := s.keeper.GetEscrowAccount(s.ctx, payer)
 				require.True(t, before.Balance.Amount.Sub(charge.Amount).Equal(after.Balance.Amount), "settlement charged the wrong amount")
 				require.True(t, ledger.balances[authtypes.FeeCollectorName].Sub(feeBefore).Equal(charge.Amount))

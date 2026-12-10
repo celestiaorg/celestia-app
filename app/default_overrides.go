@@ -8,10 +8,10 @@ import (
 	"cosmossdk.io/x/circuit"
 	circuittypes "cosmossdk.io/x/circuit/types"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
-	"github.com/celestiaorg/celestia-app/v12/app/params"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/x/mint"
-	minttypes "github.com/celestiaorg/celestia-app/v12/x/mint/types"
+	"github.com/celestiaorg/celestia-app/v13/app/params"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/x/mint"
+	minttypes "github.com/celestiaorg/celestia-app/v13/x/mint/types"
 	tmcfg "github.com/cometbft/cometbft/config"
 	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	coretypes "github.com/cometbft/cometbft/types"
@@ -304,6 +304,26 @@ var AppConfigTemplate = serverconfig.DefaultConfigTemplate + `
 # Enable replays a mempool tx's recorded ante writes on recheck when every value they read is unchanged.
 # Set it to false to run the full ante on every recheck.
 enable = true
+
+###############################################################################
+###                        Validator Version Reporting                      ###
+###############################################################################
+
+[version-reporting]
+
+# OTLP HTTP base URL, e.g. "https://collector.example.com"; empty disables reporting.
+# Only caught-up nodes with positive voting power in the active validator set report.
+# Sends binary version, commit, chain ID, consensus address, and report timestamp.
+# Independent of telemetry.enabled and --otel-endpoint; no other metrics are sent.
+endpoint = ""
+
+# Check eligibility and report immediately after startup, then at this interval.
+interval = "1h"
+
+# Optional HTTP headers for collector authentication. Requires HTTPS when non-empty.
+# Examples: { Authorization = "Bearer <token>" } or { Authorization = "Basic <base64(username:password)>" }.
+# Protect this file and config-sync backups; restart the node after changing credentials.
+headers = {}
 `
 
 func DefaultAppConfig() *serverconfig.Config {

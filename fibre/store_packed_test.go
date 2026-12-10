@@ -14,7 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
-	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	pebbledb "github.com/cockroachdb/pebble/v2"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/stretchr/testify/require"
@@ -367,6 +367,8 @@ func TestPackedSurvivesRestart(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { require.NoError(t, store.Close()) }()
 			require.NotNil(t, store.shards.packed, "packed markers re-attach the packed backend")
+			require.True(t, store.shards.packedMarkersPresent)
+			require.False(t, store.shards.objectMarkersPresent)
 
 			for _, promise := range promises {
 				got, err := store.Get(t.Context(), promise.Commitment)

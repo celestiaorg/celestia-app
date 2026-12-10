@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v12/fibre/state"
-	"github.com/celestiaorg/celestia-app/v12/fibre/validator"
+	"github.com/celestiaorg/celestia-app/v13/fibre/state"
+	"github.com/celestiaorg/celestia-app/v13/fibre/validator"
 	core "github.com/cometbft/cometbft/types"
 )
 

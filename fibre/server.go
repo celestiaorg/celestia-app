@@ -9,10 +9,10 @@ import (
 	"log/slog"
 	"math/bits"
 
-	fibregrpc "github.com/celestiaorg/celestia-app/v12/fibre/internal/grpc"
-	"github.com/celestiaorg/celestia-app/v12/fibre/internal/tlsid"
-	"github.com/celestiaorg/celestia-app/v12/fibre/state"
-	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d"
+	fibregrpc "github.com/celestiaorg/celestia-app/v13/fibre/internal/grpc"
+	"github.com/celestiaorg/celestia-app/v13/fibre/internal/tlsid"
+	"github.com/celestiaorg/celestia-app/v13/fibre/state"
+	"github.com/celestiaorg/celestia-app/v13/pkg/rsema1d"
 	core "github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"go.opentelemetry.io/otel/attribute"
@@ -185,6 +185,7 @@ func (s *Server) Start(ctx context.Context) (err error) {
 		"storage_backend", s.Config.StorageBackend,
 		"object_configured", objectConfigured,
 		"object_markers_present", s.store.shards.objectMarkersPresent,
+		"packed_markers_present", s.store.shards.packedMarkersPresent,
 	}
 	if objectConfigured {
 		objectNamespace := objectCfg.canonical()
