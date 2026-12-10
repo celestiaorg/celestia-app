@@ -12,6 +12,7 @@ import (
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
 	abci "github.com/cometbft/cometbft/abci/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/cosmos/cosmos-sdk/types/tx/signing"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 )
@@ -214,13 +215,14 @@ func (app *App) forwardCheckTx(req *abci.RequestCheckTx, sdkTx sdk.Tx) (*abci.Re
 		return res, nil
 	}
 
-	signerAddr, signerSeq, err := signerDataFromTx(sdkTx)
+	signerAddr, signerSeq, cosigners, err := signerDataFromTx(sdkTx)
 	if err != nil {
 		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), err
 	}
 
 	res.Address = signerAddr
 	res.Sequence = signerSeq
+	res.Cosigners = cosigners
 	// Also on a recheck miss: a full cache refuses admissions until the next sweep.
 	if recheckCacheable(sdkTx) {
 		app.recheckTxs.add(req.Tx, sdkTx)
@@ -240,10 +242,13 @@ func responseCheckTxWithEvents(err error, gw, gu uint64, events []abci.Event, de
 	}
 }
 
-func signerDataFromTx(tx sdk.Tx) (addr []byte, seq uint64, err error) {
+// signerDataFromTx returns the address and the sequence of the tx's first
+// signer, and the other signers of the tx as cosigners, each with the sequence
+// it signed with. The mempool orders the txs of a signer by these sequences.
+func signerDataFromTx(tx sdk.Tx) (addr []byte, seq uint64, cosigners []abci.TxSigner, err error) {
 	sigTx, ok := tx.(authsigning.SigVerifiableTx)
 	if !ok {
-		return nil, 0, fmt.Errorf("tx of type %T does not implement SigVerifiableTx", tx)
+		return nil, 0, nil, fmt.Errorf("tx of type %T does not implement SigVerifiableTx", tx)
 	}
 
 	// GetSignaturesV2 panics on a malformed SignerInfo (e.g. an unset ModeInfo
@@ -251,24 +256,57 @@ func signerDataFromTx(tx sdk.Tx) (addr []byte, seq uint64, err error) {
 	// process, which is not always running under a recover (e.g. the mempool).
 	defer func() {
 		if r := recover(); r != nil {
-			addr, seq, err = nil, 0, fmt.Errorf("failed to get signer data: %v", r)
+			addr, seq, cosigners, err = nil, 0, nil, fmt.Errorf("failed to get signer data: %v", r)
 		}
 	}()
 
 	sigs, err := sigTx.GetSignaturesV2()
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 
 	if len(sigs) == 0 {
-		return nil, 0, fmt.Errorf("tx of type %T contains no signatures", tx)
+		return nil, 0, nil, fmt.Errorf("tx of type %T contains no signatures", tx)
 	}
 
 	if sigs[0].PubKey == nil {
-		return nil, 0, fmt.Errorf("tx signer %d has no associated pubkey", 0)
+		return nil, 0, nil, fmt.Errorf("tx signer %d has no associated pubkey", 0)
 	}
 
-	return sigs[0].PubKey.Address().Bytes(), sigs[0].Sequence, nil
+	cosigners, err = cosignersFromSignatures(sigTx, sigs)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+
+	return sigs[0].PubKey.Address().Bytes(), sigs[0].Sequence, cosigners, nil
+}
+
+// cosignersFromSignatures returns every signer of the tx but the first, each
+// with the sequence of its signature. A tx with one signer has none.
+func cosignersFromSignatures(sigTx authsigning.SigVerifiableTx, sigs []signing.SignatureV2) ([]abci.TxSigner, error) {
+	if len(sigs) < 2 {
+		return nil, nil
+	}
+
+	// Take the addresses from the signers, so this never reads a pubkey that
+	// may be nil. The ante handler checked that the tx has one signature per
+	// signer, in the order of the signers.
+	signers, err := sigTx.GetSigners()
+	if err != nil {
+		return nil, err
+	}
+	if len(signers) != len(sigs) {
+		return nil, fmt.Errorf("tx has %d signers but %d signatures", len(signers), len(sigs))
+	}
+
+	cosigners := make([]abci.TxSigner, 0, len(sigs)-1)
+	for i := 1; i < len(sigs); i++ {
+		cosigners = append(cosigners, abci.TxSigner{
+			Address:  signers[i],
+			Sequence: sigs[i].Sequence,
+		})
+	}
+	return cosigners, nil
 }
 
 // validatePayForFibreTxShape rejects txs that mix MsgPayForFibre with other
