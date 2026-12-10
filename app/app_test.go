@@ -128,6 +128,7 @@ func TestModuleAccountAddrs(t *testing.T) {
 			"celestia1yl6hdjhmkf37639730gffanpzndzdpmhl48edw": true,
 		}
 		want[authtypes.NewModuleAddress("fibre").String()] = true
+		want[authtypes.NewModuleAddress("key_rotation_fee_pool").String()] = true
 		assert.Equal(t, want, got)
 	})
 	t.Run("should be able to rederive the module account addresses from the module names", func(t *testing.T) {
@@ -147,6 +148,7 @@ func TestModuleAccountAddrs(t *testing.T) {
 			"warp",
 			"forwarding",
 			"fibre",
+			"key_rotation_fee_pool",
 		}
 		for _, moduleName := range moduleNames {
 			address := authtypes.NewModuleAddress(moduleName).String()
@@ -177,6 +179,7 @@ func TestBlockedAddresses(t *testing.T) {
 			"warp",
 			"forwarding",
 			"fibre",
+			"key_rotation_fee_pool",
 		}
 		for _, moduleName := range moduleNames {
 			address := authtypes.NewModuleAddress(moduleName).String()

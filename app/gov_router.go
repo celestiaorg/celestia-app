@@ -31,19 +31,22 @@ func (m govModule) EndBlock(ctx context.Context) error {
 // MsgSubmitProposal, see the original handler.
 type govMsgRouter struct {
 	baseapp.MessageRouter
+	// checkBlockMaxBytesFloor runs after a proposal message updates consensus
+	// or staking params.
+	checkBlockMaxBytesFloor func(sdk.Context) error
 }
 
 // Handler implements baseapp.MessageRouter.
 func (r govMsgRouter) Handler(msg sdk.Msg) baseapp.MsgServiceHandler {
-	return govMsgHandler(r.MessageRouter.Handler(msg))
+	return govMsgHandler(r.MessageRouter.Handler(msg), r.checkBlockMaxBytesFloor)
 }
 
 // HandlerByTypeURL implements baseapp.MessageRouter.
 func (r govMsgRouter) HandlerByTypeURL(typeURL string) baseapp.MsgServiceHandler {
-	return govMsgHandler(r.MessageRouter.HandlerByTypeURL(typeURL))
+	return govMsgHandler(r.MessageRouter.HandlerByTypeURL(typeURL), r.checkBlockMaxBytesFloor)
 }
 
-func govMsgHandler(handler baseapp.MsgServiceHandler) baseapp.MsgServiceHandler {
+func govMsgHandler(handler baseapp.MsgServiceHandler, checkBlockMaxBytesFloor func(sdk.Context) error) baseapp.MsgServiceHandler {
 	if handler == nil {
 		return nil
 	}
@@ -80,6 +83,14 @@ func govMsgHandler(handler baseapp.MsgServiceHandler) baseapp.MsgServiceHandler 
 		res, err = handler(ctx, msg)
 		if err != nil {
 			return nil, govMsgError{cause: err}
+		}
+		switch msg.(type) {
+		case *consensustypes.MsgUpdateParams, *stakingtypes.MsgUpdateParams:
+			// x/gov runs a proposal's messages in one cached context, so this
+			// error discards the whole proposal.
+			if err := checkBlockMaxBytesFloor(ctx); err != nil {
+				return nil, govMsgError{cause: err}
+			}
 		}
 		return res, nil
 	}

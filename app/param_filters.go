@@ -20,8 +20,57 @@ func (app *App) GovParamFilters() map[string]ante.ParamFilter {
 		sdk.MsgTypeURL((*banktypes.MsgUpdateParams)(nil)):      bankParamFilter,
 		sdk.MsgTypeURL((*banktypes.MsgSetSendEnabled)(nil)):    bankSendEnabledFilter,
 		sdk.MsgTypeURL((*stakingtypes.MsgUpdateParams)(nil)):   stakingParamFilter,
-		sdk.MsgTypeURL((*consensustypes.MsgUpdateParams)(nil)): consensusParamFilter,
+		sdk.MsgTypeURL((*consensustypes.MsgUpdateParams)(nil)): app.consensusParamFilterWithMaxBytesFloor,
 	}
+}
+
+// consensusParamFilterWithMaxBytesFloor runs consensusParamFilter and rejects
+// a block.max_bytes below the floor for staking's max_validators. It checks a
+// proposal at submission; checkStoredBlockMaxBytesFloor checks it again when
+// it executes, against the state then.
+func (app *App) consensusParamFilterWithMaxBytesFloor(ctx sdk.Context, msg sdk.Msg) error {
+	if err := consensusParamFilter(ctx, msg); err != nil {
+		return err
+	}
+	stakingParams, err := app.StakingKeeper.GetParams(ctx)
+	if err != nil {
+		return err
+	}
+	update := msg.(*consensustypes.MsgUpdateParams) // consensusParamFilter checked the type
+	return checkBlockMaxBytesFloor(update.Block.GetMaxBytes(), update.Evidence.GetMaxBytes(), stakingParams.MaxValidators)
+}
+
+// checkStoredBlockMaxBytesFloor checks the stored block.max_bytes against the
+// floor for the stored max_validators. The gov router runs it after a proposal
+// message updates either, because other messages or proposals can change one
+// of them between submission and execution.
+func (app *App) checkStoredBlockMaxBytesFloor(ctx sdk.Context) error {
+	consensusParams, err := app.ConsensusKeeper.ParamsStore.Get(ctx)
+	if err != nil {
+		return err
+	}
+	stakingParams, err := app.StakingKeeper.GetParams(ctx)
+	if err != nil {
+		return err
+	}
+	return checkBlockMaxBytesFloor(consensusParams.Block.GetMaxBytes(), consensusParams.Evidence.GetMaxBytes(), stakingParams.MaxValidators)
+}
+
+// checkBlockMaxBytesFloor rejects a block.max_bytes too small for the header,
+// evidence and a commit from maxValidators signers. Below it celestia-core's
+// MaxDataBytes panics on every node. ML-DSA-65 commit sizing raised the floor
+// for every key type, to about 336.5 KB at 100 validators.
+func checkBlockMaxBytesFloor(maxBytes, evidenceMaxBytes int64, maxValidators uint32) error {
+	// -1 means celestia-core's MaxBlockSizeBytes; 0 is unset, which only
+	// happens in a context without consensus params.
+	if maxBytes <= 0 {
+		return nil
+	}
+	floor := coretypes.MaxOverheadForBlock + coretypes.MaxHeaderBytes + coretypes.MaxCommitBytes(int(maxValidators)) + evidenceMaxBytes
+	if maxBytes < floor {
+		return errors.Wrapf(sdkerrors.ErrUnauthorized, "block max bytes %d is below %d, the size of a header, evidence and a commit from %d validators", maxBytes, floor, maxValidators)
+	}
+	return nil
 }
 
 // bankParamFilter checks if the parameters in the MsgUpdateParams ensures that only valid changes are allowed.
@@ -65,7 +114,8 @@ func stakingParamFilter(ctx sdk.Context, msg sdk.Msg) error {
 		return errors.Wrapf(sdkerrors.ErrUnauthorized, "invalid unbonding time: expected %s, got %s", want, msgUpdateParams.Params.UnbondingTime)
 	}
 
-	return nil
+	cp := ctx.ConsensusParams()
+	return checkBlockMaxBytesFloor(cp.Block.GetMaxBytes(), cp.Evidence.GetMaxBytes(), msgUpdateParams.Params.MaxValidators)
 }
 
 // consensusParamFilter checks if the parameters in the MsgUpdateParams ensures that only valid changes are allowed.
