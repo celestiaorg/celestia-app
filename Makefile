@@ -251,10 +251,16 @@ lint-complexity:
 .PHONY: lint-complexity
 
 ## govulncheck: Check for vulnerabilities in dependencies.
+# When an imported package has a known vulnerability, govulncheck builds a call
+# graph of the whole module to check reachability. Its live heap then reaches
+# about 11 GB, and with the default GOGC the process grows past the 16 GB of a
+# GitHub-hosted runner, which kills the runner. GOMEMLIMIT makes the GC keep the
+# heap near the live size. It does not change the scan result.
+GOVULNCHECK_GOMEMLIMIT ?= 6GiB
 govulncheck:
 	@echo "--> Running govulncheck"
-	@go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
-	@cd test/docker-e2e && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
+	@GOMEMLIMIT=$(GOVULNCHECK_GOMEMLIMIT) go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
+	@cd test/docker-e2e && GOMEMLIMIT=$(GOVULNCHECK_GOMEMLIMIT) go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
 .PHONY: govulncheck
 
 ## markdown-link-check: Check all links in markdown files for validity.
