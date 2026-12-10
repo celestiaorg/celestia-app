@@ -371,6 +371,11 @@ install-fibre-server:
 	@go build $(BUILD_FLAGS_FIBRE) -o $(shell go env GOPATH)/bin/fibre ./fibre/cmd
 .PHONY: install-fibre-server
 
+## build-fibre-readiness: Build the fibre-readiness tool into the ./build directory. Needs a C compiler; STATIC=true gives the static Linux build.
+build-fibre-readiness:
+	CGO_ENABLED=1 go build -trimpath $(if $(BUILD_TAGS_STATIC),-tags=$(BUILD_TAGS_STATIC)) -ldflags '$(LDFLAGS_STATIC)' -o build/fibre-readiness ./tools/fibre-readiness
+.PHONY: build-fibre-readiness
+
 ## txsim-install: Install the tx simulator.
 txsim-install:
 	@echo "--> Installing tx simulator"
