@@ -564,7 +564,8 @@ func TestStoreRoutesObjectShard(t *testing.T) {
 		CreationTimestamp: time.Unix(1, 0),
 		Signature:         []byte{1},
 	}
-	require.NoError(t, store.Put(t.Context(), promise, shard, promise.CreationTimestamp))
+	pruneAt := time.Now().Add(time.Hour)
+	require.NoError(t, store.Put(t.Context(), promise, shard, pruneAt))
 
 	promiseHash, err := promise.Hash()
 	require.NoError(t, err)
@@ -592,7 +593,7 @@ func TestStoreRoutesObjectShard(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, has)
 	require.True(t, accounted)
-	require.NoError(t, store.Put(t.Context(), promise, shard, promise.CreationTimestamp))
+	require.NoError(t, store.Put(t.Context(), promise, shard, pruneAt))
 	got, err = store.Get(t.Context(), commitment)
 	require.NoError(t, err)
 	require.Equal(t, shard, got)

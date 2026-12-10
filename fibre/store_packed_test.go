@@ -377,13 +377,13 @@ func TestPackedSurvivesRestart(t *testing.T) {
 			}
 
 			promise, hash := packedTestPromise(t)
-			require.NoError(t, store.Put(t.Context(), promise, shard, promise.CreationTimestamp))
+			require.NoError(t, store.Put(t.Context(), promise, shard, time.Now().Add(time.Hour)))
 			markerData, closer, err := store.db.Get(shardKey(promise.Commitment, hash))
 			require.NoError(t, err)
 			require.Equal(t, byte(tt.wantTag), markerData[1])
 			require.NoError(t, closer.Close())
 
-			pruned, _, err := store.PruneBefore(t.Context(), time.Unix(100, 0))
+			pruned, _, err := store.PruneBefore(t.Context(), time.Now().Add(2*time.Hour))
 			require.NoError(t, err)
 			require.Equal(t, n+1, pruned)
 			_, _, objects := fake.count()
@@ -439,8 +439,9 @@ func TestPackedMissingPlainShardIsRepaired(t *testing.T) {
 	store, fake := newPackedStore(t, 2)
 	shard := packedTestShard(2)
 	promise, hash := packedTestPromise(t)
+	pruneAt := time.Now().Add(time.Hour)
 	store.shards.packed.object.client = &failPackedPuts{fakeS3: fake}
-	require.NoError(t, store.Put(t.Context(), promise, shard, promise.CreationTimestamp))
+	require.NoError(t, store.Put(t.Context(), promise, shard, pruneAt))
 	store.shards.packed.object.client = fake
 
 	fake.mu.Lock()
@@ -450,7 +451,7 @@ func TestPackedMissingPlainShardIsRepaired(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, has)
 
-	require.NoError(t, store.Put(t.Context(), promise, shard, promise.CreationTimestamp))
+	require.NoError(t, store.Put(t.Context(), promise, shard, pruneAt))
 	has, err = store.Has(t.Context(), promise.Commitment, hash)
 	require.NoError(t, err)
 	require.True(t, has)
@@ -512,7 +513,7 @@ func TestPackedLargeShardBypassesPacking(t *testing.T) {
 	store.shards.packed.flushDelay = time.Hour // a packed write would block
 	shard := &types.BlobShard{Rlcs: []byte("rlc"), Rows: []*types.BlobRow{{Data: make([]byte, maxPackedShardBytes)}}}
 	promise, hash := packedTestPromise(t)
-	require.NoError(t, store.Put(t.Context(), promise, shard, promise.CreationTimestamp))
+	require.NoError(t, store.Put(t.Context(), promise, shard, time.Now().Add(time.Hour)))
 
 	markerData, closer, err := store.db.Get(shardKey(promise.Commitment, hash))
 	require.NoError(t, err)
@@ -532,6 +533,8 @@ func TestPackedFailedPutFallsBackPerShard(t *testing.T) {
 	promises := make([]*PaymentPromise, n)
 	for i := range promises {
 		promises[i], _ = packedTestPromise(t)
+		// Plain object PUTs need a prune time after the PUT can finish.
+		promises[i].CreationTimestamp = time.Now().Add(time.Hour)
 	}
 	putConcurrently(t, store, promises, shard)
 
@@ -563,23 +566,27 @@ func TestPackedUploadTimeoutScalesWithSize(t *testing.T) {
 	require.Equal(t, 62*time.Second, packedUploadTimeout(30*time.Second, maxPackedObjectBytes))
 }
 
-// TestPackedFailedPutStoresNothing verifies a failed object PUT surfaces the
-// error and commits no marker, so occupancy and reads stay clean.
-func TestPackedFailedPutStoresNothing(t *testing.T) {
+// TestPackedFailedPutKeepsFallbackMarker verifies a failed object PUT surfaces the
+// error and stores no payload. The fallback object marker stays, so pruning
+// deletes anything the failed fallback PUT left in the bucket.
+func TestPackedFailedPutKeepsFallbackMarker(t *testing.T) {
 	store, _ := newPackedStore(t, 2)
 	store.shards.packed.object.client = &s3ObjectClientStub{
 		putObject: func(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
 			return nil, fmt.Errorf("put failed")
 		},
+		headObject: func(context.Context, *s3.HeadObjectInput, ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
+			return nil, &smithy.GenericAPIError{Code: "NotFound"}
+		},
 	}
 	promise, hash := packedTestPromise(t)
-	err := store.Put(t.Context(), promise, packedTestShard(2), promise.CreationTimestamp)
+	err := store.Put(t.Context(), promise, packedTestShard(2), time.Now().Add(time.Hour))
 	require.ErrorContains(t, err, "put failed")
 
 	has, accounted, err := store.shardStatus(t.Context(), promise.Commitment, hash)
 	require.NoError(t, err)
 	require.False(t, has)
-	require.False(t, accounted)
+	require.True(t, accounted)
 }
 
 // TestPackedEnqueueIdempotent verifies a repeated write of an already-packed

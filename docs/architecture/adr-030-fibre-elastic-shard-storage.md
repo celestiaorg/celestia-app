@@ -11,6 +11,7 @@
 - 2026-09-02: Make conditional object writes idempotent
 - 2026-09-02: Define the shard-marker binary format
 - 2026-09-07: Route shard operations through `routedStorage`
+- 2026-12-10: Commit object-mode metadata before the object write so pruning removes failed uploads (PROTOCO-4105)
 
 ## Status
 
@@ -116,26 +117,29 @@ Both durable backends will use the existing shard binary codec. One payload cont
 1. The server validates the upload, payment promise, assignment, and shard.
 2. `Store` calculates the exact encoded size without encoding the shard ([`fibre/store_codec.go:90`](../../fibre/store_codec.go#L90)).
 3. `Store` gets a marker for the primary backend from `routedStorage`.
-4. `Store` passes the marker and shard to `routedStorage.Put`.
-5. `objectBackend` streams `writeShardBinary` into the `PutObject` request body ([`fibre/store_codec.go:33`](../../fibre/store_codec.go#L33)).
-6. The request uses `If-None-Match: *` to prevent an overwrite.
-7. If `PutObject` succeeds, the object write is complete.
-8. If `PutObject` returns `PreconditionFailed`, `objectBackend` treats the object as already written.
-9. Any other object-write error fails the upload.
-10. `Store` commits the Pebble metadata with the `object` backend and encoded payload size.
-11. The server signs and returns the storage promise.
+4. If the shard's prune time is less than one minute away, `Store` rejects it before writing anything, and the server returns `FailedPrecondition`.
+5. `Store` commits the Pebble metadata with the `object` backend and encoded payload size.
+6. `Store` passes the marker and shard to `routedStorage.Put`, under a deadline one minute before the prune time.
+7. `objectBackend` streams `writeShardBinary` into the `PutObject` request body ([`fibre/store_codec.go:33`](../../fibre/store_codec.go#L33)).
+8. The request uses `If-None-Match: *` to prevent an overwrite.
+9. If `PutObject` succeeds, the object write is complete.
+10. If `PutObject` returns `PreconditionFailed`, `objectBackend` treats the object as already written.
+11. Any other object-write error fails the upload.
+12. The server signs and returns the storage promise.
 
 Object storage is authoritative in object mode. Object mode does not write shard payloads to local disk.
 
-If the object write fails with an error other than `PreconditionFailed`, `Store` does not commit metadata or sign the storage promise.
+A failed or cancelled `PutObject` can still create the object. If the object write fails with an error other than `PreconditionFailed`, `Store` keeps the metadata and does not sign the storage promise. Pruning then deletes the key at the prune time whether or not the object exists, and the marker keeps its occupancy reserved until then. A marker without an object reads as missing, so a re-upload of the same promise writes the shard again.
 
-If the Pebble commit fails, `Store` passes the same marker to `routedStorage.Delete`. This routes cleanup to the backend that handled the write.
+The object write ends at least one minute before the prune time, so pruning never deletes the key while the write can still land. The metadata commit does not sync, so a host crash after the object write can still leave an unindexed object. The PUT deadline uses the monotonic clock and the pruner uses wall time, so a wall-clock step or VM pause of more than about a minute during a PUT just before the prune time can also leave one; the bucket lifecycle rule covers both.
 
 #### Local mode
 
 Local mode will keep the current stage, publish, and Pebble commit flow ([`fibre/store.go:146`](../../fibre/store.go#L146)).
 
 The publish step atomically renames the staging file to its final path. The Pebble marker will record `local` and the encoded payload size.
+
+If the Pebble commit fails, `Store` passes the same marker to `routedStorage.Delete`. This routes cleanup to the backend that handled the write.
 
 At startup, `routedStorage` removes incomplete local-mode staging files.
 
@@ -172,7 +176,7 @@ The `Store` API will not change. `Store` will contain `routedStorage` and delega
 
 | Method | Behavior |
 |---|---|
-| `Store.Put` | Call `shards.Put` before the Pebble batch commit. |
+| `Store.Put` | Local: call `shards.Put`, then commit the Pebble batch. Object: commit the Pebble batch, then call `shards.Put`. |
 | `Store.Get` | Get matching shard markers from Pebble, then call `shards.Get` for each matching shard marker. |
 | `Store.Has` | Read Pebble first, then call `shards.Has` for the recorded durable backend. |
 | `Store.PruneBefore` | Call `shards.Delete` before removing the Pebble entries. |
