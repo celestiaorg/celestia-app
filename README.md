@@ -351,7 +351,8 @@ The source of truth for dependencies is the `go.mod` file but the table below de
 
 | celestia-app | celestia-core      | cosmos-sdk                  |
 |--------------|--------------------|-----------------------------|
-| `main`       | `v0.43.x`          | `main` (`v0.53.x` releases) |
+| `main`       | `main`             | `main`                      |
+| `v12.x`      | `v0.43.x`          | `release/v0.53.x-celestia`  |
 | `v11.x`      | `v0.42.x`          | `release/v0.52.x-celestia`  |
 | `v10.x`      | `v0.42.x`          | `release/v0.52.x-celestia`  |
 | `v9.x`       | `v0.40.x`          | `release/v0.52.x-celestia`  |

@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v12/app"
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/pkg/user"
-	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
-	"github.com/celestiaorg/celestia-app/v12/test/util/testfactory"
+	"github.com/celestiaorg/celestia-app/v13/app"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/pkg/user"
+	testutil "github.com/celestiaorg/celestia-app/v13/test/util"
+	"github.com/celestiaorg/celestia-app/v13/test/util/testfactory"
 	"github.com/celestiaorg/go-square/v4/share"
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/stretchr/testify/require"
@@ -60,7 +60,8 @@ func TestPrepareProposalDifferentialPFB(t *testing.T) {
 		}
 		return out
 	}
-	// expiring blob txs pass CheckTx at the committed height but fail ante in the proposal.
+	// expiring blob txs time out at the committed height: CheckTx rejects them, and so does ante
+	// in the proposal.
 	expiring := blobTxs(numExpiring, 100, 300_000, user.SetTimeoutHeight(uint64(testApp.LastBlockHeight())))
 	isExpiring := make(map[string]bool, len(expiring))
 	for _, tx := range expiring {

@@ -10,9 +10,9 @@ import (
 	storetypes "cosmossdk.io/store/types"
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
 	warptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/x/forwarding/keeper"
-	"github.com/celestiaorg/celestia-app/v12/x/forwarding/types"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/x/forwarding/keeper"
+	"github.com/celestiaorg/celestia-app/v13/x/forwarding/types"
 	"github.com/cosmos/cosmos-sdk/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
@@ -77,6 +77,9 @@ func (m *MockBankKeeper) SendCoins(ctx context.Context, from, to sdk.AccAddress,
 
 // MockWarpKeeper implements types.WarpKeeper for testing
 type MockWarpKeeper struct {
+	QuotedFee         sdk.Coins
+	QuoteErr          error
+	CapturedQuote     *warptypes.QueryQuoteRemoteTransferRequest
 	Tokens            []warptypes.HypToken
 	EnrolledRouters   map[uint64]map[uint32]warptypes.RemoteRouter // tokenId -> domain -> router
 	TransferErr       error
@@ -166,33 +169,12 @@ func (m *MockWarpKeeper) GetEnrolledRouter(_ context.Context, tokenId uint64, do
 	return warptypes.RemoteRouter{}, errors.New("no router enrolled")
 }
 
-// MockHyperlaneKeeper implements types.HyperlaneKeeper for testing
-type MockHyperlaneKeeper struct {
-	QuotedFee sdk.Coins
-	QuoteErr  error
-	// CapturedHook records the hook id the keeper quoted against.
-	CapturedHook util.HexAddress
-	// CapturedQuoteMeta records the custom hook metadata the keeper quoted against.
-	CapturedQuoteMeta []byte
-}
-
-func NewMockHyperlaneKeeper() *MockHyperlaneKeeper {
-	return &MockHyperlaneKeeper{}
-}
-
-func (m *MockHyperlaneKeeper) QuoteDispatch(
-	_ context.Context,
-	_ util.HexAddress,
-	hookId util.HexAddress,
-	metadata util.StandardHookMetadata,
-	_ util.HyperlaneMessage,
-) (sdk.Coins, error) {
-	m.CapturedHook = hookId
-	m.CapturedQuoteMeta = metadata.CustomHookMetadata
+func (m *MockWarpKeeper) QuoteRemoteTransfer(_ context.Context, request *warptypes.QueryQuoteRemoteTransferRequest) (*warptypes.QueryQuoteRemoteTransferResponse, error) {
+	m.CapturedQuote = request
 	if m.QuoteErr != nil {
 		return nil, m.QuoteErr
 	}
-	return m.QuotedFee, nil
+	return &warptypes.QueryQuoteRemoteTransferResponse{GasPayment: m.QuotedFee}, nil
 }
 
 // Test helpers
@@ -259,17 +241,16 @@ func padHex(id uint64) string {
 
 // testIGPSetup holds common test fixtures for IGP fee tests
 type testIGPSetup struct {
-	ctx             sdk.Context
-	destDomain      uint32
-	destRecipient   string
-	tokenID         string
-	token           warptypes.HypToken
-	forwardAddr     sdk.AccAddress
-	signer          sdk.AccAddress
-	bankKeeper      *MockBankKeeper
-	warpKeeper      *MockWarpKeeper
-	hyperlaneKeeper *MockHyperlaneKeeper
-	msgServer       types.MsgServer
+	ctx           sdk.Context
+	destDomain    uint32
+	destRecipient string
+	tokenID       string
+	token         warptypes.HypToken
+	forwardAddr   sdk.AccAddress
+	signer        sdk.AccAddress
+	bankKeeper    *MockBankKeeper
+	warpKeeper    *MockWarpKeeper
+	msgServer     types.MsgServer
 }
 
 func newTestIGPSetup(t *testing.T) *testIGPSetup {
@@ -281,7 +262,6 @@ func newTestIGPSetup(t *testing.T) *testIGPSetup {
 	signer := sdk.AccAddress([]byte("signer______________"))
 	bankKeeper := NewMockBankKeeper()
 	warpKeeper := NewMockWarpKeeper()
-	hyperlaneKeeper := NewMockHyperlaneKeeper()
 
 	// Setup TIA collateral token with route
 	tiaToken := createTestHypToken(1, appconsts.BondDenom, warptypes.HYP_TOKEN_TYPE_COLLATERAL)
@@ -292,20 +272,19 @@ func newTestIGPSetup(t *testing.T) *testIGPSetup {
 		destDomain: {Gas: math.NewInt(200000)},
 	}
 
-	k := keeper.NewKeeper(bankKeeper, warpKeeper, hyperlaneKeeper)
+	k := keeper.NewKeeper(bankKeeper, warpKeeper)
 
 	return &testIGPSetup{
-		ctx:             ctx,
-		destDomain:      destDomain,
-		destRecipient:   destRecipient,
-		tokenID:         tiaToken.Id.String(),
-		token:           tiaToken,
-		forwardAddr:     forwardAddr,
-		signer:          signer,
-		bankKeeper:      bankKeeper,
-		warpKeeper:      warpKeeper,
-		hyperlaneKeeper: hyperlaneKeeper,
-		msgServer:       keeper.NewMsgServerImpl(k),
+		ctx:           ctx,
+		destDomain:    destDomain,
+		destRecipient: destRecipient,
+		tokenID:       tiaToken.Id.String(),
+		token:         tiaToken,
+		forwardAddr:   forwardAddr,
+		signer:        signer,
+		bankKeeper:    bankKeeper,
+		warpKeeper:    warpKeeper,
+		msgServer:     keeper.NewMsgServerImpl(k),
 	}
 }
 
@@ -352,7 +331,7 @@ func TestForwardSingleToken_IGPFeeValidation(t *testing.T) {
 			// Setup balances
 			s.bankKeeper.Balances[s.forwardAddr.String()] = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(1000)))
 			s.bankKeeper.Balances[s.signer.String()] = tc.signerBalance
-			s.hyperlaneKeeper.QuotedFee = tc.quotedFee
+			s.warpKeeper.QuotedFee = tc.quotedFee
 
 			msg := types.NewMsgForward(
 				s.signer.String(),
@@ -384,7 +363,7 @@ func TestForwardSingleToken_IGPFeeRefundOnSuccess(t *testing.T) {
 	// Setup balances
 	s.bankKeeper.Balances[s.forwardAddr.String()] = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(1000)))
 	s.bankKeeper.Balances[s.signer.String()] = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(200)))
-	s.hyperlaneKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(100)))
+	s.warpKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(100)))
 
 	// Warp succeeds
 	messageId, _ := util.DecodeHexAddress("0x0000000000000000000000000000000000000000000000000000000000001234")
@@ -429,7 +408,7 @@ func TestForwardSingleToken_IGPFeeRefundFailureReturnsError(t *testing.T) {
 
 	s.bankKeeper.Balances[s.forwardAddr.String()] = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(1000)))
 	s.bankKeeper.Balances[s.signer.String()] = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(200)))
-	s.hyperlaneKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(100)))
+	s.warpKeeper.QuotedFee = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(100)))
 
 	messageId, _ := util.DecodeHexAddress("0x0000000000000000000000000000000000000000000000000000000000001234")
 	s.warpKeeper.TransferMessageId = messageId
@@ -488,7 +467,7 @@ func TestForward_LeavesUnrelatedBalancesUntouched(t *testing.T) {
 		sdk.NewCoin("ibc/unrelated", math.NewInt(42)),
 	)
 	s.bankKeeper.Balances[s.signer.String()] = sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(100)))
-	s.hyperlaneKeeper.QuotedFee = sdk.NewCoins()
+	s.warpKeeper.QuotedFee = sdk.NewCoins()
 
 	messageId, _ := util.DecodeHexAddress("0x0000000000000000000000000000000000000000000000000000000000001234")
 	s.warpKeeper.TransferMessageId = messageId
@@ -549,7 +528,7 @@ func TestForward_LockedCoinsDoNotBlockForwarding(t *testing.T) {
 	s.bankKeeper.Locked[s.forwardAddr.String()] = sdk.NewCoins(
 		sdk.NewCoin(appconsts.BondDenom, lockedAmount),
 	)
-	s.hyperlaneKeeper.QuotedFee = sdk.NewCoins()
+	s.warpKeeper.QuotedFee = sdk.NewCoins()
 
 	messageId, _ := util.DecodeHexAddress("0x0000000000000000000000000000000000000000000000000000000000001234")
 	s.warpKeeper.TransferMessageId = messageId
@@ -625,7 +604,6 @@ func TestForward_SyntheticToken(t *testing.T) {
 			signer := sdk.AccAddress([]byte("signer______________"))
 			bankKeeper := NewMockBankKeeper()
 			warpKeeper := NewMockWarpKeeper()
-			hyperlaneKeeper := NewMockHyperlaneKeeper()
 
 			synthToken := createTestHypToken(2, tc.originDenom, warptypes.HYP_TOKEN_TYPE_SYNTHETIC)
 			forwardAddr, err := deriveTestForwardAddress(destDomain, destRecipient, synthToken.Id.String())
@@ -635,7 +613,7 @@ func TestForward_SyntheticToken(t *testing.T) {
 			warpKeeper.EnrolledRouters[2] = map[uint32]warptypes.RemoteRouter{
 				destDomain: {Gas: math.NewInt(250000)},
 			}
-			hyperlaneKeeper.QuotedFee = sdk.NewCoins()
+			warpKeeper.QuotedFee = sdk.NewCoins()
 
 			messageId, _ := util.DecodeHexAddress("0x0000000000000000000000000000000000000000000000000000000000001234")
 			warpKeeper.TransferMessageId = messageId
@@ -651,7 +629,7 @@ func TestForward_SyntheticToken(t *testing.T) {
 				sdk.NewCoin(appconsts.BondDenom, math.NewInt(11)),
 			)
 
-			k := keeper.NewKeeper(bankKeeper, warpKeeper, hyperlaneKeeper)
+			k := keeper.NewKeeper(bankKeeper, warpKeeper)
 			msgServer := keeper.NewMsgServerImpl(k)
 
 			msg := types.NewMsgForward(

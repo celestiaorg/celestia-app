@@ -53,7 +53,7 @@ In practice the promise JSON and the signatures are produced by the fibre client
 
 ### `MsgPaymentPromiseTimeout`
 
-Settles a promise whose `payment_promise_timeout` has elapsed without a `MsgPayForFibre` landing. Anyone may submit it (no validator signatures required); the same freshness, replay, and balance rules as `MsgPayForFibre` apply, except that timeout requires expiry and skips the normal height-window checks. This is the mechanism that charges for promises that were issued but whose upload never completed.
+Settles a promise whose `payment_promise_timeout` has elapsed without a `MsgPayForFibre` landing. Anyone may submit it (no validator signatures required); the same freshness and replay rules as `MsgPayForFibre` apply, except that timeout requires expiry and skips the normal height-window checks. If the escrow holds less than the payment amount, the timeout charges the remaining balance and the promise is still recorded as processed; it fails only when the escrow is empty. This is the mechanism that charges for promises that were issued but whose upload never completed.
 
 ### `MsgUpdateFibreParams`
 

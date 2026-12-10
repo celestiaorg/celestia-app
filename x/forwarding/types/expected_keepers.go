@@ -9,12 +9,6 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
-// HyperlaneKeeper defines the expected hyperlane core keeper interface for fee quoting.
-type HyperlaneKeeper interface {
-	// QuoteDispatch returns the required fee for dispatching a message
-	QuoteDispatch(ctx context.Context, mailboxId util.HexAddress, overwriteHookId util.HexAddress, metadata util.StandardHookMetadata, message util.HyperlaneMessage) (sdk.Coins, error)
-}
-
 // BankKeeper defines the expected bank keeper interface
 type BankKeeper interface {
 	GetBalance(ctx context.Context, addr sdk.AccAddress, denom string) sdk.Coin
@@ -26,6 +20,9 @@ type BankKeeper interface {
 // This interface wraps the hyperlane-cosmos warp keeper, providing method-based
 // access to state that the underlying keeper exposes via collections.Map fields.
 type WarpKeeper interface {
+	// QuoteRemoteTransfer quotes the hooks used by a remote transfer.
+	QuoteRemoteTransfer(ctx context.Context, request *warptypes.QueryQuoteRemoteTransferRequest) (*warptypes.QueryQuoteRemoteTransferResponse, error)
+
 	// RemoteTransferSynthetic initiates a cross-chain transfer for synthetic tokens
 	RemoteTransferSynthetic(
 		ctx sdk.Context,

@@ -15,7 +15,7 @@ This module persists a map in state from validator address to version that they 
 
 ## State Transitions
 
-The map from validator address to version is updated when a validator signals for a version (`SignalVersion`) and after an upgrade takes place (`ResetTally`).
+The map from validator address to version is updated when a validator signals for a version (`SignalVersion`) and after an upgrade takes place (`ResetTally`). Only bonded validators can add a signal; a validator that left the bonded set can still replace its stored signal. A tally walks the last bonded validator set and reads each validator's signal, so its cost does not grow with the number of stored signals.
 
 ## Messages
 
