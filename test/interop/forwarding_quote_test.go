@@ -8,9 +8,9 @@ import (
 	"cosmossdk.io/math"
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
 	warptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
-	"github.com/celestiaorg/celestia-app/v12/app/params"
-	forwardingkeeper "github.com/celestiaorg/celestia-app/v12/x/forwarding/keeper"
-	forwardingtypes "github.com/celestiaorg/celestia-app/v12/x/forwarding/types"
+	"github.com/celestiaorg/celestia-app/v13/app/params"
+	forwardingkeeper "github.com/celestiaorg/celestia-app/v13/x/forwarding/keeper"
+	forwardingtypes "github.com/celestiaorg/celestia-app/v13/x/forwarding/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 

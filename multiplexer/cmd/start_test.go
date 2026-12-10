@@ -3,8 +3,8 @@ package cmd
 import (
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v12/multiplexer/abci"
-	"github.com/celestiaorg/celestia-app/v12/multiplexer/appd"
+	"github.com/celestiaorg/celestia-app/v13/multiplexer/abci"
+	"github.com/celestiaorg/celestia-app/v13/multiplexer/appd"
 	"github.com/stretchr/testify/require"
 )
 

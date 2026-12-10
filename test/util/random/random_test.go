@@ -5,7 +5,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v12/test/util/random"
+	"github.com/celestiaorg/celestia-app/v13/test/util/random"
 )
 
 func TestBytesConcurrent(t *testing.T) {
