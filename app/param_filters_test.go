@@ -6,14 +6,17 @@ import (
 	"time"
 
 	"cosmossdk.io/errors"
+	"github.com/celestiaorg/celestia-app/v13/app/ante"
 	"github.com/celestiaorg/celestia-app/v13/app/params"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	coretypes "github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	consensustypes "github.com/cosmos/cosmos-sdk/x/consensus/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/stretchr/testify/require"
 )
@@ -221,6 +224,41 @@ func TestConsensusParamFilter(t *testing.T) {
 				require.True(t, errors.IsOf(err, tt.expectedErr))
 				require.Contains(t, err.Error(), tt.expectedErr.Error())
 			}
+		})
+	}
+}
+
+// TestBankSendEnabledFilter checks that governance cannot change per-denom
+// send-enabled flags through MsgSetSendEnabled.
+func TestBankSendEnabledFilter(t *testing.T) {
+	gov := authtypes.NewModuleAddress(govtypes.ModuleName).String()
+	tests := []struct {
+		name string
+		msg  *banktypes.MsgSetSendEnabled
+	}{
+		{
+			name: "disable utia",
+			msg:  &banktypes.MsgSetSendEnabled{Authority: gov, SendEnabled: []*banktypes.SendEnabled{{Denom: params.BondDenom, Enabled: false}}},
+		},
+		{
+			name: "enable another denom",
+			msg:  &banktypes.MsgSetSendEnabled{Authority: gov, SendEnabled: []*banktypes.SendEnabled{{Denom: "atom", Enabled: true}}},
+		},
+		{
+			name: "delete a denom entry",
+			msg:  &banktypes.MsgSetSendEnabled{Authority: gov, UseDefaultFor: []string{params.BondDenom}},
+		},
+		{
+			name: "empty",
+			msg:  &banktypes.MsgSetSendEnabled{Authority: gov},
+		},
+	}
+
+	decorator := ante.NewParamFilterDecorator((*App)(nil).GovParamFilters())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := decorator.ValidateMsgs(sdk.Context{}, []sdk.Msg{tt.msg})
+			require.ErrorIs(t, err, sdkerrors.ErrUnauthorized)
 		})
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	consensustypes "github.com/cosmos/cosmos-sdk/x/consensus/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 )
@@ -57,6 +58,14 @@ func govMsgHandler(handler baseapp.MsgServiceHandler) baseapp.MsgServiceHandler 
 				res, err = nil, govMsgError{cause: errorsmod.ErrPanic}
 			}
 		}()
+		// Send-enabled flags are hardfork-only on every chain. A proposal queued
+		// before the ante filter existed must still fail when it executes.
+		sendEnabled := ante.NewParamFilterDecorator(map[string]ante.ParamFilter{
+			sdk.MsgTypeURL((*banktypes.MsgSetSendEnabled)(nil)): bankSendEnabledFilter,
+		})
+		if err := sendEnabled.ValidateMsgs(ctx, []sdk.Msg{msg}); err != nil {
+			return nil, govMsgError{cause: err}
+		}
 		// Revalidate queued proposals against the policy at execution, including
 		// nested authz/proposal messages. Pre-v12 behavior stays unchanged.
 		if appconsts.CortoV12Active(ctx.ChainID(), ctx.ConsensusParams().Version.GetApp()) {
