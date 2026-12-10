@@ -123,9 +123,9 @@ func newStoreBench(ctx context.Context, cfg fibre.ServerConfig, w workload, out 
 		return nil, err
 	}
 	if b.object {
-		fmt.Fprintf(out, "Store: S3, bucket %s under %s\n\n", cfg.ObjectStorage.Bucket, b.runPrefix())
+		fmt.Fprintf(out, "Store: S3, bucket %s under %s\n", cfg.ObjectStorage.Bucket, b.runPrefix())
 	} else {
-		fmt.Fprintf(out, "Store: local, in %s\n\n", b.dir)
+		fmt.Fprintf(out, "Store: local, in %s\n", b.dir)
 	}
 
 	for i := range connections {
