@@ -125,13 +125,12 @@ func consensusParamFilter(ctx sdk.Context, msg sdk.Msg) error {
 		return errors.Wrapf(sdkerrors.ErrInvalidType, "expected %T, got %T", (*consensustypes.MsgUpdateParams)(nil), msg)
 	}
 
-	validatorParams := coretypes.DefaultConsensusParams().ToProto().Validator
 	updateParams, err := msgUpdateParams.ToProtoConsensusParams()
 	if err != nil {
 		return err
 	}
 
-	if !updateParams.Validator.Equal(validatorParams) {
+	if !appconsts.ValidatorPubKeyTypesAllowed(ctx.ConsensusParams().Validator.GetPubKeyTypes(), updateParams.Validator.GetPubKeyTypes()) {
 		return errors.Wrapf(sdkerrors.ErrUnauthorized, "invalid validator parameters")
 	}
 
