@@ -231,6 +231,10 @@ func TestUnbondedValidatorCanReplaceItsSignal(t *testing.T) {
 
 // TestTallyCostDoesNotGrowWithStaleSignals checks that signals stored for
 // validators outside the bonded set do not add to the gas of a tally.
+//
+// The mock staking keeper charges no gas, so this test measures only the gas
+// of signal store reads. Gas that the real staking keeper charges for
+// iterating the bonded set is not covered here.
 func TestTallyCostDoesNotGrowWithStaleSignals(t *testing.T) {
 	tallyGas := func(stale int) uint64 {
 		k, ctx, stakingKeeper := setup(t)
