@@ -128,9 +128,13 @@ func (s *CelestiaTestSuite) TestAllUpgrades() {
 			baseAppVersion:   10,
 			targetAppVersion: 11,
 		},
+		// The v12.x branch defines the 11 -> 12 upgrade and this image has no
+		// v12 binary to embed yet, so jump from v11 straight to v13; the v13
+		// handler then runs the v12 upgrade's steps. Replace with 11 -> 12 and
+		// 12 -> 13 once a v12 release is embedded.
 		{
 			baseAppVersion:   11,
-			targetAppVersion: 12,
+			targetAppVersion: 13,
 		},
 	}
 

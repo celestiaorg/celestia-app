@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	upgradetypes "cosmossdk.io/x/upgrade/types"
 	"github.com/celestiaorg/celestia-app/v12/app"
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v12/test/util"
@@ -15,7 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCortoV12Upgrade(t *testing.T) {
+// TestCortoUpgradeFromV11 checks the v12 upgrade's Corto steps when a chain
+// upgrades from v11 straight to v13.
+func TestCortoUpgradeFromV11(t *testing.T) {
 	for _, chain := range []string{appconsts.CortoChainID, appconsts.MochaChainID, appconsts.MainnetChainID, "other"} {
 		for _, before := range []time.Duration{10 * time.Minute, 337 * time.Hour} {
 			t.Run(chain+before.String(), func(t *testing.T) {
@@ -40,7 +41,7 @@ func TestCortoV12Upgrade(t *testing.T) {
 				shares := dels[0].Shares.QuoInt64(4)
 				oldCompletion, _, err := a.StakingKeeper.Undelegate(ctx, del, val, shares)
 				require.NoError(t, err)
-				require.NoError(t, a.UpgradeKeeper.ApplyUpgrade(ctx, upgradetypes.Plan{Name: "v12", Height: 1}))
+				require.NoError(t, upgradeFromV11(t, a, ctx))
 				want := before
 				cp.Evidence.MaxAgeNumBlocks = appconsts.MaxAgeNumBlocks
 				if chain == appconsts.CortoChainID {
@@ -88,9 +89,11 @@ func TestCortoEvidenceRequiresBothBoundsToExpire(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a, _, _ := util.NewTestAppWithGenesisSet(app.DefaultConsensusParams())
 			ctx := a.NewContext(false).WithChainID(appconsts.CortoChainID).WithBlockHeight(1).WithBlockTime(util.GenesisTime)
-			require.NoError(t, a.UpgradeKeeper.ApplyUpgrade(ctx, upgradetypes.Plan{Name: "v12", Height: 1}))
 			cp, err := a.ConsensusKeeper.ParamsStore.Get(ctx)
 			require.NoError(t, err)
+			// Corto's limits, which its v12 upgrade set (10 minutes, 500 blocks).
+			cp.Evidence.MaxAgeDuration, cp.Evidence.MaxAgeNumBlocks = appconsts.GetEvidenceAgeLimits(appconsts.CortoChainID, appconsts.Version)
+			require.NoError(t, a.ConsensusKeeper.ParamsStore.Set(ctx, cp))
 			vals, err := a.StakingKeeper.GetAllValidators(ctx)
 			require.NoError(t, err)
 			cons, err := vals[0].GetConsAddr()
