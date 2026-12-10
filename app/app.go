@@ -381,20 +381,21 @@ func newApp(
 	}
 	app.UpgradeKeeper = upgradekeeper.NewKeeper(skipUpgradeHeights, runtime.NewKVStoreService(keys[upgradetypes.StoreKey]), encodingConfig.Codec, NodeHome, app.BaseApp, govModuleAddr)
 
+	app.SignalKeeper = signal.NewKeeper(
+		encodingConfig.Codec,
+		keys[signaltypes.StoreKey],
+		app.StakingKeeper,
+		app.BaseApp,
+	)
+
 	// Register the staking hooks. NOTE: stakingKeeper is passed by reference
 	// above so that it will contain these hooks.
 	app.StakingKeeper.SetHooks(
 		stakingtypes.NewMultiStakingHooks(
 			app.DistrKeeper.Hooks(),
 			app.SlashingKeeper.Hooks(),
+			app.SignalKeeper.Hooks(),
 		),
-	)
-
-	app.SignalKeeper = signal.NewKeeper(
-		encodingConfig.Codec,
-		keys[signaltypes.StoreKey],
-		app.StakingKeeper,
-		app.BaseApp,
 	)
 
 	app.IBCKeeper = ibckeeper.NewKeeper(
