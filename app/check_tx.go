@@ -103,9 +103,29 @@ func (app *App) CheckTx(req *abci.RequestCheckTx) (*abci.ResponseCheckTx, error)
 			return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
 		}
 	}
+<<<<<<< HEAD
 
 	return app.forwardCheckTx(req, sdkTx)
+=======
+	// Like the usage, the execution group is only reported on the first
+	// check.
+	if isPFF && req.Type == abci.CheckTxType_New {
+		res.ExecutionGroup = executionGroupPayForFibre
+	}
+	return res, nil
+>>>>>>> fb04b98 (fix(app): [high] report the execution group of a tx in CheckTx (#8903))
 }
+
+// The execution groups that CheckTx reports a tx in. A block runs its txs in
+// ascending order of execution group: FilteredSquareBuilder.Fill puts the sdk
+// txs first, then the blob txs, then the PayForFibre txs. The mempool uses the
+// group to reap a signer's txs only in an order that a block can run them in.
+const (
+	// executionGroupSDK is the zero value, so CheckTx does not set it.
+	executionGroupSDK uint32 = iota
+	executionGroupBlob
+	executionGroupPayForFibre
+)
 
 // recheckCacheable allows only messages whose wrapper checks are pure and whose
 // decode stays near their raw size, so the cache's byte budget bounds its memory.
@@ -175,6 +195,9 @@ func (app *App) handleBlobCheckTx(req *abci.RequestCheckTx, btx *blobtx.BlobTx) 
 	// re-validation and invalid spam cannot evict legitimate entries.
 	if req.Type == abci.CheckTxType_New {
 		app.txCache.Set(btx.Tx, btx.Blobs)
+		// The mempool keeps the execution group from the first check and
+		// ignores recheck responses, so a recheck reports none.
+		res.ExecutionGroup = executionGroupBlob
 	}
 
 	return res, nil
