@@ -140,7 +140,7 @@ func FuzzParamFilterDecorator(f *testing.F) {
 	f.Add(fuzzutil.Records(paramFilterNodeWidth, node(1, 1, 0, 0), node(2, 1, 0, 0)))
 
 	enc := encoding.MakeConfig(ModuleEncodingRegisters...)
-	decorator := ante.NewParamFilterDecorator((*App)(nil).GovParamFilters())
+	decorator := ante.NewParamFilterDecorator(statelessGovParamFilters())
 	addr := sdk.AccAddress(bytes.Repeat([]byte{1}, 20))
 	f.Fuzz(func(t *testing.T, records []byte) {
 		tree := &paramTree{c: fuzzutil.New(records), addr: addr}
