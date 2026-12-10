@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -123,4 +125,35 @@ func TestSweep(t *testing.T) {
 	require.NoError(t, sweep(t.Context(), f, "bucket", "p/run/", 0))
 	require.Empty(t, f.listings)
 	require.Equal(t, []string{"p/run/a", "p/run/b", "p/run/c", "p/run/late"}, f.deleted)
+}
+
+func TestNetwork(t *testing.T) {
+	ref := &refNode{}
+	srv := httptest.NewServer(ref)
+	defer srv.Close()
+	// The byte counts are checked, not the speed of the test host.
+	p := netParams{duration: time.Second, minSuccess: 0.1}
+	ingress := newWorkload(0.0102).ingress()
+
+	res, err := checkNetwork(t.Context(), srv.URL, ingress, p, io.Discard)
+	require.NoError(t, err)
+	require.True(t, res.ok(), "%+v", res)
+	require.LessOrEqual(t, res.Download.Result, 1.001*res.Download.Target)
+	require.LessOrEqual(t, res.Upload.Result, 1.001*res.Upload.Target)
+	moved := float64(leaseBudget - ref.cur.left.Load())
+	require.GreaterOrEqual(t, moved, res.Download.Result+res.Upload.Result)
+
+	// During the lease another IP may ping, not transfer.
+	for path, code := range map[string]int{"/ping": http.StatusOK, "/down": http.StatusServiceUnavailable} {
+		other := httptest.NewRequest(http.MethodGet, path, nil)
+		other.RemoteAddr = "192.0.2.7:1234"
+		rec := httptest.NewRecorder()
+		ref.ServeHTTP(rec, other)
+		require.Equal(t, code, rec.Code, path)
+	}
+
+	// A spent budget ends the lease for its own IP too.
+	ref.cur.left.Store(0)
+	_, err = checkNetwork(t.Context(), srv.URL, ingress, p, io.Discard)
+	require.ErrorIs(t, err, errBusy)
 }
