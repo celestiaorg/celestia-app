@@ -12,6 +12,7 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	pebbledb "github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -91,4 +92,28 @@ func (b *failingRPCBackend) Put(context.Context, Commitment, []byte, *types.Blob
 		b.onPut()
 	}
 	return b.err
+}
+
+// An upload shed because every shard write slot stayed busy must reach the
+// client as ResourceExhausted with a retry hint, so it backs off and retries.
+func TestUploadShardWritesBusyIsResourceExhausted(t *testing.T) {
+	defer func(wait time.Duration) { shardWriteWait = wait }(shardWriteWait)
+	shardWriteWait = 10 * time.Millisecond
+	server, request := newCoordinatedUploadTest(t)
+	local, err := server.store.shards.localBackend()
+	require.NoError(t, err)
+	require.True(t, local.writes.TryAcquire(maxShardWriteBytes))
+
+	_, err = server.UploadShard(t.Context(), request(0))
+	require.Equal(t, codes.ResourceExhausted, status.Code(err))
+	require.Equal(t, "fibre shard writes busy", status.Convert(err).Message())
+	var retry *errdetails.RetryInfo
+	for _, d := range status.Convert(err).Details() {
+		if ri, ok := d.(*errdetails.RetryInfo); ok {
+			retry = ri
+		}
+	}
+	require.NotNil(t, retry)
+	require.Positive(t, retry.GetRetryDelay().AsDuration())
+	require.Zero(t, server.occ.usage())
 }
