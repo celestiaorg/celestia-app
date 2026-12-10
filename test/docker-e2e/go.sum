@@ -161,8 +161,8 @@ github.com/btcsuite/btcd/btcutil v1.2.0/go.mod h1:/Taflm113pYjUpbWKKQEfa6XOtI/+W
 github.com/bufbuild/protocompile v0.14.1 h1:iA73zAf/fyljNjQKwYzUHD6AD4R8KMasmwa/FBatYVw=
 github.com/bufbuild/protocompile v0.14.1/go.mod h1:ppVdAIhbr2H8asPk6k4pY7t9zB1OU5DoEw9xY/FUi1c=
 github.com/casbin/casbin/v2 v2.1.2/go.mod h1:YcPU1XXisHhLzuxH9coDNf2FbKpjGlbCg3n9yuLkIJQ=
-github.com/celestiaorg/celestia-core v0.43.0 h1:gICahC5TwvONopC2XtZa+y6hnsHL9fW+OPQHk7bDf3Y=
-github.com/celestiaorg/celestia-core v0.43.0/go.mod h1:9sUE0FlFAk2b7PGhDqx+I9UrdxAPmOQRkyDbFCIRWFU=
+github.com/celestiaorg/celestia-core v0.43.1 h1:PQ1eeCdyHCvDU5fkAdfkjzPNzDwwkKOqvgxq7SJFkdg=
+github.com/celestiaorg/celestia-core v0.43.1/go.mod h1:9sUE0FlFAk2b7PGhDqx+I9UrdxAPmOQRkyDbFCIRWFU=
 github.com/celestiaorg/cosmos-db v1.1.3-celestia.1 h1:XjoepEwTROcy2J7q6Oe9vjaRLpgFP4PYrQDKiCYFJpY=
 github.com/celestiaorg/cosmos-db v1.1.3-celestia.1/go.mod h1:kN+wGsnwUJZYn8Sy5Q2O0vCYA99MJllkKASbs6Unb9U=
 github.com/celestiaorg/cosmos-sdk v0.53.10 h1:T3dkGv9ky//aYPuw+HZ9FWArYes/hg23Z4MMJXr+qIM=
