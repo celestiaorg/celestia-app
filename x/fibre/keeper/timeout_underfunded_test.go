@@ -5,9 +5,9 @@ import (
 	"time"
 
 	"cosmossdk.io/math"
-	"github.com/celestiaorg/celestia-app/v12/fibre"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v13/fibre"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
