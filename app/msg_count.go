@@ -5,16 +5,10 @@ import (
 	"encoding/json"
 
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
-<<<<<<< HEAD
 	"github.com/celestiaorg/celestia-app/v12/app/ante"
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	zkismtypes "github.com/celestiaorg/celestia-app/v12/x/zkism/types"
-=======
-	"github.com/celestiaorg/celestia-app/v13/app/ante"
-	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	abci "github.com/cometbft/cometbft/abci/types"
->>>>>>> 121a0ca (fix(app): [high] report tx usage and per-block limits to the mempool (#8815))
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	txtypes "github.com/cosmos/cosmos-sdk/types/tx"
 	"github.com/cosmos/cosmos-sdk/x/authz"
