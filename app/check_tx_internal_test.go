@@ -43,7 +43,7 @@ func TestSignerDataFromTxMalformedModeInfo(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NotPanics(t, func() {
-		_, _, err := signerDataFromTx(sdkTx)
+		_, _, _, err := signerDataFromTx(sdkTx)
 		require.Error(t, err)
 	})
 }
