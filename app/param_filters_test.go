@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"cosmossdk.io/errors"
-	"github.com/celestiaorg/celestia-app/v12/app/ante"
-	"github.com/celestiaorg/celestia-app/v12/app/params"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/app/ante"
+	"github.com/celestiaorg/celestia-app/v13/app/params"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	coretypes "github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"

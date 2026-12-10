@@ -5,10 +5,10 @@ package cmd
 import (
 	"context"
 
-	"github.com/celestiaorg/celestia-app/v12/app"
-	"github.com/celestiaorg/celestia-app/v12/app/appdb"
-	"github.com/celestiaorg/celestia-app/v12/app/observability"
-	"github.com/celestiaorg/celestia-app/v12/internal/version"
+	"github.com/celestiaorg/celestia-app/v13/app"
+	"github.com/celestiaorg/celestia-app/v13/app/appdb"
+	"github.com/celestiaorg/celestia-app/v13/app/observability"
+	"github.com/celestiaorg/celestia-app/v13/internal/version"
 	"github.com/cometbft/cometbft/node"
 	"github.com/cometbft/cometbft/proxy"
 	"github.com/cosmos/cosmos-sdk/client"

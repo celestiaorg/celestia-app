@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/test/util/genesis"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/test/util/genesis"
 	"github.com/spf13/cobra"
 )
 

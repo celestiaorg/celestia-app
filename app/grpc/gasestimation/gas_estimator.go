@@ -7,7 +7,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
 	cmtclient "github.com/cometbft/cometbft/rpc/client"
 	"github.com/cometbft/cometbft/types"
