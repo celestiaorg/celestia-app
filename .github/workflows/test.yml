@@ -258,6 +258,8 @@ jobs:
           - testcase: TestStateSyncWithAppUpgrade
             prepull: ghcr.io/celestiaorg/txsim:v9.0.4
           - testcase: TestUpgradeLatest
+          - testcase: TestRemoteSignerKMS
+            prepull: ghcr.io/celestiaorg/kms:v0.1.1-celestia
           - testcase: TestPFMMultiHop
             entrypoint: TestPFMTestSuite
             prepull: ghcr.io/informalsystems/hermes:1.13.1
