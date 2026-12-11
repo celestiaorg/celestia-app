@@ -2,31 +2,58 @@ package ante
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	storetypes "cosmossdk.io/store/types"
+	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
-	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	"github.com/cosmos/cosmos-sdk/x/auth/ante"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	"github.com/cosmos/cosmos-sdk/x/authz"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	"github.com/cosmos/gogoproto/proto"
 	"github.com/stretchr/testify/require"
+	protov2 "google.golang.org/protobuf/proto"
 )
 
-// signerTx is a SigVerifiableTx that answers GetSigners and GetPubKeys, the
-// methods MlDsaGateDecorator calls.
+// signerTx is a SigVerifiableTx that answers the methods MlDsaGateDecorator
+// calls.
 type signerTx struct {
 	pubKeyTx
-	signers [][]byte
+	signers    [][]byte
+	msgs       []sdk.Msg
+	feeGranter []byte
 }
 
 func (tx signerTx) GetSigners() ([][]byte, error) { return tx.signers, nil }
+func (tx signerTx) GetMsgs() []sdk.Msg            { return tx.msgs }
+func (tx signerTx) FeeGranter() []byte            { return tx.feeGranter }
+func (tx signerTx) FeePayer() []byte              { return tx.signers[0] }
+func (tx signerTx) GetGas() uint64                { return 0 }
+func (tx signerTx) GetFee() sdk.Coins             { return nil }
+
+// fakeMsgSigners returns the signer of a MsgSend, the only message the tests
+// put inside a MsgExec.
+type fakeMsgSigners struct{}
+
+func (fakeMsgSigners) GetMsgV1Signers(msg proto.Message) ([][]byte, protov2.Message, error) {
+	send, ok := msg.(*banktypes.MsgSend)
+	if !ok {
+		return nil, nil, fmt.Errorf("unexpected message %T", msg)
+	}
+	from, err := sdk.AccAddressFromBech32(send.FromAddress)
+	return [][]byte{from}, nil, err
+}
 
 type fakeAccountKeeper struct {
+	ante.AccountKeeper
 	accounts map[string]sdk.AccountI
 }
 
@@ -61,14 +88,23 @@ func TestMlDsaGateDecorator(t *testing.T) {
 		}
 		return map[string]sdk.AccountI{string(addr): acc}
 	}
+	// execFrom is a MsgExec that other signs to send addr's funds under an
+	// authz grant from addr.
+	execFrom := func() []sdk.Msg {
+		send := banktypes.NewMsgSend(addr, other, sdk.NewCoins(sdk.NewInt64Coin("utia", 1)))
+		exec := authz.NewMsgExec(other, []sdk.Msg{send})
+		return []sdk.Msg{&exec}
+	}
 
 	testCases := []struct {
-		name     string
-		enabled  bool
-		signers  [][]byte
-		pubKeys  []cryptotypes.PubKey
-		accounts map[string]sdk.AccountI
-		wantErr  bool
+		name       string
+		enabled    bool
+		signers    [][]byte
+		pubKeys    []cryptotypes.PubKey
+		accounts   map[string]sdk.AccountI
+		msgs       []sdk.Msg
+		feeGranter []byte
+		wantErr    bool
 	}{
 		{name: "secp256k1", signers: [][]byte{addr}, pubKeys: []cryptotypes.PubKey{secp}},
 		{name: "classic multisig", signers: [][]byte{addr}, pubKeys: []cryptotypes.PubKey{classicMultisig}},
@@ -81,14 +117,20 @@ func TestMlDsaGateDecorator(t *testing.T) {
 		{name: "second signer ml-dsa-65", signers: [][]byte{other, addr}, pubKeys: []cryptotypes.PubKey{secp, mlDsa}, wantErr: true},
 		{name: "ml-dsa-65 in account state, key omitted", signers: [][]byte{addr}, pubKeys: []cryptotypes.PubKey{nil}, accounts: accountWith(mlDsa), wantErr: true},
 		{name: "hybrid in account state, secp256k1 in signer info", signers: [][]byte{addr}, pubKeys: []cryptotypes.PubKey{secp}, accounts: accountWith(hybrid), wantErr: true},
+		{name: "authz grant from secp256k1 account", signers: [][]byte{other}, pubKeys: []cryptotypes.PubKey{secp}, accounts: accountWith(secp), msgs: execFrom()},
+		{name: "fee grant from secp256k1 account", signers: [][]byte{other}, pubKeys: []cryptotypes.PubKey{secp}, accounts: accountWith(secp), feeGranter: addr},
+		{name: "authz grant from ml-dsa-65 account", signers: [][]byte{other}, pubKeys: []cryptotypes.PubKey{secp}, accounts: accountWith(mlDsa), msgs: execFrom(), wantErr: true},
+		{name: "authz grant from hybrid account", signers: [][]byte{other}, pubKeys: []cryptotypes.PubKey{secp}, accounts: accountWith(hybrid), msgs: execFrom(), wantErr: true},
+		{name: "fee grant from ml-dsa-65 account", signers: [][]byte{other}, pubKeys: []cryptotypes.PubKey{secp}, accounts: accountWith(mlDsa), feeGranter: addr, wantErr: true},
+		{name: "enabled: authz grant from ml-dsa-65 account", enabled: true, signers: [][]byte{other}, pubKeys: []cryptotypes.PubKey{secp}, accounts: accountWith(mlDsa), msgs: execFrom()},
 		{name: "enabled: ml-dsa-65", enabled: true, signers: [][]byte{addr}, pubKeys: []cryptotypes.PubKey{mlDsa}},
 		{name: "enabled: hybrid in account state", enabled: true, signers: [][]byte{addr}, pubKeys: []cryptotypes.PubKey{nil}, accounts: accountWith(hybrid)},
 	}
 	for _, tc := range testCases {
 		for _, simulate := range []bool{false, true} {
 			t.Run(tc.name, func(t *testing.T) {
-				decorator := NewMlDsaGateDecorator(fakeAccountKeeper{accounts: tc.accounts}, fakeMlDsaParams(tc.enabled))
-				tx := signerTx{pubKeyTx: pubKeyTx{pubKeys: tc.pubKeys}, signers: tc.signers}
+				decorator := NewMlDsaGateDecorator(fakeAccountKeeper{accounts: tc.accounts}, fakeMlDsaParams(tc.enabled), fakeMsgSigners{})
+				tx := signerTx{pubKeyTx: pubKeyTx{pubKeys: tc.pubKeys}, signers: tc.signers, msgs: tc.msgs, feeGranter: tc.feeGranter}
 				ctx := sdk.Context{}.WithGasMeter(storetypes.NewGasMeter(1_000_000))
 				called := false
 				next := func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) {

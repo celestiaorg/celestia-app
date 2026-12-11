@@ -1,8 +1,6 @@
 package ante
 
 import (
-	"context"
-
 	errorsmod "cosmossdk.io/errors"
 	storetypes "cosmossdk.io/store/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
@@ -10,39 +8,47 @@ import (
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	"github.com/cosmos/cosmos-sdk/x/auth/ante"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
+	"github.com/cosmos/cosmos-sdk/x/authz"
+	"github.com/cosmos/gogoproto/proto"
+	protov2 "google.golang.org/protobuf/proto"
 )
 
 var _ sdk.AnteDecorator = MlDsaGateDecorator{}
-
-// MlDsaAccountKeeper is what MlDsaGateDecorator needs from the account keeper.
-type MlDsaAccountKeeper interface {
-	GetAccount(ctx context.Context, addr sdk.AccAddress) sdk.AccountI
-}
 
 // MlDsaParams reports whether governance has enabled ML-DSA-65 keys.
 type MlDsaParams interface {
 	IsMlDsa65Enabled(ctx sdk.Context) bool
 }
 
-// MlDsaGateDecorator rejects a tx with a signer that uses an ML-DSA-65 key,
-// alone or in a multisig, while x/pqaccount has ML-DSA-65 keys disabled. It
-// checks the key in the signer info and the key already in account state,
-// because signature verification uses the stored key when there is one.
-// Disabling the keys again freezes ML-DSA-65 accounts without losing funds.
-type MlDsaGateDecorator struct {
-	accountKeeper MlDsaAccountKeeper
-	params        MlDsaParams
+// MsgSigners returns the signers of a message; the app codec implements it.
+type MsgSigners interface {
+	GetMsgV1Signers(msg proto.Message) ([][]byte, protov2.Message, error)
 }
 
-func NewMlDsaGateDecorator(accountKeeper MlDsaAccountKeeper, params MlDsaParams) MlDsaGateDecorator {
-	return MlDsaGateDecorator{accountKeeper: accountKeeper, params: params}
+// MlDsaGateDecorator rejects a tx that an ML-DSA-65 key, alone or in a
+// multisig, authorizes while x/pqaccount has ML-DSA-65 keys disabled. It
+// checks the signers' keys in the signer infos and in account state, because
+// signature verification uses the stored key when there is one. It also
+// checks the stored keys of the fee granter and of the accounts whose
+// messages a MsgExec runs, because an account's grants act for it without
+// its signature. Disabling the keys again so freezes ML-DSA-65 accounts
+// without losing funds.
+type MlDsaGateDecorator struct {
+	accountKeeper ante.AccountKeeper
+	params        MlDsaParams
+	msgSigners    MsgSigners
+}
+
+func NewMlDsaGateDecorator(accountKeeper ante.AccountKeeper, params MlDsaParams, msgSigners MsgSigners) MlDsaGateDecorator {
+	return MlDsaGateDecorator{accountKeeper: accountKeeper, params: params, msgSigners: msgSigners}
 }
 
 func (d MlDsaGateDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
 	// Read state without charging gas, so the gate does not change the gas
 	// of any tx. The work is one params read and one account read per
-	// signer, which the tx size gas already bounds.
+	// authorizing address, which the tx size gas already bounds.
 	unmetered := ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
 	if d.params.IsMlDsa65Enabled(unmetered) {
 		return next(ctx, tx, simulate)
@@ -55,19 +61,41 @@ func (d MlDsaGateDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool
 	if err != nil {
 		return ctx, err
 	}
-	signers, err := sigTx.GetSigners()
-	if err != nil {
-		return ctx, err
-	}
 	for i, pk := range pubKeys {
 		if containsMlDsa65(pk) {
 			return ctx, errorsmod.Wrapf(sdkerrors.ErrInvalidPubKey, "signer index %d: ML-DSA-65 keys are disabled", i)
 		}
 	}
-	for i, signer := range signers {
-		acc := d.accountKeeper.GetAccount(unmetered, signer)
+	accounts, err := sigTx.GetSigners()
+	if err != nil {
+		return ctx, err
+	}
+	if feeTx, ok := tx.(sdk.FeeTx); ok && len(feeTx.FeeGranter()) > 0 {
+		accounts = append(accounts, feeTx.FeeGranter())
+	}
+	// NestedMsgDecorator rejects a MsgExec inside a MsgExec or a proposal,
+	// so only top-level ones can run a granter's messages.
+	for _, msg := range sigTx.GetMsgs() {
+		exec, ok := msg.(*authz.MsgExec)
+		if !ok {
+			continue
+		}
+		inner, err := exec.GetMessages()
+		if err != nil {
+			return ctx, err
+		}
+		for _, innerMsg := range inner {
+			signers, _, err := d.msgSigners.GetMsgV1Signers(innerMsg)
+			if err != nil {
+				return ctx, err
+			}
+			accounts = append(accounts, signers...)
+		}
+	}
+	for _, addr := range accounts {
+		acc := d.accountKeeper.GetAccount(unmetered, addr)
 		if acc != nil && containsMlDsa65(acc.GetPubKey()) {
-			return ctx, errorsmod.Wrapf(sdkerrors.ErrInvalidPubKey, "signer index %d: ML-DSA-65 keys are disabled", i)
+			return ctx, errorsmod.Wrapf(sdkerrors.ErrInvalidPubKey, "account %s: ML-DSA-65 keys are disabled", sdk.AccAddress(addr))
 		}
 	}
 	return next(ctx, tx, simulate)

@@ -35,6 +35,7 @@ func NewAnteHandler(
 	paramFilters map[string]ParamFilter,
 	fibreKeeper FibreKeeper,
 	mlDsaParams MlDsaParams,
+	msgSigners MsgSigners,
 	sigCache *sigcache.Cache,
 	sdkMessageCounter SDKMessageCounter,
 	pendingNextSequence PendingNextSequenceFn,
@@ -65,9 +66,10 @@ func NewAnteHandler(
 		// Ensure that the tx's gas price is >= the network minimum gas price.
 		// Side effect: deducts fees from the fee payer. Sets the tx priority in context.
 		ante.NewDeductFeeDecorator(accountKeeper, bankKeeper, feegrantKeeper, ValidateTxFeeWrapper(minfeeKeeper)),
-		// Reject ML-DSA-65 signer keys, in the signer info or in account
-		// state, until governance enables them in x/pqaccount.
-		NewMlDsaGateDecorator(accountKeeper, mlDsaParams),
+		// Reject a tx that an ML-DSA-65 key authorizes, as a signer, a fee
+		// granter or an authz granter, until governance enables ML-DSA-65
+		// keys in x/pqaccount.
+		NewMlDsaGateDecorator(accountKeeper, mlDsaParams, msgSigners),
 		// Ensure that every signer public key has the length of its type.
 		// Contract: must be called before SetPubKeyDecorator, which panics on
 		// a wrong-length key.

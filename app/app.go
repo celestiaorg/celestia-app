@@ -861,6 +861,7 @@ func (app *App) newAnteHandler(signModeHandler *txsigning.HandlerMap) sdk.AnteHa
 		app.GovParamFilters(),
 		fibreKeeper,
 		app.PqAccountKeeper,
+		app.AppCodec(),
 		app.sigCache,
 		app.CountSDKMessages,
 		app.pendingNextSequence,
