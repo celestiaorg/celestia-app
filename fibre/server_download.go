@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
@@ -50,6 +51,19 @@ func (s *Server) DownloadShard(ctx context.Context, req *types.DownloadShardRequ
 			s.log.DebugContext(ctx, "no blob shard found for commitment", "blob_commitment", id.Commitment().String())
 			span.SetStatus(codes.Error, "no blob shard found")
 			return nil, status.Error(grpccodes.NotFound, fmt.Sprintf("no blob shard found for commitment %s", id.Commitment().String()))
+		}
+		// The request context ended the read. A client cancel is routine (clients
+		// drop remaining requests once they have enough shards); a deadline is not.
+		if ctxErr := context.Cause(ctx); ctxErr != nil {
+			code := cancellationCode(ctxErr)
+			level := slog.LevelWarn
+			if code == grpccodes.Canceled {
+				level = slog.LevelDebug
+			}
+			s.log.Log(ctx, level, "blob shard read aborted", "blob_commitment", id.Commitment().String(), "cause", ctxErr, "error", err)
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "blob shard read aborted")
+			return nil, status.Error(code, "blob shard read aborted")
 		}
 		s.log.ErrorContext(ctx, "failed to retrieve blob shard", "blob_commitment", id.Commitment().String(), "error", err)
 		span.RecordError(err)

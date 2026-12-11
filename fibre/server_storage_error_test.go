@@ -17,7 +17,7 @@ import (
 )
 
 func TestStorageErrorsStayInServerLogs(t *testing.T) {
-	for _, stage := range []string{"download", "presence", "locked presence", "write", "cancelled write", "expired write"} {
+	for _, stage := range []string{"download", "cancelled download", "expired download", "presence", "locked presence", "write", "cancelled write", "expired write"} {
 		t.Run(stage, func(t *testing.T) {
 			server, request := newCoordinatedUploadTest(t)
 			req := request(0)
@@ -30,6 +30,12 @@ func TestStorageErrorsStayInServerLogs(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(t.Context())
 			defer cancel(nil)
 			backend := &failingRPCBackend{shardBackend: server.store.shards.primary, err: backendErr}
+			if stage == "cancelled download" {
+				backend.onGet = func() { cancel(context.Canceled) }
+			}
+			if stage == "expired download" {
+				backend.onGet = func() { cancel(context.DeadlineExceeded) }
+			}
 			if stage == "cancelled write" {
 				backend.onPut = func() { cancel(context.Canceled) }
 			}
@@ -38,7 +44,7 @@ func TestStorageErrorsStayInServerLogs(t *testing.T) {
 			}
 			server.store.shards.primary = backend
 			var logs strings.Builder
-			server.log = slog.New(slog.NewTextHandler(&logs, nil))
+			server.log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			if !strings.HasSuffix(stage, "write") {
 				require.NoError(t, server.store.db.Set(shardKey(promise.Commitment, hash), encodeShardMarkerForBackend(localBackendTag, 1), pebbledb.NoSync))
 			}
@@ -48,6 +54,16 @@ func TestStorageErrorsStayInServerLogs(t *testing.T) {
 			case "download":
 				_, err = server.DownloadShard(t.Context(), &types.DownloadShardRequest{BlobId: NewBlobID(0, promise.Commitment)})
 				want = "failed to retrieve blob shard"
+			case "cancelled download", "expired download":
+				_, err = server.DownloadShard(ctx, &types.DownloadShardRequest{BlobId: NewBlobID(0, promise.Commitment)})
+				want, wantCode = "blob shard read aborted", codes.Canceled
+				if stage == "expired download" {
+					wantCode = codes.DeadlineExceeded
+					require.Contains(t, logs.String(), "level=WARN")
+				} else {
+					require.NotContains(t, logs.String(), "level=WARN")
+				}
+				require.NotContains(t, logs.String(), "level=ERROR")
 			case "presence":
 				_, err = server.UploadShard(t.Context(), req)
 				want = "failed to check if store has the commitment"
@@ -75,10 +91,14 @@ func TestStorageErrorsStayInServerLogs(t *testing.T) {
 type failingRPCBackend struct {
 	shardBackend
 	err   error
+	onGet func()
 	onPut func()
 }
 
 func (b *failingRPCBackend) Get(context.Context, Commitment, []byte) (*types.BlobShard, error) {
+	if b.onGet != nil {
+		b.onGet()
+	}
 	return nil, b.err
 }
 
