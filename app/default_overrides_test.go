@@ -149,7 +149,7 @@ func Test_ibcDefaultGenesis(t *testing.T) {
 	got := ibctypes.GenesisState{}
 	enc.Codec.MustUnmarshalJSON(raw, &got)
 
-	assert.Equal(t, []string{"06-solomachine", "07-tendermint"}, got.ClientGenesis.Params.AllowedClients)
+	assert.Equal(t, []string{"07-tendermint"}, got.ClientGenesis.Params.AllowedClients)
 	assert.Equal(t, uint64((4 * time.Second).Nanoseconds()), got.ConnectionGenesis.Params.MaxExpectedTimePerBlock)
 }
 

@@ -129,7 +129,7 @@ type ibcModule struct {
 // DefaultGenesis returns custom x/ibc module genesis state.
 func (ibcModule) DefaultGenesis(cdc codec.JSONCodec) json.RawMessage {
 	gs := ibctypes.DefaultGenesisState()
-	gs.ClientGenesis.Params.AllowedClients = []string{"06-solomachine", "07-tendermint"}
+	gs.ClientGenesis.Params.AllowedClients = []string{"07-tendermint"}
 	gs.ConnectionGenesis.Params.MaxExpectedTimePerBlock = uint64(appconsts.MaxExpectedTimePerBlock.Nanoseconds())
 
 	return cdc.MustMarshalJSON(gs)
