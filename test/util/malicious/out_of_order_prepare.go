@@ -43,6 +43,8 @@ func (a *App) OutOfOrderPrepareProposal(req *abci.RequestPrepareProposal) (*abci
 		&a.CircuitKeeper,
 		a.GovParamFilters(),
 		a.FibreKeeper,
+		a.PqAccountKeeper,
+		a.AppCodec(),
 		app.NewSigCache(app.DefaultMempoolMaxTxs),
 		a.CountSDKMessages,
 		nil,

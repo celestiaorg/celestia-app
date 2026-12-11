@@ -3,8 +3,10 @@ package ante
 import (
 	"testing"
 
+	cmtmldsa65 "github.com/cometbft/cometbft/crypto/mldsa65"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256r1"
@@ -38,6 +40,11 @@ func TestPubKeySizeDecorator(t *testing.T) {
 	// encode a secp256r1 key.
 	r1Member := multisig.NewLegacyAminoPubKey(1, []cryptotypes.PubKey{secp, r1})
 	nestedMultisig := multisig.NewLegacyAminoPubKey(1, []cryptotypes.PubKey{validMultisig, ed})
+	mlDsaPriv, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	mlDsa := mlDsaPriv.PubKey()
+	shortMlDsa := &mldsa65.PubKey{Key: make([]byte, cmtmldsa65.PubKeySize-1)}
+	hybrid := multisig.NewLegacyAminoPubKey(2, []cryptotypes.PubKey{secp, mlDsa})
 
 	testCases := []struct {
 		name    string
@@ -60,6 +67,12 @@ func TestPubKeySizeDecorator(t *testing.T) {
 		{"multisig member not a key", []cryptotypes.PubKey{emptyMember}, true},
 		{"multisig secp256r1 member", []cryptotypes.PubKey{r1Member}, true},
 		{"nested multisig", []cryptotypes.PubKey{nestedMultisig}, false},
+		{"valid ml-dsa-65", []cryptotypes.PubKey{mlDsa}, false},
+		{"short ml-dsa-65", []cryptotypes.PubKey{shortMlDsa}, true},
+		{"long ml-dsa-65", []cryptotypes.PubKey{&mldsa65.PubKey{Key: make([]byte, cmtmldsa65.PubKeySize+1)}}, true},
+		{"empty ml-dsa-65", []cryptotypes.PubKey{&mldsa65.PubKey{}}, true},
+		{"hybrid multisig", []cryptotypes.PubKey{hybrid}, false},
+		{"multisig short ml-dsa-65 member", []cryptotypes.PubKey{multisig.NewLegacyAminoPubKey(2, []cryptotypes.PubKey{secp, shortMlDsa})}, true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
