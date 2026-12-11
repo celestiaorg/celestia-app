@@ -317,6 +317,7 @@ func newApp(
 
 	app := &App{
 		BaseApp:                 baseApp,
+		encodingConfig:          encodingConfig,
 		keys:                    keys,
 		tkeys:                   tkeys,
 		memKeys:                 memKeys,
@@ -646,7 +647,6 @@ func newApp(
 		}
 	}
 
-	app.encodingConfig = encodingConfig
 	if !loadLatest {
 		return app
 	}

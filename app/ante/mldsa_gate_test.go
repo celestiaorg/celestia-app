@@ -2,10 +2,11 @@ package ante
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
 	storetypes "cosmossdk.io/store/types"
+	"github.com/cosmos/cosmos-sdk/codec"
+	codectestutil "github.com/cosmos/cosmos-sdk/codec/testutil"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
@@ -14,13 +15,14 @@ import (
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	moduletestutil "github.com/cosmos/cosmos-sdk/types/module/testutil"
 	"github.com/cosmos/cosmos-sdk/x/auth/ante"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"
+	authzmodule "github.com/cosmos/cosmos-sdk/x/authz/module"
+	"github.com/cosmos/cosmos-sdk/x/bank"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
-	"github.com/cosmos/gogoproto/proto"
 	"github.com/stretchr/testify/require"
-	protov2 "google.golang.org/protobuf/proto"
 )
 
 // signerTx is a SigVerifiableTx that answers the methods MlDsaGateDecorator
@@ -39,17 +41,14 @@ func (tx signerTx) FeePayer() []byte              { return tx.signers[0] }
 func (tx signerTx) GetGas() uint64                { return 0 }
 func (tx signerTx) GetFee() sdk.Coins             { return nil }
 
-// fakeMsgSigners returns the signer of a MsgSend, the only message the tests
-// put inside a MsgExec.
-type fakeMsgSigners struct{}
-
-func (fakeMsgSigners) GetMsgV1Signers(msg proto.Message) ([][]byte, protov2.Message, error) {
-	send, ok := msg.(*banktypes.MsgSend)
-	if !ok {
-		return nil, nil, fmt.Errorf("unexpected message %T", msg)
+// gateTestCodec resolves MsgExec inner-message signers with the app's address
+// prefix.
+func gateTestCodec() codec.Codec {
+	opts := codectestutil.CodecOptions{
+		AccAddressPrefix: sdk.GetConfig().GetBech32AccountAddrPrefix(),
+		ValAddressPrefix: sdk.GetConfig().GetBech32ValidatorAddrPrefix(),
 	}
-	from, err := sdk.AccAddressFromBech32(send.FromAddress)
-	return [][]byte{from}, nil, err
+	return moduletestutil.MakeTestEncodingConfigWithOpts(opts, bank.AppModuleBasic{}, authzmodule.AppModuleBasic{}).Codec
 }
 
 type fakeAccountKeeper struct {
@@ -129,7 +128,7 @@ func TestMlDsaGateDecorator(t *testing.T) {
 	for _, tc := range testCases {
 		for _, simulate := range []bool{false, true} {
 			t.Run(tc.name, func(t *testing.T) {
-				decorator := NewMlDsaGateDecorator(fakeAccountKeeper{accounts: tc.accounts}, fakeMlDsaParams(tc.enabled), fakeMsgSigners{})
+				decorator := NewMlDsaGateDecorator(fakeAccountKeeper{accounts: tc.accounts}, fakeMlDsaParams(tc.enabled), gateTestCodec())
 				tx := signerTx{pubKeyTx: pubKeyTx{pubKeys: tc.pubKeys}, signers: tc.signers, msgs: tc.msgs, feeGranter: tc.feeGranter}
 				ctx := sdk.Context{}.WithGasMeter(storetypes.NewGasMeter(1_000_000))
 				called := false

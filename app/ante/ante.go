@@ -9,6 +9,7 @@ import (
 	blob "github.com/celestiaorg/celestia-app/v13/x/blob/keeper"
 	fibreante "github.com/celestiaorg/celestia-app/v13/x/fibre/ante"
 	minfeekeeper "github.com/celestiaorg/celestia-app/v13/x/minfee/keeper"
+	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/x/auth/ante"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
@@ -35,7 +36,7 @@ func NewAnteHandler(
 	paramFilters map[string]ParamFilter,
 	fibreKeeper FibreKeeper,
 	mlDsaParams MlDsaParams,
-	msgSigners MsgSigners,
+	cdc codec.Codec,
 	sigCache *sigcache.Cache,
 	sdkMessageCounter SDKMessageCounter,
 	pendingNextSequence PendingNextSequenceFn,
@@ -69,7 +70,7 @@ func NewAnteHandler(
 		// Reject a tx that an ML-DSA-65 key authorizes, as a signer, a fee
 		// granter or an authz granter, until governance enables ML-DSA-65
 		// keys in x/pqaccount.
-		NewMlDsaGateDecorator(accountKeeper, mlDsaParams, msgSigners),
+		NewMlDsaGateDecorator(accountKeeper, mlDsaParams, cdc),
 		// Ensure that every signer public key has the length of its type.
 		// Contract: must be called before SetPubKeyDecorator, which panics on
 		// a wrong-length key.

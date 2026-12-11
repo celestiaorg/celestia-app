@@ -3,6 +3,7 @@ package ante
 import (
 	errorsmod "cosmossdk.io/errors"
 	storetypes "cosmossdk.io/store/types"
+	"github.com/cosmos/cosmos-sdk/codec"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
@@ -11,8 +12,6 @@ import (
 	"github.com/cosmos/cosmos-sdk/x/auth/ante"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	"github.com/cosmos/cosmos-sdk/x/authz"
-	"github.com/cosmos/gogoproto/proto"
-	protov2 "google.golang.org/protobuf/proto"
 )
 
 var _ sdk.AnteDecorator = MlDsaGateDecorator{}
@@ -22,27 +21,22 @@ type MlDsaParams interface {
 	IsMlDsa65Enabled(ctx sdk.Context) bool
 }
 
-// MsgSigners returns the signers of a message; the app codec implements it.
-type MsgSigners interface {
-	GetMsgV1Signers(msg proto.Message) ([][]byte, protov2.Message, error)
-}
-
 // MlDsaGateDecorator rejects a tx that an ML-DSA-65 key, alone or in a
 // multisig, authorizes while x/pqaccount has ML-DSA-65 keys disabled. It
 // checks the signers' keys in the signer infos and in account state, because
 // signature verification uses the stored key when there is one. It also
 // checks the stored keys of the fee granter and of the accounts whose
 // messages a MsgExec runs, because an account's grants act for it without
-// its signature. Disabling the keys again so freezes ML-DSA-65 accounts
+// its signature. Disabling the keys again freezes ML-DSA-65 accounts
 // without losing funds.
 type MlDsaGateDecorator struct {
 	accountKeeper ante.AccountKeeper
 	params        MlDsaParams
-	msgSigners    MsgSigners
+	cdc           codec.Codec
 }
 
-func NewMlDsaGateDecorator(accountKeeper ante.AccountKeeper, params MlDsaParams, msgSigners MsgSigners) MlDsaGateDecorator {
-	return MlDsaGateDecorator{accountKeeper: accountKeeper, params: params, msgSigners: msgSigners}
+func NewMlDsaGateDecorator(accountKeeper ante.AccountKeeper, params MlDsaParams, cdc codec.Codec) MlDsaGateDecorator {
+	return MlDsaGateDecorator{accountKeeper: accountKeeper, params: params, cdc: cdc}
 }
 
 func (d MlDsaGateDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
@@ -85,9 +79,11 @@ func (d MlDsaGateDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool
 			return ctx, err
 		}
 		for _, innerMsg := range inner {
-			signers, _, err := d.msgSigners.GetMsgV1Signers(innerMsg)
+			signers, _, err := d.cdc.GetMsgV1Signers(innerMsg)
 			if err != nil {
-				return ctx, err
+				// authz cannot run a message without signers either, so
+				// it can act for no account; later checks reject the tx.
+				continue
 			}
 			accounts = append(accounts, signers...)
 		}
