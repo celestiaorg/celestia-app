@@ -108,6 +108,9 @@ keys:
 	// validator's address can only be signed by kms.
 	throwaway, err := cmtjson.MarshalIndent(privval.NewFilePV(ed25519.GenPrivKey(), "", "").Key, "", "  ")
 	s.Require().NoError(err)
+	// Stop it before writing its files: WriteFile chowns the whole volume,
+	// which fails if the running node deletes a file mid-walk.
+	s.Require().NoError(node.Stop(ctx), "failed to stop %s", node.Name())
 	s.Require().NoError(node.WriteFile(ctx, "config/priv_validator_key.json", throwaway))
 	s.Require().NoError(config.Modify(ctx, node, "config/config.toml", func(c *cometcfg.Config) {
 		c.PrivValidatorListenAddr = fmt.Sprintf("tcp://0.0.0.0:%d", remoteSignerPort)
