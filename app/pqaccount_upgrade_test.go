@@ -59,6 +59,8 @@ func TestV13UpgradeInitializesPqAccount(t *testing.T) {
 	ctx := testApp.NewContext(false).WithBlockHeight(1)
 	upgradeStore := ctx.KVStore(testApp.GetKey(upgradetypes.StoreKey))
 	upgradeStore.Delete(append([]byte{upgradetypes.VersionMapByte}, pqaccounttypes.ModuleName...))
+	pqStore := ctx.KVStore(testApp.GetKey(pqaccounttypes.StoreKey))
+	pqStore.Delete(pqaccounttypes.ParamsKey)
 	versions, err := testApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
 	require.NotContains(t, versions, pqaccounttypes.ModuleName)
@@ -68,5 +70,7 @@ func TestV13UpgradeInitializesPqAccount(t *testing.T) {
 	versions, err = testApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, versions[pqaccounttypes.ModuleName])
+	// GetParams falls back to the defaults, so check that the upgrade wrote them.
+	require.True(t, pqStore.Has(pqaccounttypes.ParamsKey))
 	require.False(t, testApp.PqAccountKeeper.IsMlDsa65Enabled(ctx))
 }
