@@ -96,7 +96,8 @@ keys:
 	job := tastoracontainertypes.NewJob(s.logger, s.client, networkName, t.Name(), kmsImage, kmsTag)
 	// kms creates identity.json on start.
 	kms, err := job.Start(ctx, []string{"kms", "--home", "/kms", "start", "--allow-fresh-state", cfg.Genesis.ChainID},
-		tastoracontainertypes.Options{User: "0:0", Binds: []string{kmsHome + ":/kms"}})
+		// kms runs as the test's user, so t.TempDir can remove what it writes.
+		tastoracontainertypes.Options{User: fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), Binds: []string{kmsHome + ":/kms"}})
 	s.Require().NoError(err, "failed to start kms")
 	t.Cleanup(func() {
 		if err := kms.Stop(10 * time.Second); err != nil {
