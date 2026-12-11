@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v13/app/encoding"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	"github.com/cosmos/gogoproto/proto"
@@ -24,10 +24,10 @@ import (
 func TestBlockMsgCountsChecksSDKMessagesFirst(t *testing.T) {
 	sdkReason := "block exceeds max SDK message count of " + strconv.Itoa(appconsts.MaxSDKMessages)
 
-	t.Run("tx over both the SDK message and ZK proof caps", func(t *testing.T) {
+	t.Run("tx over both the SDK message and ISM signature caps", func(t *testing.T) {
 		msgs := make([]sdk.Msg, appconsts.MaxSDKMessages+1)
 		for i := range msgs {
-			msgs[i] = &zkismtypes.MsgSubmitMessages{}
+			msgs[i] = &hyperlanetypes.MsgProcessMessage{}
 		}
 		var counts blockMsgCounts
 		require.Equal(t, sdkReason, counts.add(msgs))
@@ -46,7 +46,6 @@ func TestTypeURLHelpersDoNotAllocate(t *testing.T) {
 	typeURL := "/cosmos.bank.v1beta1.MsgSend"
 	allocs := testing.AllocsPerRun(100, func() {
 		_ = isFanOutTypeURL(typeURL)
-		_ = isZKProofTypeURL(typeURL)
 		_ = ismTypeURLWeight(typeURL)
 	})
 	require.Zero(t, allocs)

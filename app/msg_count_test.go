@@ -11,7 +11,6 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/app/ante"
 	"github.com/celestiaorg/celestia-app/v13/app/encoding"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -211,73 +210,6 @@ func icaPacketWithPayload(payload []byte) sdk.Msg {
 	return channeltypes.NewMsgRecvPacket(packet, nil, clienttypes.ZeroHeight(), "signer")
 }
 
-func TestCountZKProofMsgs(t *testing.T) {
-	cdc := encoding.MakeConfig(ModuleEncodingRegisters...).Codec
-	update := func() sdk.Msg { return &zkismtypes.MsgUpdateInterchainSecurityModule{} }
-	submit := func() sdk.Msg { return &zkismtypes.MsgSubmitMessages{} }
-	updateKeys := func() sdk.Msg { return &zkismtypes.MsgUpdateVerifyingKeys{} }
-	icaPacket := func(msgs []proto.Message, enc string) sdk.Msg { return icaPacket(t, cdc, msgs, enc) }
-
-	tests := []struct {
-		name string
-		msgs []sdk.Msg
-		want int
-	}{
-		{name: "direct", msgs: []sdk.Msg{update(), &banktypes.MsgSend{}, submit()}, want: 2},
-		{name: "authz", msgs: []sdk.Msg{execWith(update(), &banktypes.MsgSend{}, submit())}, want: 2},
-		{name: "protobuf ICA", msgs: []sdk.Msg{icaPacket([]proto.Message{update(), &banktypes.MsgSend{}, submit()}, icatypes.EncodingProtobuf)}, want: 2},
-		{name: "JSON ICA", msgs: []sdk.Msg{icaPacket([]proto.Message{update(), &banktypes.MsgSend{}, submit()}, icatypes.EncodingProto3JSON)}, want: 2},
-		{name: "direct (updateKeys)", msgs: []sdk.Msg{updateKeys(), &banktypes.MsgSend{}, submit()}, want: 2},
-		{name: "authz (updateKeys)", msgs: []sdk.Msg{execWith(updateKeys(), &banktypes.MsgSend{}, submit())}, want: 2},
-		{name: "protobuf ICA (updateKeys)", msgs: []sdk.Msg{icaPacket([]proto.Message{updateKeys(), &banktypes.MsgSend{}, submit()}, icatypes.EncodingProtobuf)}, want: 2},
-		{name: "JSON ICA (updateKeys)", msgs: []sdk.Msg{icaPacket([]proto.Message{updateKeys(), &banktypes.MsgSend{}, submit()}, icatypes.EncodingProto3JSON)}, want: 2},
-		{name: "ICA authz fails closed", msgs: []sdk.Msg{icaPacket([]proto.Message{execWith(update()).(*authz.MsgExec)}, icatypes.EncodingProtobuf)}, want: appconsts.MaxZKProofMessages + 1},
-		{name: "ICA authz fails closed JSON", msgs: []sdk.Msg{icaPacket([]proto.Message{execWith(update()).(*authz.MsgExec)}, icatypes.EncodingProto3JSON)}, want: appconsts.MaxZKProofMessages + 1},
-		{name: "ICA gov proposal fails closed", msgs: []sdk.Msg{icaPacket([]proto.Message{&govv1.MsgSubmitProposal{}}, icatypes.EncodingProtobuf)}, want: appconsts.MaxZKProofMessages + 1},
-		{name: "ICA gov proposal fails closed JSON", msgs: []sdk.Msg{icaPacket([]proto.Message{&govv1.MsgSubmitProposal{}}, icatypes.EncodingProto3JSON)}, want: appconsts.MaxZKProofMessages + 1},
-		{name: "ICA recv packet fails closed", msgs: []sdk.Msg{icaPacket([]proto.Message{&channeltypes.MsgRecvPacket{}}, icatypes.EncodingProtobuf)}, want: appconsts.MaxZKProofMessages + 1},
-		{name: "ICA recv packet fails closed JSON", msgs: []sdk.Msg{icaPacket([]proto.Message{&channeltypes.MsgRecvPacket{}}, icatypes.EncodingProto3JSON)}, want: appconsts.MaxZKProofMessages + 1},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, countZKProofMsgs(tc.msgs))
-		})
-	}
-
-	// Creating an ISM parses a verifying key and performs pairing work too.
-	// Check the block boundary through every dispatch path, not only direct msgs.
-	for _, count := range []int{appconsts.MaxZKProofMessages, appconsts.MaxZKProofMessages + 1} {
-		t.Run("create boundary "+strconv.Itoa(count), func(t *testing.T) {
-			msgs := make([]sdk.Msg, count)
-			for i := range msgs {
-				msgs[i] = &zkismtypes.MsgCreateInterchainSecurityModule{}
-			}
-			require.Equal(t, count, countZKProofMsgs(msgs))
-			require.Equal(t, count, countZKProofMsgs([]sdk.Msg{execWith(msgs...)}))
-			for _, enc := range []string{icatypes.EncodingProtobuf, icatypes.EncodingProto3JSON} {
-				require.Equal(t, count, countZKProofMsgs([]sdk.Msg{icaPacket(msgs, enc)}))
-			}
-		})
-	}
-
-	// UpdateVerifyingKeys decompresses EC points and must be counted against the
-	// same ZK proof ceiling as the other zkism message types.
-	for _, count := range []int{appconsts.MaxZKProofMessages, appconsts.MaxZKProofMessages + 1} {
-		t.Run("update verifying keys boundary "+strconv.Itoa(count), func(t *testing.T) {
-			msgs := make([]sdk.Msg, count)
-			for i := range msgs {
-				msgs[i] = &zkismtypes.MsgUpdateVerifyingKeys{}
-			}
-			require.Equal(t, count, countZKProofMsgs(msgs))
-			require.Equal(t, count, countZKProofMsgs([]sdk.Msg{execWith(msgs...)}))
-			for _, enc := range []string{icatypes.EncodingProtobuf, icatypes.EncodingProto3JSON} {
-				require.Equal(t, count, countZKProofMsgs([]sdk.Msg{icaPacket(msgs, enc)}))
-			}
-		})
-	}
-}
-
 // ismMetadataHex returns hex metadata in the message-id multisig layout that
 // carries sigs signatures, so the counter is exercised on the real format.
 func ismMetadataHex(sigs int) string {
@@ -296,7 +228,7 @@ func TestCountISMSignatures(t *testing.T) {
 		want int
 	}{
 		{name: "direct", msgs: []sdk.Msg{process(3), &banktypes.MsgSend{}, process(4)}, want: 7},
-		{name: "unrelated messages weigh nothing", msgs: []sdk.Msg{&banktypes.MsgSend{}, &zkismtypes.MsgSubmitMessages{}}, want: 0},
+		{name: "unrelated messages weigh nothing", msgs: []sdk.Msg{&banktypes.MsgSend{}, &banktypes.MsgMultiSend{}}, want: 0},
 		{name: "authz", msgs: []sdk.Msg{execWith(process(3), &banktypes.MsgSend{}, process(4))}, want: 7},
 		{name: "authz skips nested exec", msgs: []sdk.Msg{execWith(execWith(process(5)), process(2))}, want: 2},
 		{name: "ICA without process message", msgs: []sdk.Msg{icaPacket([]proto.Message{&banktypes.MsgSend{}}, icatypes.EncodingProtobuf)}, want: 0},
@@ -342,11 +274,6 @@ func TestCountICAPacketMsgsNeverUndercounts(t *testing.T) {
 	require.NoError(t, err)
 	jsonPayload, err := icatypes.SerializeCosmosTx(cdc, msgs, icatypes.EncodingProto3JSON)
 	require.NoError(t, err)
-	zkMsgs := []proto.Message{&zkismtypes.MsgSubmitMessages{}, send, &zkismtypes.MsgUpdateInterchainSecurityModule{}}
-	zkProtoPayload, err := icatypes.SerializeCosmosTx(cdc, zkMsgs, icatypes.EncodingProtobuf)
-	require.NoError(t, err)
-	zkJSONPayload, err := icatypes.SerializeCosmosTx(cdc, zkMsgs, icatypes.EncodingProto3JSON)
-	require.NoError(t, err)
 	ismMsgs := []proto.Message{send, &hyperlanetypes.MsgProcessMessage{Metadata: ismMetadataHex(1)}}
 	ismProtoPayload, err := icatypes.SerializeCosmosTx(cdc, ismMsgs, icatypes.EncodingProtobuf)
 	require.NoError(t, err)
@@ -372,35 +299,31 @@ func TestCountICAPacketMsgsNeverUndercounts(t *testing.T) {
 	require.Equal(t, 1, countProtoMsgs(crafted), "crafted payload must walk as a single proto message")
 
 	payloads := map[string][]byte{
-		"proto3":                            protoPayload,
-		"proto3json":                        jsonPayload,
-		"trailing byte":                     append(append([]byte{}, jsonPayload...), 'X'),
-		"leading whitespace":                append([]byte{'\n', ' '}, jsonPayload...),
-		"duplicate key, number":             append([]byte(`{"messages":0,`), jsonPayload[1:]...),
-		"unknown sibling field":             append([]byte(`{"bogus":1,`), jsonPayload[1:]...),
-		"null messages":                     []byte(`{"messages":null}`),
-		"empty":                             {},
-		"garbage":                           []byte("not a payload at all"),
-		"proto with group tag":              {0x0B, 0x0A, 0x00, 0x0C},
-		"proto truncated field":             {0x0A, 0x7F},
-		"json that walks as proto":          crafted,
-		"zk proof proto3":                   zkProtoPayload,
-		"zk proof proto3json":               zkJSONPayload,
-		"zk proof, duplicate @type":         []byte(`{"messages":[{"@type":"/cosmos.bank.v1beta1.MsgSend","@type":"/celestia.zkism.v1.MsgSubmitMessages"}]}`),
-		"zk proof, case-folded key":         []byte(`{"messages":[{"@TYPE":"/cosmos.bank.v1beta1.MsgSend","@type":"/celestia.zkism.v1.MsgSubmitMessages"}]}`),
-		"zk proof, case-folded msgs":        []byte(`{"messages":[{"@type":"/celestia.zkism.v1.MsgSubmitMessages"}],"Messages":[]}`),
-		"ism proto3":                        ismProtoPayload,
-		"ism proto3json":                    ismJSONPayload,
-		"ism, duplicate @type":              []byte(`{"messages":[{"@type":"/cosmos.bank.v1beta1.MsgSend","@type":"/hyperlane.core.v1.MsgProcessMessage"}]}`),
-		"proto with unknown group":          append(append([]byte{}, protoPayload...), 0x7B, 0x08, 0x01, 0x7C),
-		"proto, wide field number":          append(append([]byte{}, protoPayload...), 0x8A, 0x80, 0x80, 0x80, 0x80, 0x20, 0x00),
-		"json with a null entry":            []byte(`{"messages":[null]}`),
-		"zk proof, case-folded @TYPE last":  []byte(`{"messages":[{"@type":"/celestia.zkism.v1.MsgSubmitMessages","@TYPE":"/cosmos.bank.v1beta1.MsgSend"}]}`),
-		"zk proof, case-folded @Type first": []byte(`{"messages":[{"@Type":"/cosmos.bank.v1beta1.MsgSend","@type":"/celestia.zkism.v1.MsgSubmitMessages"}]}`),
-		"zk proof, only case-folded @TYPE":  []byte(`{"messages":[{"@TYPE":"/celestia.zkism.v1.MsgSubmitMessages"}]}`),
-		"ism, case-folded @TYPE last":       []byte(`{"messages":[{"@type":"/hyperlane.core.v1.MsgProcessMessage","@TYPE":"/cosmos.bank.v1beta1.MsgSend"}]}`),
-		"json, proto entries":               jsonTxWithProtoEntries(5),
-		"json, no proto entries":            jsonTxWithNoProtoEntries(3, "/cosmos.bank.v1beta1.MsgSend"),
+		"proto3":                       protoPayload,
+		"proto3json":                   jsonPayload,
+		"trailing byte":                append(append([]byte{}, jsonPayload...), 'X'),
+		"leading whitespace":           append([]byte{'\n', ' '}, jsonPayload...),
+		"duplicate key, number":        append([]byte(`{"messages":0,`), jsonPayload[1:]...),
+		"unknown sibling field":        append([]byte(`{"bogus":1,`), jsonPayload[1:]...),
+		"null messages":                []byte(`{"messages":null}`),
+		"empty":                        {},
+		"garbage":                      []byte("not a payload at all"),
+		"proto with group tag":         {0x0B, 0x0A, 0x00, 0x0C},
+		"proto truncated field":        {0x0A, 0x7F},
+		"json that walks as proto":     crafted,
+		"ism, case-folded key":         []byte(`{"messages":[{"@TYPE":"/cosmos.bank.v1beta1.MsgSend","@type":"/hyperlane.core.v1.MsgProcessMessage"}]}`),
+		"ism, case-folded msgs":        []byte(`{"messages":[{"@type":"/hyperlane.core.v1.MsgProcessMessage"}],"Messages":[]}`),
+		"ism proto3":                   ismProtoPayload,
+		"ism proto3json":               ismJSONPayload,
+		"ism, duplicate @type":         []byte(`{"messages":[{"@type":"/cosmos.bank.v1beta1.MsgSend","@type":"/hyperlane.core.v1.MsgProcessMessage"}]}`),
+		"proto with unknown group":     append(append([]byte{}, protoPayload...), 0x7B, 0x08, 0x01, 0x7C),
+		"proto, wide field number":     append(append([]byte{}, protoPayload...), 0x8A, 0x80, 0x80, 0x80, 0x80, 0x20, 0x00),
+		"json with a null entry":       []byte(`{"messages":[null]}`),
+		"ism, case-folded @Type first": []byte(`{"messages":[{"@Type":"/cosmos.bank.v1beta1.MsgSend","@type":"/hyperlane.core.v1.MsgProcessMessage"}]}`),
+		"ism, only case-folded @TYPE":  []byte(`{"messages":[{"@TYPE":"/hyperlane.core.v1.MsgProcessMessage"}]}`),
+		"ism, case-folded @TYPE last":  []byte(`{"messages":[{"@type":"/hyperlane.core.v1.MsgProcessMessage","@TYPE":"/cosmos.bank.v1beta1.MsgSend"}]}`),
+		"json, proto entries":          jsonTxWithProtoEntries(5),
+		"json, no proto entries":       jsonTxWithNoProtoEntries(3, "/cosmos.bank.v1beta1.MsgSend"),
 	}
 
 	for name, payload := range payloads {
@@ -479,12 +402,10 @@ func TestCountICAPacketIsEncodingIndependent(t *testing.T) {
 		requireNoUndercount(t, cdc, payload)
 	}
 
-	zkPayload := jsonTxWithNoProtoEntries(appconsts.MaxZKProofMessages+1, "/celestia.zkism.v1.MsgSubmitMessages")
 	ismPayload := jsonTxWithNoProtoEntries(1, "/hyperlane.core.v1.MsgProcessMessage")
 
 	require.Equal(t, 701, countExecutableMsgs([]sdk.Msg{icaPacketWithPayload(jsonHeavy)}))
 	require.Equal(t, 301, countExecutableMsgs([]sdk.Msg{icaPacketWithPayload(protoHeavy)}))
-	require.Greater(t, countZKProofMsgs([]sdk.Msg{icaPacketWithPayload(zkPayload)}), appconsts.MaxZKProofMessages)
 	require.Greater(t, countISMSignatures([]sdk.Msg{icaPacketWithPayload(ismPayload)}), appconsts.MaxISMSignatures)
 
 	// Honest payloads keep their exact count under either encoding.
@@ -511,20 +432,19 @@ func FuzzCountICAPacketMsgs(f *testing.F) {
 	// TestCountICAPacketMsgsNeverUndercounts, sized so the proto walk ends
 	// exactly at the end of the trailing padding.
 	f.Add([]byte("\n {\"messages\":[{\"fromAddress\":\"AAA*t" + strings.Repeat("A", 55) + "\",\"@type\":\"/cosmos.bank.v1beta1.MsgSend\"}]}" + strings.Repeat(" ", 18)))
-	f.Add([]byte(`{"messages":[{"@type":"/celestia.zkism.v1.MsgUpdateInterchainSecurityModule"}]}`))
 	f.Add([]byte(`{"messages":[{"@type":"/hyperlane.core.v1.MsgProcessMessage","metadata":"0x"}]}`))
 	f.Add(jsonTxWithProtoEntries(2))
-	f.Add(jsonTxWithNoProtoEntries(2, "/celestia.zkism.v1.MsgSubmitMessages"))
+	f.Add(jsonTxWithNoProtoEntries(2, "/hyperlane.core.v1.MsgProcessMessage"))
 	f.Add([]byte{0x0A, 0x00, 0x7B, 0x08, 0x01, 0x7C})
-	f.Add([]byte(`{"messages":0,"messages":[{"@type":1,"@type":"/celestia.zkism.v1.MsgSubmitMessages"}]} trailing`))
+	f.Add([]byte(`{"messages":0,"messages":[{"@type":1,"@type":"/hyperlane.core.v1.MsgProcessMessage"}]} trailing`))
 
 	// Payloads valid under both encodings with different counts, so the
 	// packet count is wrong if it drops either encoding.
-	f.Add(jsonTxWalkingAsOneProtoEntry(3, "/celestia.zkism.v1.MsgSubmitMessages"))
+	f.Add(jsonTxWalkingAsOneProtoEntry(3, "/celestia.blob.v1.MsgPayForBlobs"))
 	f.Add(jsonTxWithProtoEntries(2))
 	honest := func(enc string) []byte {
 		msgs := []proto.Message{
-			&zkismtypes.MsgSubmitMessages{}, &banktypes.MsgSend{}, &zkismtypes.MsgUpdateVerifyingKeys{},
+			&banktypes.MsgSend{},
 			&hyperlanetypes.MsgProcessMessage{Metadata: ismMetadataHex(1)},
 		}
 		payload, err := icatypes.SerializeCosmosTx(cdc, msgs, enc)
@@ -535,9 +455,9 @@ func FuzzCountICAPacketMsgs(f *testing.F) {
 	f.Add(honestProto)
 	f.Add(honestJSON)
 	f.Add(protoTxBehindEmptyJSON(honestProto))
-	zkProto, err := icatypes.SerializeCosmosTx(cdc, []proto.Message{&zkismtypes.MsgSubmitMessages{}, &zkismtypes.MsgSubmitMessages{}}, icatypes.EncodingProtobuf)
+	ismProto, err := icatypes.SerializeCosmosTx(cdc, []proto.Message{&hyperlanetypes.MsgProcessMessage{}, &hyperlanetypes.MsgProcessMessage{}}, icatypes.EncodingProtobuf)
 	require.NoError(f, err)
-	f.Add(protoTxBehindEmptyJSON(zkProto))
+	f.Add(protoTxBehindEmptyJSON(ismProto))
 	// Truncated tags and lengths: a tag with its continuation bit set and no
 	// following byte, a length past the end, and a ten-byte varint tag cut short.
 	f.Add([]byte{0x80})
@@ -560,12 +480,10 @@ func requirePacketNoUndercount(t *testing.T, cdc codec.Codec, payload []byte) {
 	t.Helper()
 	packet := icaPacketWithPayload(payload).(*channeltypes.MsgRecvPacket).Packet
 	msgs := countICAPacketMsgs(packet)
-	zk := countICAPacketZKProofMsgs(packet)
 	ism := countICAPacketISMSignatures(packet)
 
 	if countProtoMsgs(payload) < 0 && countJSONMsgs(payload) < 0 {
 		require.Equal(t, appconsts.MaxSDKMessages, msgs, "a payload neither counter accepts must fail closed")
-		require.Greater(t, zk, appconsts.MaxZKProofMessages, "a payload neither counter accepts must fail closed")
 		require.Greater(t, ism, appconsts.MaxISMSignatures, "a payload neither counter accepts must fail closed")
 	}
 
@@ -576,20 +494,13 @@ func requirePacketNoUndercount(t *testing.T, cdc codec.Codec, payload []byte) {
 		}
 		require.GreaterOrEqual(t, msgs, len(dispatched),
 			"packet counted %d but the host would dispatch %d under %s", msgs, len(dispatched), enc)
-		proofs, process := 0, false
+		process := false
 		for _, msg := range dispatched {
-			if isZKProofTypeURL(sdk.MsgTypeURL(msg)) {
-				proofs++
-			}
 			if _, ok := msg.(*hyperlanetypes.MsgProcessMessage); ok {
 				process = true
 			}
 		}
 		// A count past the limit rejects the tx, so it cannot undercount.
-		if zk <= appconsts.MaxZKProofMessages {
-			require.GreaterOrEqual(t, zk, proofs,
-				"packet counted %d proof msgs but the host would dispatch %d under %s", zk, proofs, enc)
-		}
 		if ism <= appconsts.MaxISMSignatures {
 			require.False(t, process,
 				"packet counted %d signatures but the host would dispatch a MsgProcessMessage under %s", ism, enc)
@@ -635,17 +546,17 @@ func protoTxBehindEmptyJSON(protoTx []byte) []byte {
 func TestICAPacketPolyglotSeeds(t *testing.T) {
 	cdc := encoding.MakeConfig(ModuleEncodingRegisters...).Codec
 
-	jsonHeavy := jsonTxWalkingAsOneProtoEntry(3, "/celestia.zkism.v1.MsgSubmitMessages")
+	jsonHeavy := jsonTxWalkingAsOneProtoEntry(3, "/celestia.blob.v1.MsgPayForBlobs")
 	require.Equal(t, 1, countProtoMsgs(jsonHeavy))
 	dispatched, err := icatypes.DeserializeCosmosTx(cdc, jsonHeavy, icatypes.EncodingProto3JSON)
 	require.NoError(t, err)
 	require.Len(t, dispatched, 3)
 
-	zkProto, err := icatypes.SerializeCosmosTx(cdc, []proto.Message{&zkismtypes.MsgSubmitMessages{}, &zkismtypes.MsgSubmitMessages{}}, icatypes.EncodingProtobuf)
+	ismProto, err := icatypes.SerializeCosmosTx(cdc, []proto.Message{&hyperlanetypes.MsgProcessMessage{}, &hyperlanetypes.MsgProcessMessage{}}, icatypes.EncodingProtobuf)
 	require.NoError(t, err)
-	protoHeavy := protoTxBehindEmptyJSON(zkProto)
+	protoHeavy := protoTxBehindEmptyJSON(ismProto)
 	require.Equal(t, 0, countJSONMsgs(protoHeavy))
-	require.Equal(t, 0, countJSONWeighted(protoHeavy, zkProofTypeURLWeight, appconsts.MaxZKProofMessages+1))
+	require.Equal(t, 0, countJSONWeighted(protoHeavy, ismTypeURLWeight, appconsts.MaxISMSignatures+1))
 	dispatched, err = icatypes.DeserializeCosmosTx(cdc, protoHeavy, icatypes.EncodingProtobuf)
 	require.NoError(t, err)
 	require.Len(t, dispatched, 2)
@@ -679,36 +590,6 @@ func requireNoUndercount(t *testing.T, cdc codec.Codec, payload []byte) {
 		require.GreaterOrEqual(t, counted, 0, "counter rejects a payload the host decodes under %s", enc)
 		require.GreaterOrEqual(t, counted, len(dispatched),
 			"counted %d but the host would dispatch %d under %s", counted, len(dispatched), enc)
-	}
-
-	// The proof-work counters walk the payload separately, so hold them to
-	// the same property: never fewer proof messages than the host dispatches.
-	zkCounters := map[string]func([]byte) int{
-		icatypes.EncodingProtobuf: func(bz []byte) int {
-			return countProtoWeighted(bz, zkProofTypeURLWeight, appconsts.MaxZKProofMessages+1)
-		},
-		icatypes.EncodingProto3JSON: func(bz []byte) int {
-			return countJSONWeighted(bz, zkProofTypeURLWeight, appconsts.MaxZKProofMessages+1)
-		},
-	}
-	for enc, count := range zkCounters {
-		dispatched, err := icatypes.DeserializeCosmosTx(cdc, payload, enc)
-		if err != nil {
-			continue
-		}
-		counted := count(payload)
-		require.GreaterOrEqual(t, counted, 0, "ZK counter rejects a payload the host decodes under %s", enc)
-		if counted > appconsts.MaxZKProofMessages {
-			continue // countICAPacketZKProofMsgs fails closed on this
-		}
-		proofs := 0
-		for _, msg := range dispatched {
-			if isZKProofTypeURL(sdk.MsgTypeURL(msg)) {
-				proofs++
-			}
-		}
-		require.GreaterOrEqual(t, counted, proofs,
-			"counted %d proof msgs but the host would dispatch %d under %s", counted, proofs, enc)
 	}
 
 	// The ISM signature counter cannot see metadata lengths at the wire level,

@@ -7,7 +7,6 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v13/test/util/genesis"
 	minttypes "github.com/celestiaorg/celestia-app/v13/x/mint/types"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
 	coretypes "github.com/cometbft/cometbft/types"
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
@@ -16,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestExportBytesV11Fields checks that the newer zkism, mint, distribution and
+// TestExportBytesV11Fields checks that the newer mint, distribution, staking and
 // ibc channel genesis fields are only exported for app version 12 and above,
 // since the embedded v3-v11 binaries reject them as unknown.
 func TestExportBytesV11Fields(t *testing.T) {
@@ -33,8 +32,7 @@ func TestExportBytesV11Fields(t *testing.T) {
 	for _, tc := range tests {
 		g := genesis.NewDefaultGenesis().
 			WithAppVersion(tc.appVersion).
-			WithValidators(genesis.NewDefaultValidator("validator-0")).
-			WithModifiers(seedZkism)
+			WithValidators(genesis.NewDefaultValidator("validator-0"))
 
 		bz, err := g.ExportBytes()
 		require.NoError(t, err)
@@ -44,24 +42,6 @@ func TestExportBytesV11Fields(t *testing.T) {
 
 		var appState map[string]json.RawMessage
 		require.NoError(t, json.Unmarshal(doc.AppState, &appState))
-
-		var zkismState map[string]json.RawMessage
-		require.NoError(t, json.Unmarshal(appState[zkismtypes.ModuleName], &zkismState))
-
-		for _, field := range []string{"tree_states", "state_root_history", "tree_state_history"} {
-			_, has := zkismState[field]
-			require.Equal(t, tc.wantV11Fields, has, "app version %d, field %s", tc.appVersion, field)
-		}
-		require.Contains(t, zkismState, "isms", "app version %d", tc.appVersion)
-
-		var isms []map[string]json.RawMessage
-		require.NoError(t, json.Unmarshal(zkismState["isms"], &isms))
-		require.Len(t, isms, 1, "app version %d", tc.appVersion)
-		for _, field := range []string{"root_history_size", "state_height"} {
-			_, has := isms[0][field]
-			require.Equal(t, tc.wantV11Fields, has, "app version %d, ism field %s", tc.appVersion, field)
-		}
-		require.Contains(t, zkismState, "submissions", "app version %d", tc.appVersion)
 
 		var mintState map[string]json.RawMessage
 		require.NoError(t, json.Unmarshal(appState[minttypes.ModuleName], &mintState))
@@ -96,19 +76,4 @@ func TestExportBytesV11Fields(t *testing.T) {
 		}
 		require.Contains(t, ibcState.ChannelGenesis, "channels", "app version %d", tc.appVersion)
 	}
-}
-
-// seedZkism adds one ISM to the zkism genesis state so the export covers the per-ISM fields.
-func seedZkism(state map[string]json.RawMessage) map[string]json.RawMessage {
-	var zkismState map[string]json.RawMessage
-	if err := json.Unmarshal(state[zkismtypes.ModuleName], &zkismState); err != nil {
-		panic(err)
-	}
-	zkismState["isms"] = json.RawMessage(`[{"id":"0x726f757465725f69736d000000000000000000000000002a0000000000000001","owner":"","state":"AA==","merkle_tree_address":"AA==","groth16_vkey":"AA==","state_transition_vkey":"AA==","state_membership_vkey":"AA==","root_history_size":64,"state_height":"7"}]`)
-	bz, err := json.Marshal(zkismState)
-	if err != nil {
-		panic(err)
-	}
-	state[zkismtypes.ModuleName] = bz
-	return state
 }

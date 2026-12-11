@@ -285,10 +285,6 @@ jobs:
               gcr.io/abacus-labs-dev/hyperlane-agent:agents-v1.7.0
               ghcr.io/evstack/ev-reth:v0.2.2 ghcr.io/evstack/ev-node-evm:v1.0.0-rc.4
               ghcr.io/celestiaorg/celestia-node:v0.34.1-corto ghcr.io/celestiaorg/forwarding-relayer:sha-5c65d4f
-          - testcase: TestHyperlaneZKIsmStateTransition
-            entrypoint: TestHyperlaneTestSuite
-          - testcase: TestHyperlaneZKIsmStateMembership
-            entrypoint: TestHyperlaneTestSuite
 
     steps:
       - name: Start pulling images

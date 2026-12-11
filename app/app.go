@@ -61,9 +61,6 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/x/valaddr"
 	valaddrkeeper "github.com/celestiaorg/celestia-app/v13/x/valaddr/keeper"
 	valaddrtypes "github.com/celestiaorg/celestia-app/v13/x/valaddr/types"
-	"github.com/celestiaorg/celestia-app/v13/x/zkism"
-	zkismkeeper "github.com/celestiaorg/celestia-app/v13/x/zkism/keeper"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	abci "github.com/cometbft/cometbft/abci/types"
 	tmjson "github.com/cometbft/cometbft/libs/json"
@@ -204,7 +201,6 @@ type App struct {
 	CircuitKeeper       circuitkeeper.Keeper
 	HyperlaneKeeper     hyperlanekeeper.Keeper
 	WarpKeeper          warpkeeper.Keeper
-	IsmKeeper           *zkismkeeper.Keeper
 	ForwardingKeeper    forwardingkeeper.Keeper
 	FibreKeeper         *fibrekeeper.Keeper
 	ValAddrKeeper       valaddrkeeper.Keeper
@@ -494,13 +490,6 @@ func newApp(
 		[]int32{int32(warptypes.HYP_TOKEN_TYPE_COLLATERAL), int32(warptypes.HYP_TOKEN_TYPE_SYNTHETIC)},
 	)
 
-	app.IsmKeeper = zkismkeeper.NewKeeper(
-		encodingConfig.Codec,
-		runtime.NewKVStoreService(keys[zkismtypes.StoreKey]),
-		&app.HyperlaneKeeper,
-		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
-	)
-
 	app.ForwardingKeeper = forwardingkeeper.NewKeeper(
 		app.BankKeeper,
 		forwardingkeeper.NewWarpKeeperAdapter(&app.WarpKeeper),
@@ -563,7 +552,6 @@ func newApp(
 		circuitModule{circuit.NewAppModule(encodingConfig.Codec, app.CircuitKeeper)},
 		hyperlanecore.NewAppModule(encodingConfig.Codec, &app.HyperlaneKeeper),
 		warp.NewAppModule(encodingConfig.Codec, app.WarpKeeper),
-		zkism.NewAppModule(encodingConfig.Codec, app.IsmKeeper),
 		forwarding.NewAppModule(encodingConfig.Codec, app.ForwardingKeeper),
 		valaddr.NewAppModule(encodingConfig.Codec, app.ValAddrKeeper),
 		fibre.NewAppModule(encodingConfig.Codec, *app.FibreKeeper),
@@ -684,8 +672,6 @@ func (app *App) PreBlocker(ctx sdk.Context, req *abci.RequestFinalizeBlock) (*sd
 	// the transactions execute. Validator certificates are left out:
 	// FinalizeBlock never verifies them.
 	app.FibreKeeper.PreverifySignatures(ctx, req.Txs, fibrekeeper.PreverifyOptions{})
-	// Verify the block's ZK proofs in parallel; handlers reuse each verdict after charging gas.
-	app.IsmKeeper.PreverifyProofs(ctx, zkProofMsgs(app.encodingConfig.TxConfig.TxDecoder(), req.Txs))
 	res, err := app.ModuleManager.PreBlock(ctx)
 	if err != nil {
 		return nil, err

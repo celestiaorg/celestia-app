@@ -6,7 +6,6 @@ import (
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v13/app/encoding"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	"github.com/cosmos/gogoproto/proto"
@@ -18,7 +17,6 @@ import (
 
 const (
 	bankSendTypeURL  = "/cosmos.bank.v1beta1.MsgSend"
-	zkSubmitTypeURL  = "/celestia.zkism.v1.MsgSubmitMessages"
 	ismProcessTypURL = "/hyperlane.core.v1.MsgProcessMessage"
 )
 
@@ -67,11 +65,8 @@ func TestCountProtoAnyLastTypeURLWins(t *testing.T) {
 	testCases := []struct {
 		name     string
 		typeURLs []string
-		wantZK   int
 		wantISM  int
 	}{
-		{name: "benign then ZK", typeURLs: []string{bankSendTypeURL, zkSubmitTypeURL}, wantZK: 1},
-		{name: "ZK then benign", typeURLs: []string{zkSubmitTypeURL, bankSendTypeURL}, wantZK: 0},
 		{name: "benign then ISM", typeURLs: []string{bankSendTypeURL, ismProcessTypURL}, wantISM: appconsts.MaxISMSignatures + 1},
 		{name: "ISM then benign", typeURLs: []string{ismProcessTypURL, bankSendTypeURL}, wantISM: 0},
 	}
@@ -84,7 +79,6 @@ func TestCountProtoAnyLastTypeURLWins(t *testing.T) {
 			require.Equal(t, tc.typeURLs[len(tc.typeURLs)-1], sdk.MsgTypeURL(dispatched[0]))
 
 			requireNoUndercount(t, cdc, payload)
-			require.Equal(t, tc.wantZK, countProtoWeighted(payload, zkProofTypeURLWeight, appconsts.MaxZKProofMessages+1))
 			require.Equal(t, tc.wantISM, countProtoWeighted(payload, ismTypeURLWeight, appconsts.MaxISMSignatures+1))
 		})
 	}
@@ -95,14 +89,14 @@ func TestCountProtoAnyLastTypeURLWins(t *testing.T) {
 func TestCountProtoTenByteVarints(t *testing.T) {
 	cdc := encoding.MakeConfig(ModuleEncodingRegisters...).Codec
 	sendAny := protoAny(bankSendTypeURL)
-	zkAny := append(paddedVarint(0x0A, 10), minimalVarint(uint64(len(zkSubmitTypeURL)))...)
-	zkAny = append(append(zkAny, zkSubmitTypeURL...), 0x12, 0x00)
+	ismAny := append(paddedVarint(0x0A, 10), minimalVarint(uint64(len(ismProcessTypURL)))...)
+	ismAny = append(append(ismAny, ismProcessTypURL...), 0x12, 0x00)
 
 	testCases := []struct {
 		name    string
 		payload []byte
 		wantMsg int
-		wantZK  int
+		wantISM int
 	}{
 		{
 			name:    "ten-byte tag",
@@ -116,15 +110,15 @@ func TestCountProtoTenByteVarints(t *testing.T) {
 		},
 		{
 			name:    "ten-byte type_url tag in the Any",
-			payload: protoField([]byte{0x0A}, zkAny),
+			payload: protoField([]byte{0x0A}, ismAny),
 			wantMsg: 1,
-			wantZK:  1,
+			wantISM: appconsts.MaxISMSignatures + 1,
 		},
 		{
 			name:    "eleven-byte tag",
 			payload: protoField(paddedVarint(0x0A, 11), sendAny),
 			wantMsg: -1,
-			wantZK:  -1,
+			wantISM: -1,
 		},
 	}
 	for _, tc := range testCases {
@@ -138,7 +132,7 @@ func TestCountProtoTenByteVarints(t *testing.T) {
 			}
 			requireNoUndercount(t, cdc, tc.payload)
 			require.Equal(t, tc.wantMsg, countProtoMsgs(tc.payload))
-			require.Equal(t, tc.wantZK, countProtoWeighted(tc.payload, zkProofTypeURLWeight, appconsts.MaxZKProofMessages+1))
+			require.Equal(t, tc.wantISM, countProtoWeighted(tc.payload, ismTypeURLWeight, appconsts.MaxISMSignatures+1))
 		})
 	}
 }
@@ -165,10 +159,10 @@ func TestWalkProtoMsgRejectsWhatTheHostRejects(t *testing.T) {
 			_, err := icatypes.DeserializeCosmosTx(cdc, payload, icatypes.EncodingProtobuf)
 			require.Error(t, err)
 			require.Equal(t, -1, countProtoMsgs(payload))
-			require.Equal(t, -1, countProtoWeighted(payload, zkProofTypeURLWeight, appconsts.MaxZKProofMessages+1))
+			require.Equal(t, -1, countProtoWeighted(payload, ismTypeURLWeight, appconsts.MaxISMSignatures+1))
 			packet := icaPacketWithPayload(payload).(*channeltypes.MsgRecvPacket).Packet
 			require.Equal(t, appconsts.MaxSDKMessages, countICAPacketMsgs(packet))
-			require.Equal(t, appconsts.MaxZKProofMessages+1, countICAPacketZKProofMsgs(packet))
+			require.Equal(t, appconsts.MaxISMSignatures+1, countICAPacketISMSignatures(packet))
 		})
 	}
 }
@@ -179,11 +173,10 @@ func TestCountJSONWeightedRejectsNonStringType(t *testing.T) {
 	cdc := encoding.MakeConfig(ModuleEncodingRegisters...).Codec
 	for _, payload := range []string{
 		`{"messages":[{"@type":1}]}`,
-		`{"messages":[{"@type":["/celestia.zkism.v1.MsgSubmitMessages"]}]}`,
+		`{"messages":[{"@type":["/hyperlane.core.v1.MsgProcessMessage"]}]}`,
 	} {
 		_, err := icatypes.DeserializeCosmosTx(cdc, []byte(payload), icatypes.EncodingProto3JSON)
 		require.Error(t, err, payload)
-		require.Equal(t, -1, countJSONWeighted([]byte(payload), zkProofTypeURLWeight, appconsts.MaxZKProofMessages+1), payload)
 		require.Equal(t, -1, countJSONWeighted([]byte(payload), ismTypeURLWeight, appconsts.MaxISMSignatures+1), payload)
 	}
 }
@@ -192,20 +185,18 @@ func TestCountJSONWeightedRejectsNonStringType(t *testing.T) {
 // port other than the ICA host weighs one, whatever its data says.
 func TestICAPacketOnOtherPortWeighsAsPlainMessage(t *testing.T) {
 	cdc := encoding.MakeConfig(ModuleEncodingRegisters...).Codec
-	inner := []proto.Message{&zkismtypes.MsgSubmitMessages{}, &zkismtypes.MsgSubmitMessages{}, &hyperlanetypes.MsgProcessMessage{}}
+	inner := []proto.Message{&banktypes.MsgSend{}, &banktypes.MsgSend{}, &hyperlanetypes.MsgProcessMessage{}}
 	payload, err := icatypes.SerializeCosmosTx(cdc, inner, icatypes.EncodingProtobuf)
 	require.NoError(t, err)
 
 	host := icaPacketWithPayload(payload)
 	require.Equal(t, 1+len(inner), countExecutableMsgs([]sdk.Msg{host}))
-	require.Equal(t, 2, countZKProofMsgs([]sdk.Msg{host}))
 	require.Equal(t, appconsts.MaxISMSignatures+1, countISMSignatures([]sdk.Msg{host}))
 
 	data := icatypes.InterchainAccountPacketData{Type: icatypes.EXECUTE_TX, Data: payload}
 	packet := channeltypes.NewPacket(data.GetBytes(), 1, "icacontroller-test", "channel-0", "transfer", "channel-1", clienttypes.ZeroHeight(), 0)
 	other := channeltypes.NewMsgRecvPacket(packet, nil, clienttypes.ZeroHeight(), "signer")
 	require.Equal(t, 1, countExecutableMsgs([]sdk.Msg{other}))
-	require.Zero(t, countZKProofMsgs([]sdk.Msg{other}))
 	require.Zero(t, countISMSignatures([]sdk.Msg{other}))
 }
 
@@ -220,7 +211,6 @@ func TestBlockMsgCountsAccumulate(t *testing.T) {
 		return msgs
 	}
 	send := func() sdk.Msg { return &banktypes.MsgSend{} }
-	proof := func() sdk.Msg { return &zkismtypes.MsgSubmitMessages{} }
 	process := func(sigs int) []sdk.Msg {
 		return []sdk.Msg{&hyperlanetypes.MsgProcessMessage{Metadata: ismMetadataHex(sigs)}}
 	}
@@ -230,12 +220,6 @@ func TestBlockMsgCountsAccumulate(t *testing.T) {
 		require.Empty(t, counts.add(repeat(appconsts.MaxSDKMessages/2, send)))
 		require.Empty(t, counts.add(repeat(appconsts.MaxSDKMessages/2, send)))
 		require.Contains(t, counts.add(repeat(1, send)), "max SDK message count")
-	})
-	t.Run("ZK proofs", func(t *testing.T) {
-		var counts blockMsgCounts
-		require.Empty(t, counts.add(repeat(appconsts.MaxZKProofMessages/2, proof)))
-		require.Empty(t, counts.add(repeat(appconsts.MaxZKProofMessages/2, proof)))
-		require.Contains(t, counts.add(repeat(1, proof)), "max ZK proof message count")
 	})
 	t.Run("ISM signatures", func(t *testing.T) {
 		var counts blockMsgCounts
