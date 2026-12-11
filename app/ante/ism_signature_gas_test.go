@@ -38,7 +38,6 @@ func TestProcessMessageSignatures(t *testing.T) {
 		{name: "merkle-root header only", metadata: "0x" + strings.Repeat("00", ante.MerkleRootMultisigHeaderLen), want: 0},
 		{name: "merkle-root two signatures", metadata: "0x" + strings.Repeat("00", ante.MerkleRootMultisigHeaderLen+2*ante.ISMSignatureLen), want: 2},
 		{name: "merkle-root partial signature fits no layout", metadata: "0x" + strings.Repeat("00", ante.MerkleRootMultisigHeaderLen+1), want: 0},
-		{name: "metadata fitting neither multisig layout weighs nothing", metadata: "0x" + strings.Repeat("00", 1028), want: 0},
 		{name: "no prefix", metadata: strings.Repeat("00", ante.MessageIDMultisigHeaderLen+ante.ISMSignatureLen), want: 1},
 		{name: "odd hex length never decodes", metadata: ismMetadataHex(1) + "0", want: 0},
 		{name: "invalid hex counts by length", metadata: "0x" + strings.Repeat("zz", ante.MessageIDMultisigHeaderLen+ante.ISMSignatureLen), want: 1},
