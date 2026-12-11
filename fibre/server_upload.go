@@ -189,11 +189,7 @@ func (s *Server) storeShard(ctx context.Context, log *slog.Logger, promise *Paym
 	newReservation := !accounted
 	if newReservation && !s.occ.reserve(size) {
 		s.metrics.uploadShardRejected.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", "budget_exceeded")))
-		st := status.New(grpccodes.ResourceExhausted, "fibre storage budget exceeded")
-		st, _ = st.WithDetails(&errdetails.RetryInfo{
-			RetryDelay: durationpb.New(retryAfterHint()),
-		})
-		return st.Err()
+		return resourceExhausted("fibre storage budget exceeded", retryAfterHint())
 	}
 
 	// store payment promise and shard with RLC roots
@@ -212,6 +208,12 @@ func (s *Server) storeShard(ctx context.Context, log *slog.Logger, promise *Paym
 			span.RecordError(err)
 			span.SetStatus(codes.Error, "store upload aborted")
 			return status.Error(cancellationCode(ctxErr), "store upload aborted")
+		}
+		if errors.Is(err, errShardWritesBusy) {
+			s.metrics.uploadShardRejected.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", "writes_busy")))
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "shard writes busy")
+			return resourceExhausted("fibre shard writes busy", writesBusyRetryHint())
 		}
 		log.ErrorContext(ctx, "failed to store upload data", "error", err)
 		span.RecordError(err)
@@ -248,6 +250,21 @@ func (s *Server) observeDuplicateUpload(ctx context.Context, log *slog.Logger, s
 // many clients that hit a full store at the same time.
 func retryAfterHint() time.Duration {
 	return pruneInterval + time.Duration(rand.Int64N(int64(pruneInterval/2)))
+}
+
+// writesBusyRetryHint returns how long a client shed because shard writes are
+// busy should wait: capacity frees as soon as writes finish, so 1-2s, jittered,
+// matching the admission reject hint in internal/grpc/admission.go.
+func writesBusyRetryHint() time.Duration {
+	return time.Second + time.Duration(rand.Int64N(int64(time.Second)))
+}
+
+// resourceExhausted returns a ResourceExhausted status asking the client to
+// retry after delay.
+func resourceExhausted(msg string, delay time.Duration) error {
+	st := status.New(grpccodes.ResourceExhausted, msg)
+	st, _ = st.WithDetails(&errdetails.RetryInfo{RetryDelay: durationpb.New(delay)})
+	return st.Err()
 }
 
 // isUnavailable reports whether err comes from failing to reach the app node or
