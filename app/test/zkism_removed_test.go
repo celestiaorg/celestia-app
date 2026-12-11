@@ -8,6 +8,7 @@ import (
 	abci "github.com/cometbft/cometbft/abci/types"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	txtypes "github.com/cosmos/cosmos-sdk/types/tx"
+	"github.com/cosmos/cosmos-sdk/x/authz"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,11 +22,8 @@ func TestCheckTxRejectsZkismMessages(t *testing.T) {
 		return &codectypes.Any{TypeUrl: "/celestia.zkism.v1." + name, Value: []byte{0x0a, 0x01, 0x01}}
 	}
 	exec := func(inner *codectypes.Any) *codectypes.Any {
-		bz, err := (&txtypes.TxBody{Messages: []*codectypes.Any{inner}}).Marshal()
+		bz, err := (&authz.MsgExec{Msgs: []*codectypes.Any{inner}}).Marshal()
 		require.NoError(t, err)
-		// MsgExec{grantee = "", msgs = [inner]}: field 2 holds the Any, which
-		// TxBody encodes the same way in its field 1.
-		bz[0] = 0x12
 		return &codectypes.Any{TypeUrl: "/cosmos.authz.v1beta1.MsgExec", Value: bz}
 	}
 

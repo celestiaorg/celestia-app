@@ -9,7 +9,9 @@ import (
 	"cosmossdk.io/store/metrics"
 	"cosmossdk.io/store/rootmulti"
 	storetypes "cosmossdk.io/store/types"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
 	"github.com/celestiaorg/celestia-app/v13/app"
+	"github.com/celestiaorg/celestia-app/v13/test/util"
 	tmdb "github.com/cosmos/cosmos-db"
 	"github.com/stretchr/testify/require"
 )
@@ -36,11 +38,8 @@ func TestV13UpgradeDeletesZkismStore(t *testing.T) {
 			oldStore.MountStoreWithDB(key, storetypes.StoreTypeMemory, nil)
 		}
 	}
-	zkismKey, ok := keys[zkismStoreKey]
-	if !ok {
-		zkismKey = storetypes.NewKVStoreKey(zkismStoreKey)
-		oldStore.MountStoreWithDB(zkismKey, storetypes.StoreTypeIAVL, nil)
-	}
+	zkismKey := storetypes.NewKVStoreKey(zkismStoreKey)
+	oldStore.MountStoreWithDB(zkismKey, storetypes.StoreTypeIAVL, nil)
 	require.NoError(t, oldStore.LoadLatestVersion())
 	oldStore.GetKVStore(zkismKey).Set([]byte("ism"), []byte("state"))
 	oldStore.Commit()
@@ -86,4 +85,22 @@ func zkismStoreSize(t *testing.T, db tmdb.DB, version int64) int {
 		n++
 	}
 	return n
+}
+
+// TestV13UpgradeDropsZkismModuleVersion checks that the v13 upgrade removes
+// zkism from the x/upgrade module version map, where a pre-v13 chain has it.
+func TestV13UpgradeDropsZkismModuleVersion(t *testing.T) {
+	testApp, _, _ := util.NewTestAppWithGenesisSet(app.DefaultConsensusParams())
+	ctx := testApp.NewContext(false).WithBlockHeight(1)
+	versionKey := append([]byte{upgradetypes.VersionMapByte}, zkismStoreKey...)
+	ctx.KVStore(testApp.GetKey(upgradetypes.StoreKey)).Set(versionKey, []byte{0, 0, 0, 0, 0, 0, 0, 1})
+	versions, err := testApp.UpgradeKeeper.GetModuleVersionMap(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, versions[zkismStoreKey])
+
+	require.NoError(t, testApp.UpgradeKeeper.ApplyUpgrade(ctx, upgradetypes.Plan{Name: "v13", Height: ctx.BlockHeight()}))
+
+	versions, err = testApp.UpgradeKeeper.GetModuleVersionMap(ctx)
+	require.NoError(t, err)
+	require.NotContains(t, versions, zkismStoreKey)
 }

@@ -91,8 +91,8 @@ func (app App) RegisterUpgradeHandlers() {
 				}
 			}
 			// x/zkism is removed in v13. The store loader deletes its store;
-			// drop its version too, so a module of that name would start fresh.
-			delete(fromVM, zkismStoreKey)
+			// drop its entry from the module version map too, so queries stop
+			// reporting it.
 			app.deleteModuleVersion(sdkCtx, zkismStoreKey)
 			versionMap, err := app.ModuleManager.RunMigrations(ctx, app.configurator, fromVM)
 			if err != nil {

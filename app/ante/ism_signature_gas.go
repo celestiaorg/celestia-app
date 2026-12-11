@@ -21,7 +21,7 @@ const (
 
 // ProcessMessageSignatures bounds the keys a multisig ISM recovers for a
 // MsgProcessMessage from its hex metadata length alone. Metadata that fits
-// neither multisig layout, such as a ZK ISM merkle proof, weighs zero.
+// neither multisig layout weighs zero.
 func ProcessMessageSignatures(metadata string) int {
 	hexLen := len(strings.TrimPrefix(metadata, "0x"))
 	if hexLen%2 != 0 {
