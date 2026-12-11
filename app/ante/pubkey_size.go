@@ -2,7 +2,9 @@ package ante
 
 import (
 	errorsmod "cosmossdk.io/errors"
+	cmtmldsa65 "github.com/cometbft/cometbft/crypto/mldsa65"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256r1"
@@ -14,8 +16,8 @@ import (
 
 var _ sdk.AnteDecorator = PubKeySizeDecorator{}
 
-// PubKeySizeDecorator rejects a tx whose signer infos carry a secp256k1 or
-// ed25519 public key of the wrong length, an empty secp256r1 public key, or a
+// PubKeySizeDecorator rejects a tx whose signer infos carry a secp256k1,
+// ed25519 or ML-DSA-65 public key of the wrong length, an empty secp256r1 public key, or a
 // multisig with a member of the wrong length or of a type the multisig cannot
 // encode.
 // The SDK's SetPubKeyDecorator calls PubKey.Address, which panics on such a
@@ -50,8 +52,9 @@ func (PubKeySizeDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool,
 }
 
 // validatePubKeySize returns an error if pk, or any key nested in a multisig
-// pk, is a secp256k1 or ed25519 key of the wrong length or an empty secp256r1
-// key, or if a multisig member is not a secp256k1, ed25519 or multisig key.
+// pk, is a secp256k1, ed25519 or ML-DSA-65 key of the wrong length or an empty
+// secp256r1 key, or if a multisig member is not a secp256k1, ed25519, ML-DSA-65
+// or multisig key.
 // A nil pk (omitted because the account already has one) is valid.
 func validatePubKeySize(pk cryptotypes.PubKey) error {
 	switch k := pk.(type) {
@@ -64,6 +67,10 @@ func validatePubKeySize(pk cryptotypes.PubKey) error {
 	case *ed25519.PubKey:
 		if k == nil || len(k.Key) != ed25519.PubKeySize {
 			return errorsmod.Wrapf(sdkerrors.ErrInvalidPubKey, "ed25519 public key must be %d bytes", ed25519.PubKeySize)
+		}
+	case *mldsa65.PubKey:
+		if k == nil || len(k.Key) != cmtmldsa65.PubKeySize {
+			return errorsmod.Wrapf(sdkerrors.ErrInvalidPubKey, "ml-dsa-65 public key must be %d bytes", cmtmldsa65.PubKeySize)
 		}
 	case *secp256r1.PubKey:
 		// Unmarshal checks the length of a non-empty key, but an empty key
@@ -95,11 +102,11 @@ func validatePubKeySize(pk cryptotypes.PubKey) error {
 
 // validateMultisigMember returns an error if pk cannot be a member of a
 // multisig. The multisig's Address amino-encodes every member, and that codec
-// only encodes secp256k1, ed25519 and multisig keys: any other member, such as
-// a secp256r1 key, makes Address panic.
+// only encodes secp256k1, ed25519, ML-DSA-65 and multisig keys: any other
+// member, such as a secp256r1 key, makes Address panic.
 func validateMultisigMember(pk cryptotypes.PubKey) error {
 	switch pk.(type) {
-	case *secp256k1.PubKey, *ed25519.PubKey, *multisig.LegacyAminoPubKey:
+	case *secp256k1.PubKey, *ed25519.PubKey, *mldsa65.PubKey, *multisig.LegacyAminoPubKey:
 		return validatePubKeySize(pk)
 	default:
 		return errorsmod.Wrapf(sdkerrors.ErrInvalidPubKey, "unsupported multisig member type %T", pk)

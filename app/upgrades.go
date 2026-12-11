@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 
+	storetypes "cosmossdk.io/store/types"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	blobkeeper "github.com/celestiaorg/celestia-app/v13/x/blob/keeper"
 	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	minfeetypes "github.com/celestiaorg/celestia-app/v13/x/minfee/types"
+	pqaccounttypes "github.com/celestiaorg/celestia-app/v13/x/pqaccount/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
@@ -101,6 +103,17 @@ func (app App) RegisterUpgradeHandlers() {
 			return versionMap, nil
 		},
 	)
+
+	upgradeInfo, err := app.UpgradeKeeper.ReadUpgradeInfoFromDisk()
+	if err != nil {
+		panic(err)
+	}
+	if upgradeInfo.Name == upgradeName && !app.UpgradeKeeper.IsSkipHeight(upgradeInfo.Height) { //nolint:staticcheck
+		// x/pqaccount is new in v13. RunMigrations runs its InitGenesis with
+		// the default params, so ML-DSA-65 keys stay disabled.
+		storeUpgrades := storetypes.StoreUpgrades{Added: []string{pqaccounttypes.StoreKey}}
+		app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(upgradeInfo.Height, &storeUpgrades))
+	}
 }
 
 // rescaleForBlockInterval sets the parameters whose meaning depends on the

@@ -1,0 +1,11 @@
+syntax = "proto3";
+package celestia.pqaccount.v1;
+
+option go_package = "github.com/celestiaorg/celestia-app/x/pqaccount/types";
+
+// Params defines the parameters for the pqaccount module.
+message Params {
+  // ml_dsa65_enabled allows transactions signed by ML-DSA-65 keys, alone or
+  // in a multisig. Governance turns it on; it is off by default.
+  bool ml_dsa65_enabled = 1;
+}
