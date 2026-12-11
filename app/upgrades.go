@@ -4,12 +4,15 @@ import (
 	"context"
 	"fmt"
 
+	storetypes "cosmossdk.io/store/types"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	blobkeeper "github.com/celestiaorg/celestia-app/v13/x/blob/keeper"
 	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	minfeetypes "github.com/celestiaorg/celestia-app/v13/x/minfee/types"
+	pqaccounttypes "github.com/celestiaorg/celestia-app/v13/x/pqaccount/types"
+	"github.com/cosmos/cosmos-sdk/baseapp"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
@@ -101,6 +104,55 @@ func (app App) RegisterUpgradeHandlers() {
 			return versionMap, nil
 		},
 	)
+
+	upgradeInfo, err := app.UpgradeKeeper.ReadUpgradeInfoFromDisk()
+	if err != nil {
+		panic(err)
+	}
+	if upgradeInfo.Name == upgradeName && !app.UpgradeKeeper.IsSkipHeight(upgradeInfo.Height) { //nolint:staticcheck
+		app.SetStoreLoader(v13StoreLoader(upgradeInfo.Height))
+	}
+}
+
+// v13StoreLoader adds the x/pqaccount store, new in v13, when the next block
+// runs the v13 upgrade and the last commit does not have the store yet. A chain
+// that started at v13 already has it. RunMigrations then runs InitGenesis with
+// the default params, so ML-DSA-65 keys stay disabled.
+func v13StoreLoader(upgradeHeight int64) baseapp.StoreLoader {
+	return func(ms storetypes.CommitMultiStore) error {
+		last := ms.LastCommitID().Version
+		if upgradeHeight != last+1 {
+			return ms.LoadLatestVersion()
+		}
+		has, err := hasStore(ms, last, pqaccounttypes.StoreKey)
+		if err != nil {
+			return err
+		}
+		if has {
+			return ms.LoadLatestVersion()
+		}
+		return ms.LoadLatestVersionAndUpgrade(&storetypes.StoreUpgrades{Added: []string{pqaccounttypes.StoreKey}})
+	}
+}
+
+// hasStore reports whether the commit at version holds the store name.
+func hasStore(ms storetypes.CommitMultiStore, version int64, name string) (bool, error) {
+	rs, ok := ms.(interface {
+		GetCommitInfo(int64) (*storetypes.CommitInfo, error)
+	})
+	if !ok {
+		return false, fmt.Errorf("multistore %T cannot report its stores", ms)
+	}
+	info, err := rs.GetCommitInfo(version)
+	if err != nil {
+		return false, err
+	}
+	for _, store := range info.StoreInfos {
+		if store.Name == name {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // rescaleForBlockInterval sets the parameters whose meaning depends on the
