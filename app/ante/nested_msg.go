@@ -16,11 +16,10 @@ var _ sdk.AnteDecorator = NestedMsgDecorator{}
 // NestedMsgDecorator rejects messages wrapped in a MsgExec or MsgSubmitProposal
 // that must not skip the ante handler: MsgPayForBlobs, MsgPayForFibre, and the
 // fibre escrow messages (which would otherwise bypass PFF signature verification
-// or the proposal-time settlement replay). ZK proof messages are rejected in
-// governance proposals, including ISM creation's verifying-key pairing work,
-// because their deferred execution would bypass the per-block proof-work budget.
-// Hyperlane MsgProcessMessage is rejected there for the same reason, as is
-// MsgRecvPacket, whose ICA payload could carry one.
+// or the proposal-time settlement replay). Hyperlane MsgProcessMessage is
+// rejected in governance proposals, because its deferred execution would bypass
+// the per-block ISM signature budget, as is MsgRecvPacket, whose ICA payload
+// could carry one.
 // It also rejects a nested MsgExec or MsgSubmitProposal so
 // those can't be smuggled one level deeper.
 type NestedMsgDecorator struct{}

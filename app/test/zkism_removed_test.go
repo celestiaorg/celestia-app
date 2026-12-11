@@ -12,7 +12,8 @@ import (
 )
 
 // TestCheckTxRejectsZkismMessages checks that a tx carrying a message of the
-// removed x/zkism module is rejected with an error, also inside MsgExec.
+// removed x/zkism module is rejected with an error and no panic, also inside
+// MsgExec.
 func TestCheckTxRejectsZkismMessages(t *testing.T) {
 	testApp, _ := testutil.SetupTestAppWithGenesisValSet(app.DefaultConsensusParams(), "a")
 
@@ -48,9 +49,9 @@ func TestCheckTxRejectsZkismMessages(t *testing.T) {
 				require.NotPanics(t, func() {
 					resp, err = testApp.CheckTx(&abci.RequestCheckTx{Type: checkType, Tx: rawTx})
 				})
-				require.NoError(t, err)
-				require.NotEqual(t, abci.CodeTypeOK, resp.Code, resp.Log)
-				require.Contains(t, resp.Log, "/celestia.zkism.v1.")
+				// An undecodable tx gives an error, like any other malformed tx.
+				require.ErrorContains(t, err, "unable to resolve type URL /celestia.zkism.v1.")
+				require.NotEqual(t, abci.CodeTypeOK, resp.Code)
 			}
 		})
 	}

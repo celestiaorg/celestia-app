@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bcp-innovations/hyperlane-cosmos/util"
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v13/app"
 	"github.com/celestiaorg/celestia-app/v13/app/encoding"
@@ -20,7 +19,6 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/test/util/testnode"
 	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
 	abci "github.com/cometbft/cometbft/abci/types"
@@ -456,20 +454,6 @@ func TestPrepareProposalCappingNumberOfMessages(t *testing.T) {
 		accountIndex++
 	}
 
-	numberOfZKProofs := appconsts.MaxZKProofMessages + 1
-	zkProofTxs := make([][]byte, 0, numberOfZKProofs)
-	for i := range numberOfZKProofs {
-		msg := &zkismtypes.MsgUpdateInterchainSecurityModule{
-			Id:     util.CreateMockHexAddress("ism", int64(i+1)),
-			Proof:  make([]byte, zkismtypes.ProofBytesLen),
-			Signer: addrs[accountIndex].String(),
-		}
-		rawTx, _, err := signer.CreateTx([]sdk.Msg{msg}, user.SetGasLimit(1000000), user.SetFee(10000))
-		require.NoError(t, err)
-		zkProofTxs = append(zkProofTxs, rawTx)
-		accountIndex++
-	}
-
 	// Two txs that each carry a full block's ISM signature budget, and one
 	// that exceeds it on its own.
 	ismSigTxs := make([][]byte, 0, 2)
@@ -534,11 +518,6 @@ func TestPrepareProposalCappingNumberOfMessages(t *testing.T) {
 			name:                 "capping only msg send transactions",
 			inputTransactions:    msgSendTxs[:appconsts.MaxSDKMessages+50],
 			expectedTransactions: msgSendTxs[:appconsts.MaxSDKMessages],
-		},
-		{
-			name:                 "capping ZK proof transactions",
-			inputTransactions:    zkProofTxs,
-			expectedTransactions: zkProofTxs[:appconsts.MaxZKProofMessages],
 		},
 		{
 			name:                 "capping ISM signature transactions",

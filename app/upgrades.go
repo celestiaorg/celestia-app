@@ -122,7 +122,9 @@ const zkismStoreKey = "zkism"
 
 // v13StoreLoader deletes the x/zkism store when the next block runs the v13
 // upgrade and the last commit still has the store. A chain that started at v13,
-// or a node that restarts after the upgrade, does not have it.
+// or a node that restarts after the upgrade, does not have it. The store only
+// deletes a mounted store, so the loader mounts the zkism key for this load;
+// the next commit drops it.
 func v13StoreLoader(upgradeHeight int64) baseapp.StoreLoader {
 	return func(ms storetypes.CommitMultiStore) error {
 		last := ms.LastCommitID().Version
@@ -136,6 +138,7 @@ func v13StoreLoader(upgradeHeight int64) baseapp.StoreLoader {
 		if !has {
 			return ms.LoadLatestVersion()
 		}
+		ms.MountStoreWithDB(storetypes.NewKVStoreKey(zkismStoreKey), storetypes.StoreTypeIAVL, nil)
 		return ms.LoadLatestVersionAndUpgrade(&storetypes.StoreUpgrades{Deleted: []string{zkismStoreKey}})
 	}
 }

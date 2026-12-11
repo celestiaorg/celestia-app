@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"cosmossdk.io/log"
+	"cosmossdk.io/store/iavl"
 	"cosmossdk.io/store/metrics"
 	"cosmossdk.io/store/rootmulti"
 	storetypes "cosmossdk.io/store/types"
@@ -43,7 +44,7 @@ func TestV13UpgradeDeletesZkismStore(t *testing.T) {
 	require.NoError(t, oldStore.LoadLatestVersion())
 	oldStore.GetKVStore(zkismKey).Set([]byte("ism"), []byte("state"))
 	oldStore.Commit()
-	require.True(t, hasStoreData(t, db, zkismStoreKey))
+	require.Equal(t, 1, zkismStoreSize(t, db, 1))
 
 	writeUpgradeInfo(t, home, []byte(`{"name":"v13","height":2}`))
 
@@ -52,16 +53,37 @@ func TestV13UpgradeDeletesZkismStore(t *testing.T) {
 		v13App = app.New(log.NewNopLogger(), db, &NoopWriter{}, time.Second, 0, NoopAppOptions{})
 	})
 	require.EqualValues(t, 1, v13App.LastBlockHeight())
-	require.NotContains(t, v13App.CommitMultiStore().(*rootmulti.Store).StoreKeysByName(), zkismStoreKey)
-	require.False(t, hasStoreData(t, db, zkismStoreKey))
+
+	// The upgrade block's commit drops the store.
+	ms := v13App.CommitMultiStore().(*rootmulti.Store)
+	ms.Commit()
+	require.NotContains(t, ms.StoreKeysByName(), zkismStoreKey)
+	info, err := ms.GetCommitInfo(2)
+	require.NoError(t, err)
+	for _, store := range info.StoreInfos {
+		require.NotEqual(t, zkismStoreKey, store.Name)
+	}
+	// IAVL keeps version 1 until pruning; version 2 of the tree must be empty.
+	require.Zero(t, zkismStoreSize(t, db, 2))
+
+	// A restart after the upgrade loads without the store.
+	require.NotPanics(t, func() {
+		v13App = app.New(log.NewNopLogger(), db, &NoopWriter{}, time.Second, 0, NoopAppOptions{})
+	})
+	require.EqualValues(t, 2, v13App.LastBlockHeight())
 }
 
-// hasStoreData reports whether db holds any key of the IAVL store name.
-func hasStoreData(t *testing.T, db tmdb.DB, name string) bool {
+// zkismStoreSize returns the number of keys in the zkism IAVL store at version.
+func zkismStoreSize(t *testing.T, db tmdb.DB, version int64) int {
 	t.Helper()
-	prefix := []byte("s/k:" + name + "/")
-	it, err := db.Iterator(prefix, storetypes.PrefixEndBytes(prefix))
+	store, err := iavl.LoadStore(tmdb.NewPrefixDB(db, []byte("s/k:"+zkismStoreKey+"/")), log.NewNopLogger(),
+		storetypes.NewKVStoreKey(zkismStoreKey), storetypes.CommitID{Version: version}, 0, false, metrics.NewNoOpMetrics())
 	require.NoError(t, err)
+	it := store.Iterator(nil, nil)
 	defer it.Close()
-	return it.Valid()
+	n := 0
+	for ; it.Valid(); it.Next() {
+		n++
+	}
+	return n
 }

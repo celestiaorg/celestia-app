@@ -4,7 +4,6 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/bcp-innovations/hyperlane-cosmos/util"
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v13/app"
 	"github.com/celestiaorg/celestia-app/v13/app/encoding"
@@ -13,7 +12,6 @@ import (
 	testutil "github.com/celestiaorg/celestia-app/v13/test/util"
 	"github.com/celestiaorg/celestia-app/v13/test/util/blobfactory"
 	"github.com/celestiaorg/celestia-app/v13/test/util/testfactory"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"
@@ -23,10 +21,9 @@ import (
 
 // wantBlockLimits are the per-block limits PrepareProposal applies to SDK txs.
 var wantBlockLimits = abci.BlockLimits{
-	MaxSdkGas:          appconsts.MaxSDKGas,
-	MaxSdkMessages:     appconsts.MaxSDKMessages,
-	MaxZkProofMessages: appconsts.MaxZKProofMessages,
-	MaxIsmSignatures:   appconsts.MaxISMSignatures,
+	MaxSdkGas:        appconsts.MaxSDKGas,
+	MaxSdkMessages:   appconsts.MaxSDKMessages,
+	MaxIsmSignatures: appconsts.MaxISMSignatures,
 }
 
 // TestBlockLimits checks that Info and FinalizeBlock report the per-block
@@ -76,28 +73,6 @@ func TestCheckTxUsage(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, abci.CodeTypeOK, recheckRes.Code, recheckRes.Log)
 		require.Equal(t, abci.TxUsage{}, recheckRes.Usage)
-	})
-
-	t.Run("an SDK tx reports its ZK proof messages", func(t *testing.T) {
-		const gasLimit = 1_000_000
-		const proofCount = 2
-		addr := testfactory.GetAddress(kr, accounts[3])
-		msgs := make([]sdk.Msg, 0, proofCount)
-		for i := range proofCount {
-			msgs = append(msgs, &zkismtypes.MsgUpdateInterchainSecurityModule{
-				Id:     util.CreateMockHexAddress("ism", int64(i+1)),
-				Proof:  make([]byte, zkismtypes.ProofBytesLen),
-				Signer: addr.String(),
-			})
-		}
-		rawTx, _, err := newSigner(3).CreateTx(msgs, user.SetGasLimit(gasLimit), user.SetFee(gasLimit))
-		require.NoError(t, err)
-
-		res, err := testApp.CheckTx(&abci.RequestCheckTx{Tx: rawTx, Type: abci.CheckTxType_New})
-		require.NoError(t, err)
-		require.Equal(t, abci.CodeTypeOK, res.Code, res.Log)
-		wantUsage := abci.TxUsage{SdkGas: gasLimit, SdkMessages: proofCount, ZkProofMessages: proofCount}
-		require.Equal(t, wantUsage, res.Usage)
 	})
 
 	t.Run("an SDK tx reports its ISM signatures", func(t *testing.T) {

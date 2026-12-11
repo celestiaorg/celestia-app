@@ -10,7 +10,6 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/app/encoding"
 	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/x/authz"
@@ -26,7 +25,7 @@ import (
 func FuzzNestedMsgDecorator(f *testing.F) {
 	for _, proposal := range []bool{false, true} {
 		f.Add(proposal, false, []byte{})
-		for kind := range byte(13) {
+		for kind := range byte(9) {
 			f.Add(proposal, false, []byte{kind})
 			f.Add(proposal, true, []byte{0, kind, 0})
 		}
@@ -43,7 +42,7 @@ func FuzzNestedMsgDecorator(f *testing.F) {
 		wantReject := false
 		for _, kind := range kinds {
 			var msg sdk.Msg
-			switch kind % 13 {
+			switch kind % 9 {
 			case 0:
 				msg = banktypes.NewMsgSend(addr, addr, sdk.NewCoins(sdk.NewInt64Coin("utia", 1)))
 			case 1:
@@ -62,19 +61,11 @@ func FuzzNestedMsgDecorator(f *testing.F) {
 			case 7:
 				msg = &govv1.MsgSubmitProposal{}
 			case 8:
-				msg = &zkismtypes.MsgCreateInterchainSecurityModule{}
-			case 9:
-				msg = &zkismtypes.MsgUpdateInterchainSecurityModule{}
-			case 10:
-				msg = &zkismtypes.MsgSubmitMessages{}
-			case 11:
-				msg = &zkismtypes.MsgUpdateVerifyingKeys{}
-			case 12:
 				msg = &hyperlanetypes.MsgProcessMessage{}
 			}
 			// PFB/fibre/container messages are forbidden in both wrappers;
-			// deferred ZK/ISM work is forbidden only in governance proposals.
-			wantReject = wantReject || kind%13 >= 1 && (kind%13 <= 7 || proposal)
+			// deferred ISM work is forbidden only in governance proposals.
+			wantReject = wantReject || kind%9 >= 1 && (kind%9 <= 7 || proposal)
 			msgs = append(msgs, msg)
 		}
 		var wrapper sdk.Msg
