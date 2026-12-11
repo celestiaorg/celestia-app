@@ -1,6 +1,7 @@
 package readiness
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/dustin/go-humanize"
+	"golang.org/x/sync/errgroup"
 )
 
 type diskResult struct {
@@ -36,12 +38,14 @@ type Report struct {
 	StorageBackend   string       `json:"storage_backend"`
 	Store            *storeResult `json:"store,omitempty"`
 	Disk             *diskResult  `json:"disk_capacity,omitempty"`
+	Consensus        *blockCheck  `json:"consensus,omitempty"`
 	Error            string       `json:"error,omitempty"`
 	OK               bool         `json:"ok"`
 }
 
 // Run checks the store backend configured in cfg against a validator's share
-// of the load. On an error the report keeps what was measured.
+// of the load, with full PayForFibre blocks executing alongside. On an error
+// the report keeps what was measured.
 func Run(ctx context.Context, cfg fibre.ServerConfig, stake float64, out io.Writer) (Report, error) {
 	w, err := newWorkload(stake), cfg.StoreConfig.Validate()
 	r := Report{ThresholdVersion: thresholdVersion, ToolCommit: toolCommit(), Stake: stake, Rows: w.rows, StorageBackend: cfg.StorageBackend}
@@ -90,14 +94,15 @@ func Run(ctx context.Context, cfg fibre.ServerConfig, stake float64, out io.Writ
 	if r.Disk != nil && r.Disk.Free < w.benchBytes() {
 		const reason = "not enough free disk space for the run"
 		r.Store = &storeResult{NoVerdict: reason}
+		r.Consensus = &blockCheck{Target: blockLimit.Seconds(), NoVerdict: reason}
 	} else {
-		r.Store, err = runStore(ctx, cfg, w, out)
+		r.Store, r.Consensus, err = runStore(ctx, cfg, w, out)
 	}
 	r.print(out)
 	if err != nil {
 		return r, err
 	}
-	r.OK = r.Store.OK && (r.Disk == nil || r.Disk.OK)
+	r.OK = r.Store.OK && (r.Disk == nil || r.Disk.OK) && r.Consensus.OK
 	fmt.Fprintln(out, "RESULT: "+verdict(r.OK))
 	return r, nil
 }
@@ -128,10 +133,13 @@ func probeRename(home string) error {
 	return os.Remove(moved)
 }
 
-func runStore(ctx context.Context, cfg fibre.ServerConfig, w workload, out io.Writer) (res *storeResult, err error) {
+// errStopped cancels the consensus blocks when the store run stops early.
+var errStopped = errors.New("the store run was stopped early")
+
+func runStore(ctx context.Context, cfg fibre.ServerConfig, w workload, out io.Writer) (res *storeResult, check *blockCheck, err error) {
 	bench, err := newStoreBench(ctx, cfg, w, out)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() {
 		shutdown, leftover := bench.close()
@@ -142,8 +150,29 @@ func runStore(ctx context.Context, cfg fibre.ServerConfig, w workload, out io.Wr
 		err = errors.Join(err, leftover)
 	}()
 
-	r, err := bench.run(ctx)
-	return &r, err
+	blocks := int(w.duration / blockInterval())
+	fmt.Fprintf(out, "Preparing %d blocks of signed PayForFibre transactions...\n\n", blocks)
+	consensus, err := newConsensusBench(ctx, blocks)
+	if err != nil {
+		return nil, nil, fmt.Errorf("preparing consensus blocks: %w", err)
+	}
+	check = &blockCheck{Target: blockLimit.Seconds()}
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return consensus.run(gctx, check) })
+	g.Go(func() error {
+		r, err := bench.run(gctx)
+		res = &r
+		if err == nil && r.Aborted {
+			return errStopped
+		}
+		return err
+	})
+	if err = g.Wait(); errors.Is(err, errStopped) {
+		err, check.NoVerdict = nil, errStopped.Error()
+	}
+	// A stalled block also costs the slots it ran over.
+	check.OK = check.NoVerdict == "" && check.P95 <= check.Target && check.Blocks*100 >= check.Expected*95
+	return res, check, cmp.Or(ctx.Err(), err)
 }
 
 // print shows each check against its target, and under it what explains the
@@ -166,6 +195,13 @@ func (r Report) print(out io.Writer) {
 		}
 		show(out, "Disk capacity", "", humanize.IBytes(uint64(d.Free)), humanize.IBytes(uint64(d.Target)), d.OK, detail)
 	}
+	if c := r.Consensus; c != nil {
+		detail := ""
+		if !c.OK {
+			detail = fmt.Sprintf("%d of %d blocks completed in the window", c.Blocks, c.Expected)
+		}
+		show(out, "PFF app processing under local Fibre load", c.NoVerdict, fmt.Sprintf("%.2f s", c.P95), fmt.Sprintf("%.2f s", c.Target), c.OK, detail)
+	}
 }
 
 func show(out io.Writer, name, noVerdict, result, target string, ok bool, detail string) {
@@ -187,7 +223,7 @@ func (r Report) Write(path string) error {
 	return os.WriteFile(path, append(data, '\n'), 0o644)
 }
 
-const nameWidth = 14
+const nameWidth = 41
 
 func verdict(ok bool) string {
 	if ok {
