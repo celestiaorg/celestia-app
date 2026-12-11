@@ -136,7 +136,7 @@ func (s *CelestiaTestSuite) startTMKMS(ctx context.Context, chainID string, cons
 
 	image, tag := tmkmsImage, tmkmsTag
 	if override := os.Getenv(tmkmsImageEnvVar); override != "" {
-		image, tag, _ = strings.Cut(override, ":")
+		image, tag = splitImageRef(override)
 	}
 	_, err := s.client.ImageInspect(ctx, image+":"+tag)
 	s.Require().NoError(err, "tmkms image %s:%s not found; build it with `make build-docker-tmkms` or set %s", image, tag, tmkmsImageEnvVar)
@@ -212,4 +212,14 @@ func (s *CelestiaTestSuite) requireSignedEveryCommit(ctx context.Context, node *
 		}
 		s.Require().True(signed, "validator %s did not sign the commit at height %d", address, height)
 	}
+}
+
+// splitImageRef splits an image reference into repository and tag. The tag is
+// "latest" when ref has none. A colon before the last "/" belongs to a
+// registry host, such as localhost:5000/tmkms, so it is not a tag separator.
+func splitImageRef(ref string) (repository, tag string) {
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		return ref[:i], ref[i+1:]
+	}
+	return ref, "latest"
 }
