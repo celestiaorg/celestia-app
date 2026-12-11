@@ -56,6 +56,9 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/x/mint"
 	mintkeeper "github.com/celestiaorg/celestia-app/v13/x/mint/keeper"
 	minttypes "github.com/celestiaorg/celestia-app/v13/x/mint/types"
+	"github.com/celestiaorg/celestia-app/v13/x/pqaccount"
+	pqaccountkeeper "github.com/celestiaorg/celestia-app/v13/x/pqaccount/keeper"
+	pqaccounttypes "github.com/celestiaorg/celestia-app/v13/x/pqaccount/types"
 	"github.com/celestiaorg/celestia-app/v13/x/signal"
 	signaltypes "github.com/celestiaorg/celestia-app/v13/x/signal/types"
 	"github.com/celestiaorg/celestia-app/v13/x/valaddr"
@@ -210,6 +213,7 @@ type App struct {
 	ForwardingKeeper    forwardingkeeper.Keeper
 	FibreKeeper         *fibrekeeper.Keeper
 	ValAddrKeeper       valaddrkeeper.Keeper
+	PqAccountKeeper     pqaccountkeeper.Keeper
 
 	ScopedIBCKeeper      capabilitykeeper.ScopedKeeper // This keeper is public for test purposes
 	ScopedTransferKeeper capabilitykeeper.ScopedKeeper // This keeper is public for test purposes
@@ -533,6 +537,8 @@ func newApp(
 		app.sigCache,
 	)
 
+	app.PqAccountKeeper = pqaccountkeeper.NewKeeper(encodingConfig.Codec, keys[pqaccounttypes.StoreKey], govModuleAddr)
+
 	/****  Module Options ****/
 
 	// NOTE: Modules can't be modified or else must be passed by reference to the module manager
@@ -570,6 +576,7 @@ func newApp(
 		forwarding.NewAppModule(encodingConfig.Codec, app.ForwardingKeeper),
 		valaddr.NewAppModule(encodingConfig.Codec, app.ValAddrKeeper),
 		fibre.NewAppModule(encodingConfig.Codec, *app.FibreKeeper),
+		pqaccount.NewAppModule(encodingConfig.Codec, app.PqAccountKeeper),
 	)
 
 	// BasicModuleManager defines the module BasicManager is in charge of setting up basic,
