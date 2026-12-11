@@ -3,6 +3,7 @@
 ## Changelog
 
 - 2026-10-19: Initial version
+- 2026-12-10: Downloads shrink their reservation to a bound derived from the recorded shard size (PROTOCO-4104)
 
 ## Status
 
@@ -18,7 +19,7 @@ Admit every request against a global FIFO byte budget (`max_request_memory`, def
 
 - **Unary methods as stream handlers.** Every unary method of the Fibre and health services is registered as a stream handler that admits, then runs the generated handler, whose decode step reads the body. Clients are unchanged. Streaming methods are not registered (health `Watch` is unsupported anyway), so grpc rejects them before reading a body.
 - **Reserve max, then shrink.** A request reserves one max message, since its size is unknown until decode, then shrinks to the decoded size and holds that until the handler returns.
-- **Downloads hold the max.** `DownloadShard` keeps its max reservation until the handler returns, so the shard it reads from storage and the response it builds are counted. The reservation is tied to the handler, not the stream context: a client reset cancels the context while the store read is still running.
+- **Downloads hold what they read.** `DownloadShard` keeps its max reservation after decode, then, before reading the shard payload, shrinks it to three times the shard size recorded in the store's marker plus what an object storage GET holds (its read buffer and its connection's buffers), so small downloads do not pin a max message each. Shards whose size is unknown (legacy or unreadable markers) keep the max. The response is sent uncompressed, since a compressed copy would sit outside the reservation. The reservation never grows back and is held until the handler returns and the response is queued. It is tied to the handler, not the stream context: a client reset cancels the context while the store read is still running. Concurrent object storage GETs are capped at 512, the size of the idle connection pool, so a flood of small downloads waits for a slot rather than opening unbounded outbound sockets; uploads are not gated by this cap.
 - **Bounded wait.** A request waits up to 3s for budget, then gets `ResourceExhausted` with a ~1–2s `RetryInfo`. Past 256 waiters it is rejected immediately.
 - **Per-IP receive cap.** At most 8 requests per source IP (IPv6 by /64) may be admitted and still receiving, so one source cannot pin the budget with stalled bodies.
 - **Request deadline.** An `InTapHandle` deadline of 60s per stream releases a stalled sender's reservation. It is a backstop, well above the client's 15s `RPCTimeout`, so slow honest max-size uploads are not cut off.
@@ -46,6 +47,8 @@ With memory bounded by the budget, `netutil.LimitListener(max_connections)` (def
 
 - PROTOCO-3014: request memory admission.
 - PROTOCO-3351: download response accounting.
+- PROTOCO-4104: download reservations sized by the shard.
 - PROTOCO-2220, PROTOCO-2706: connection limits.
 - ADR-029: Fibre upload occupancy (disk) limiting.
 - `fibre/internal/grpc/{admission.go,conn_limiter.go,server.go}`.
+- `fibre/{server_download.go,store.go,store_object.go,store_object_config.go}`: download reservation sizing and object GET slots.
