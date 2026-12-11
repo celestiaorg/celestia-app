@@ -4,9 +4,15 @@ This guide provides notes for major version releases. These notes may be helpful
 
 ## v13.0.0
 
+### Node Operators (v13.0.0)
+
+Do not state sync from a snapshot taken at the last height before the v13 upgrade. That snapshot still holds the `zkism` store, which the v13 app no longer mounts, so the restore aborts state sync. Use a snapshot from an earlier or a later height.
+
+The cause is that v13 removes the `zkism` store, as described in the next section.
+
 ### State Machine Changes (v13.0.0)
 
-**`x/zkism` removed**: the v13 upgrade deletes the `zkism` store, so every zkism ISM and its state is gone. From v13, txs with `/celestia.zkism.v1.*` messages do not decode and are rejected. A Hyperlane mailbox or warp route that uses a zkism ISM cannot process inbound messages until its owner sets another ISM. The per-block ZK proof message cap (64) and error code 11148 (`ErrTxExceedsMaxZKProofMessages`) are removed with it; CheckTx no longer reports `ZkProofMessages` usage.
+**`x/zkism` removed**: the v13 upgrade deletes the `zkism` store, so every zkism ISM and its state is gone. From v13, txs with `/celestia.zkism.v1.*` messages do not decode and are rejected. A Hyperlane mailbox or warp route that uses a zkism ISM cannot process inbound messages until its owner sets another ISM. The per-block ZK proof message cap (64) and error code 11148 (`ErrTxExceedsMaxZKProofMessages`) are removed with it; CheckTx no longer reports `ZkProofMessages` usage. A v13 node also cannot decode past zkism txs, so the tx gRPC queries (`GetTx`, `GetBlockWithTxs`, `GetTxsEvent`) fail for blocks that hold one. CometBFT RPC still returns their raw bytes.
 
 ## v12.0.0
 
