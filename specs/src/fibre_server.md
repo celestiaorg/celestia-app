@@ -172,7 +172,7 @@ The server depends on `state.Client` for chain ID, validator sets, validator hos
 9. Compute `validator.Set.Assign(promise.commitment, totalRows, originalRows, minRows, livenessThreshold)`.
 10. Verify the uploaded row indices exactly match this validator's assignment by count, membership, and duplicate checks.
 11. Validate the shard: all rows must be present and share one nonzero row size, each row must include data and proof, `promise.blob_size` must equal `row_size * originalRows`, `shard.rlcs` must unmarshal, and `rsema1d.Verifier.Verify` must accept the commitment, row proofs, and RLC vector.
-12. Serialize uploads with the same promise hash, honoring cancellation while waiting, and re-check storage. Reserve encoded storage size for a shard not already accounted for by its marker, then store the promise and shard. Reject an over-budget upload with `ResourceExhausted` and `RetryInfo`; release a new reservation if storage fails.
+12. Serialize uploads with the same promise hash, honoring cancellation while waiting, and re-check storage. Reserve encoded storage size for a shard not already accounted for by its marker, then store the promise and shard. Reject an over-budget upload with `ResourceExhausted` and `RetryInfo`. Release a new reservation on any store failure, except an object PUT that fails after its metadata commit, whose reservation stays until the shard is pruned.
 13. Sign the payment promise with the validator signer and return the validator signature.
 
 The server stores before signing. A successful validator signature means the server accepted and stored the shard.
@@ -211,7 +211,7 @@ Pebble metadata keys are:
 /prune/<YYYYMMDDHHmm>/<commitment>/<hash>      prune index
 ```
 
-`Store.Put` writes the payload to the selected backend, then commits the Pebble metadata batch. The local backend stages and renames the file before that commit; object storage does not use the local staging directory. Puts for the same commitment but different payment promises are stored independently by promise hash. `Store.Get(commitment)` iterates `/shard/<commitment>/` and returns the first readable shard from the backend selected by its marker. Markers whose payloads are missing remain until pruning so their recorded occupancy can be released. `Store.PruneBefore` iterates the ordered `/prune/` index and deletes expired payloads from their recorded backend and then removes the associated metadata. Failed payload deletions retain metadata for a later retry.
+For local storage, `Store.Put` stages and renames the payload file, then commits the Pebble metadata batch. For object storage, `Store.Put` commits the metadata batch first and then writes the object, keeping the metadata if the write fails so pruning deletes anything it left in the bucket; it does not use the local staging directory, and it rejects a shard whose prune time is less than one minute away when the upload starts. Puts for the same commitment but different payment promises are stored independently by promise hash. `Store.Get(commitment)` iterates `/shard/<commitment>/` and returns the first readable shard from the backend selected by its marker. Markers whose payloads are missing remain until pruning so their recorded occupancy can be released. `Store.PruneBefore` iterates the ordered `/prune/` index and deletes expired payloads from their recorded backend and then removes the associated metadata. Failed payload deletions retain metadata for a later retry.
 
 ## Pruning
 
@@ -227,6 +227,7 @@ Current gRPC status behavior is intentionally simple:
 | `UploadShard` | assignment verification fails | `InvalidArgument` |
 | `UploadShard` | row, proof, RLC, upload-size, or commitment verification fails | `InvalidArgument` |
 | `UploadShard` | storage budget exceeded | `ResourceExhausted`, with `RetryInfo` |
+| `UploadShard` | object storage and the shard's prune time is less than one minute away when the upload starts | `FailedPrecondition` |
 | `UploadShard` | store write aborted by caller cancellation or deadline | `Canceled` or `DeadlineExceeded` |
 | `UploadShard` | store write or validator signing otherwise fails | `Internal` |
 | `DownloadShard` | invalid blob ID or unsupported blob version | `InvalidArgument` |
@@ -235,7 +236,7 @@ Current gRPC status behavior is intentionally simple:
 
 Storage-budget rejection includes a retry delay of one prune interval plus jitter: at least 60 seconds and less than 90 seconds. Errors returned by app-side promise validation, including local promise-cache budget rejection, are wrapped as `InvalidArgument` by `UploadShard`; they do not use this storage retry response.
 
-The implementation does not currently return `FailedPrecondition`, `PermissionDenied`, or `AlreadyExists` for the cases described by older target designs. The only machine-readable error detail is the `RetryInfo` backoff hint on `ResourceExhausted`.
+The implementation does not currently return `PermissionDenied` or `AlreadyExists` for the cases described by older target designs, and returns `FailedPrecondition` only for the prune-time case above. The only machine-readable error detail is the `RetryInfo` backoff hint on `ResourceExhausted`.
 
 ## Concurrency And DoS Controls
 

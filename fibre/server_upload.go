@@ -199,19 +199,27 @@ func (s *Server) storeShard(ctx context.Context, log *slog.Logger, promise *Paym
 	// store payment promise and shard with RLC roots
 	storePutStart := time.Now()
 	if err := s.store.Put(ctx, promise, shard, pruneAt); err != nil {
-		if newReservation {
+		// A failed object PUT keeps its marker, and with it the reservation,
+		// until the pruner deletes whatever landed and releases it.
+		if newReservation && !errors.Is(err, errIndexedPutFailed) {
 			s.occ.release(size)
 		}
 		s.metrics.observeStoreOp(ctx, s.metrics.storePutDuration, storePutStart, false)
-		// A cancelled/expired client context means the store deliberately
-		// skipped the commit; report it as such rather than as an Internal
-		// error so the caller (and metrics) can tell it apart from a real
-		// storage failure.
+		// A cancelled/expired client context means the store write was aborted
+		// (in object mode the metadata may already be committed); report it as
+		// such rather than as an Internal error so the caller (and metrics) can
+		// tell it apart from a real storage failure.
 		if ctxErr := context.Cause(ctx); ctxErr != nil {
 			log.WarnContext(ctx, "store upload aborted by client cancellation", "error", err)
 			span.RecordError(err)
 			span.SetStatus(codes.Error, "store upload aborted")
 			return status.Error(cancellationCode(ctxErr), "store upload aborted")
+		}
+		// The client sent the shard too close to its prune time to store it.
+		if errors.Is(err, errPruneTooSoon) {
+			log.WarnContext(ctx, "shard prunes before its upload can finish", "prune_at", pruneAt)
+			span.SetStatus(codes.Error, "shard prunes too soon")
+			return status.Error(grpccodes.FailedPrecondition, "shard prunes before its upload can finish")
 		}
 		log.ErrorContext(ctx, "failed to store upload data", "error", err)
 		span.RecordError(err)
