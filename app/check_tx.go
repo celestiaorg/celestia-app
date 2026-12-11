@@ -83,11 +83,6 @@ func (app *App) CheckTx(req *abci.RequestCheckTx) (*abci.ResponseCheckTx, error)
 		err := errors.Wrapf(apperr.ErrTxExceedsMaxSDKMessages, "tx contains %d messages, limit is %d", msgCount, appconsts.MaxSDKMessages)
 		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
 	}
-	proofCount := countZKProofMsgs(sdkTx.GetMsgs())
-	if proofCount > appconsts.MaxZKProofMessages {
-		err := errors.Wrapf(apperr.ErrTxExceedsMaxZKProofMessages, "tx contains %d proof-work messages, limit is %d", proofCount, appconsts.MaxZKProofMessages)
-		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
-	}
 	sigCount := countISMSignatures(sdkTx.GetMsgs())
 	if sigCount > appconsts.MaxISMSignatures {
 		err := errors.Wrapf(apperr.ErrTxExceedsMaxISMSignatures, "tx carries %d ISM signatures, limit is %d", sigCount, appconsts.MaxISMSignatures)
@@ -119,10 +114,9 @@ func (app *App) CheckTx(req *abci.RequestCheckTx) (*abci.ResponseCheckTx, error)
 	// responses, so a recheck reports none, whichever recheck path it takes.
 	if !isPFF && req.Type == abci.CheckTxType_New {
 		res.Usage = abci.TxUsage{
-			SdkGas:          gasLimit,
-			SdkMessages:     uint64(msgCount),
-			ZkProofMessages: uint64(proofCount),
-			IsmSignatures:   uint64(sigCount),
+			SdkGas:        gasLimit,
+			SdkMessages:   uint64(msgCount),
+			IsmSignatures: uint64(sigCount),
 		}
 	}
 	// Like the usage, the execution group is only reported on the first

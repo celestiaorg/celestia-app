@@ -32,8 +32,7 @@ var (
 	// encoded (e.g. unknown or repeated protobuf fields used as padding).
 	ErrNonCanonicalBlobTx = errors.Register(AppErrorsCodespace, 11147, "blob tx is not canonically encoded")
 
-	// ErrTxExceedsMaxZKProofMessages is returned when a tx's proof work exceeds a single block's budget.
-	ErrTxExceedsMaxZKProofMessages = errors.Register(AppErrorsCodespace, 11148, "transaction exceeds maximum allowed ZK proof message count")
+	// Code 11148 was ErrTxExceedsMaxZKProofMessages, removed with x/zkism in v13. Do not reuse it.
 
 	// ErrTxExceedsMaxISMSignatures is returned when a tx's Hyperlane ISM signature work exceeds a single block's budget.
 	ErrTxExceedsMaxISMSignatures = errors.Register(AppErrorsCodespace, 11149, "transaction exceeds maximum allowed ISM signature count")

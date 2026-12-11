@@ -358,9 +358,8 @@ func hasPFB(msgs []sdk.Msg) (*blobtypes.MsgPayForBlobs, bool) {
 // blockMsgCounts holds the per-block message counts ProcessProposal caps for
 // txs that are not PayForFibre txs.
 type blockMsgCounts struct {
-	sdkMsgs  int
-	zkProofs int
-	ismSigs  int
+	sdkMsgs int
+	ismSigs int
 }
 
 // add counts msgs into c and returns why the block now exceeds a cap, or "" if
@@ -371,10 +370,6 @@ func (c *blockMsgCounts) add(msgs []sdk.Msg) string {
 	c.sdkMsgs += countExecutableMsgs(msgs)
 	if c.sdkMsgs > appconsts.MaxSDKMessages {
 		return fmt.Sprintf("block exceeds max SDK message count of %d", appconsts.MaxSDKMessages)
-	}
-	c.zkProofs += countZKProofMsgs(msgs)
-	if c.zkProofs > appconsts.MaxZKProofMessages {
-		return fmt.Sprintf("block exceeds max ZK proof message count of %d", appconsts.MaxZKProofMessages)
 	}
 	c.ismSigs += countISMSignatures(msgs)
 	if c.ismSigs > appconsts.MaxISMSignatures {

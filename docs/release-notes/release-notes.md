@@ -2,6 +2,12 @@
 
 This guide provides notes for major version releases. These notes may be helpful for users when upgrading from previous major versions.
 
+## v13.0.0
+
+### State Machine Changes (v13.0.0)
+
+**`x/zkism` removed**: the v13 upgrade deletes the `zkism` store, so every zkism ISM and its state is gone. From v13, txs with `/celestia.zkism.v1.*` messages do not decode and are rejected. A Hyperlane mailbox or warp route that uses a zkism ISM cannot process inbound messages until its owner sets another ISM. The per-block ZK proof message cap (64) and error code 11148 (`ErrTxExceedsMaxZKProofMessages`) are removed with it; CheckTx no longer reports `ZkProofMessages` usage.
+
 ## v12.0.0
 
 ### Node Operators (v12.0.0)
@@ -38,7 +44,7 @@ On startup, a v12 binary raises `ttl-num-blocks` below 117 to 117 (was 36) and `
 - The genesis field `submissions` is deprecated: it is ignored on import and no longer exported. Genesis gains `state_root_history` and `tree_state_history`.
 - The zkism genesis section no longer contains `messages`. A genesis file exported by a v10 or v11 binary must have `app_state.zkism.messages` removed before a v12 binary can load it.
 
-See the [x/zkism README](../../x/zkism/README.md) for details.
+See the [x/zkism README](https://github.com/celestiaorg/celestia-app/blob/v12.0.0-corto/x/zkism/README.md) for details.
 
 ## v11.0.0
 
@@ -303,7 +309,7 @@ Hyperlane Interchain Security Module (ISM) that authorizes Hyperlane message pro
 - `UpdateInterchainSecurityModule` - Verify a state transition proof and update ISM state
 - `SubmitMessages` - Verify a membership proof and authorize Hyperlane message IDs
 
-See the [x/zkism README](../../x/zkism/README.md) for details.
+See the [x/zkism README](https://github.com/celestiaorg/celestia-app/blob/v12.0.0-corto/x/zkism/README.md) for details.
 
 #### Store Migrations
 
