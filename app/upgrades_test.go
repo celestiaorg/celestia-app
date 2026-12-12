@@ -17,6 +17,8 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
+	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
+	solomachine "github.com/cosmos/ibc-go/v8/modules/light-clients/06-solomachine"
 	"github.com/stretchr/testify/require"
 )
 
@@ -184,6 +186,29 @@ func TestV13UpgradePreservesState(t *testing.T) {
 	require.Equal(t, fibreParams, testApp.FibreKeeper.GetParams(ctx))
 	require.Equal(t, connectionParams, testApp.IBCKeeper.ConnectionKeeper.GetParams(ctx))
 	require.Equal(t, blobParams, testApp.BlobKeeper.GetParams(ctx))
+}
+
+// TestV13UpgradeRemovesSoloMachineClient checks that the v13 upgrade removes
+// 06-solomachine from the allowed clients, so an existing solo machine client
+// becomes Unauthorized, and keeps 07-tendermint.
+func TestV13UpgradeRemovesSoloMachineClient(t *testing.T) {
+	testApp, _, _ := util.NewTestAppWithGenesisSet(app.DefaultConsensusParams())
+	ctx := testApp.NewContext(false).WithBlockHeight(1)
+	clientKeeper := testApp.IBCKeeper.ClientKeeper
+	clientParams := clientKeeper.GetParams(ctx)
+	clientParams.AllowedClients = []string{ibcexported.Solomachine, ibcexported.Tendermint}
+	clientKeeper.SetParams(ctx, clientParams)
+
+	soloMachine := &solomachine.ClientState{Sequence: 1, ConsensusState: &solomachine.ConsensusState{Diversifier: "d", Timestamp: 1}}
+	require.Equal(t, ibcexported.Active, clientKeeper.GetClientStatus(ctx, soloMachine, "06-solomachine-0"))
+
+	require.NoError(t, testApp.UpgradeKeeper.ApplyUpgrade(ctx, upgradetypes.Plan{
+		Name:   "v13",
+		Height: ctx.BlockHeight(),
+	}))
+
+	require.Equal(t, []string{ibcexported.Tendermint}, clientKeeper.GetParams(ctx).AllowedClients)
+	require.Equal(t, ibcexported.Unauthorized, clientKeeper.GetClientStatus(ctx, soloMachine, "06-solomachine-0"))
 }
 
 // seedNonDefaultBlockCountParams sets the parameters the v12 upgrade rescaled
