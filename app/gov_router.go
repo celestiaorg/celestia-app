@@ -6,7 +6,6 @@ import (
 
 	errorsmod "cosmossdk.io/errors"
 	"github.com/celestiaorg/celestia-app/v13/app/ante"
-	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
@@ -61,24 +60,18 @@ func govMsgHandler(handler baseapp.MsgServiceHandler, checkBlockMaxBytesFloor fu
 				res, err = nil, govMsgError{cause: errorsmod.ErrPanic}
 			}
 		}()
-		// Send-enabled flags are hardfork-only on every chain. A proposal queued
-		// before the ante filter existed must still fail when it executes.
-		sendEnabled := ante.NewParamFilterDecorator(map[string]ante.ParamFilter{
-			sdk.MsgTypeURL((*banktypes.MsgSetSendEnabled)(nil)): bankSendEnabledFilter,
-		})
-		if err := sendEnabled.ValidateMsgs(ctx, []sdk.Msg{msg}); err != nil {
-			return nil, govMsgError{cause: err}
-		}
 		// Revalidate queued proposals against the policy at execution, including
-		// nested authz/proposal messages. Pre-v12 behavior stays unchanged.
-		if appconsts.CortoV12Active(ctx.ChainID(), ctx.ConsensusParams().Version.GetApp()) {
-			filter := ante.NewParamFilterDecorator(map[string]ante.ParamFilter{
-				sdk.MsgTypeURL((*stakingtypes.MsgUpdateParams)(nil)):   stakingParamFilter,
-				sdk.MsgTypeURL((*consensustypes.MsgUpdateParams)(nil)): consensusParamFilter,
-			})
-			if err := filter.ValidateMsgs(ctx, []sdk.Msg{msg}); err != nil {
-				return nil, govMsgError{cause: err}
-			}
+		// nested authz/proposal messages. A proposal checked at submission can
+		// execute after the policy or the params it is checked against change,
+		// for example one queued before the send-enabled filter existed, or one
+		// that removes ML-DSA-65 after another enabled it.
+		filter := ante.NewParamFilterDecorator(map[string]ante.ParamFilter{
+			sdk.MsgTypeURL((*banktypes.MsgSetSendEnabled)(nil)):    bankSendEnabledFilter,
+			sdk.MsgTypeURL((*stakingtypes.MsgUpdateParams)(nil)):   stakingParamFilter,
+			sdk.MsgTypeURL((*consensustypes.MsgUpdateParams)(nil)): consensusParamFilter,
+		})
+		if err := filter.ValidateMsgs(ctx, []sdk.Msg{msg}); err != nil {
+			return nil, govMsgError{cause: err}
 		}
 		res, err = handler(ctx, msg)
 		if err != nil {
