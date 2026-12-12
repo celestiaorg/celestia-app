@@ -238,7 +238,7 @@ lint:
 	@echo "--> Running markdownlint"
 	@markdownlint --config .markdownlint.yaml '**/*.md'
 	@echo "--> Running hadolint"
-	@hadolint docker/multiplexer.Dockerfile docker/e2e.Dockerfile docker/standalone.Dockerfile docker/txsim/Dockerfile
+	@hadolint docker/multiplexer.Dockerfile docker/e2e.Dockerfile docker/standalone.Dockerfile docker/txsim/Dockerfile docker/tmkms/Dockerfile
 	@echo "--> Running yamllint"
 	@yamllint --no-warnings . -c .yamllint.yml
 .PHONY: lint
@@ -410,6 +410,13 @@ build-docker-malicious:
 	@cp docker/entrypoint.sh $(MALICIOUS_IMAGE_DIR)/docker/
 	$(DOCKER) build -t celestia-app-malicious:$(CELESTIA_TAG) -f docker/e2e.Dockerfile $(MALICIOUS_IMAGE_DIR)
 .PHONY: build-docker-malicious
+
+TMKMS_VERSION := 0.15.0
+## build-docker-tmkms: Build the test-only tmkms image (docker/tmkms) for TestTMKMS. Never publish it.
+build-docker-tmkms:
+	@echo "--> Building tmkms:$(TMKMS_VERSION)"
+	$(DOCKER) build --build-arg TMKMS_VERSION=$(TMKMS_VERSION) -t tmkms:$(TMKMS_VERSION) docker/tmkms
+.PHONY: build-docker-tmkms
 
 # TALIS_CGO_BUILD builds celestia-appd and fibre with cgo in a linux/amd64 Alpine
 # container. The static musl link runs on any VM regardless of its glibc.
