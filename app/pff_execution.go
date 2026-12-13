@@ -3,9 +3,22 @@ package app
 import (
 	"fmt"
 
+	storetypes "cosmossdk.io/store/types"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
+
+// deferredMsgs is a tx whose messages the proposal runs after every ante
+// handler, as FinalizeBlock does.
+type deferredMsgs struct {
+	idx     int
+	tx      sdk.Tx
+	txBytes []byte
+	// gasMeter is the tx's meter after its ante handler.
+	gasMeter storetypes.GasMeter
+	// settle marks a MsgPayForFibre tx, whose failure rejects the proposal.
+	settle bool
+}
 
 // executeTxMsgs executes a transaction's messages on a cached branch of ctx,
 // committing writes only if every message succeeds.

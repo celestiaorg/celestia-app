@@ -455,8 +455,18 @@ func TestFilteredSquareBuilderFillRollback(t *testing.T) {
 				}
 				return ctx, nil
 			}
+			// lastSettleEscrows records the escrow writes the last message
+			// handler call sees, its own included.
+			var lastSettleEscrows [][]byte
 			router := stubMsgRouter{handler: func(ctx sdk.Context, _ sdk.Msg) (*sdk.Result, error) {
-				ctx.KVStore(storeKey).Set(escrowKey(ctx.TxBytes()), []byte{1})
+				kv := ctx.WithGasMeter(storetypes.NewInfiniteGasMeter()).KVStore(storeKey)
+				kv.Set(escrowKey(ctx.TxBytes()), []byte{1})
+				lastSettleEscrows = nil
+				for _, rawTx := range tc.txs {
+					if kv.Has(escrowKey(sdkTxBytes(t, rawTx))) {
+						lastSettleEscrows = append(lastSettleEscrows, rawTx)
+					}
+				}
 				if matches(tc.settleErr, ctx) {
 					return nil, errors.New("settlement failed")
 				}
@@ -477,13 +487,18 @@ func TestFilteredSquareBuilderFillRollback(t *testing.T) {
 			kept := fsb.Fill(ctx, tc.txs, math.MaxInt64)
 			require.Equal(t, tc.wantKept, kept)
 
-			// Only kept txs leave a sequence bump, and only settled ones an escrow write.
+			// Only kept txs leave a sequence bump. Message writes stay off the
+			// ante state, as in FinalizeBlock, where every ante handler runs
+			// before any message.
 			kv := ctx.WithGasMeter(storetypes.NewInfiniteGasMeter()).KVStore(storeKey)
 			for i, rawTx := range tc.txs {
 				txBytes := sdkTxBytes(t, rawTx)
 				require.Equal(t, slices.ContainsFunc(tc.wantKept, func(b []byte) bool { return bytes.Equal(b, rawTx) }), kv.Has(seqKey(txBytes)), "sequence of tx %d", i)
-				require.Equal(t, slices.ContainsFunc(tc.wantEscrows, func(b []byte) bool { return bytes.Equal(b, rawTx) }), kv.Has(escrowKey(txBytes)), "escrow of tx %d", i)
+				require.False(t, kv.Has(escrowKey(txBytes)), "escrow of tx %d on the ante state", i)
 			}
+			// The last settlement sees the writes of every message that
+			// succeeded and none of a failed one.
+			require.Equal(t, tc.wantEscrows, lastSettleEscrows)
 
 			// The square must match one built from only the kept txs, so no
 			// dropped tx or system blob is left behind.
