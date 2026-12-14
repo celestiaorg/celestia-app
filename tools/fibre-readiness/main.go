@@ -44,15 +44,17 @@ func run() (bool, error) {
 	stakeFlag := flags.String("stake", "", "stake share of the validator as a percentage, such as 4.94% (required)")
 	// Not ExitOnError: exit code 2 means NOT OK.
 	flags.SetOutput(io.Discard)
-	if err := flags.Parse(os.Args[1:]); errors.Is(err, flag.ErrHelp) {
+	err := flags.Parse(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
 		flags.SetOutput(os.Stdout)
 		flags.PrintDefaults()
 		return true, nil
-	} else if err != nil {
-		return false, err
 	}
-	// A failed run must not leave the report of an earlier one.
-	if err := os.Remove(reportFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+	// A failed run, a bad flag included, must not leave the report of an earlier one.
+	if rerr := os.Remove(reportFile); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		return false, errors.Join(err, rerr)
+	}
+	if err != nil {
 		return false, err
 	}
 	if flags.NArg() > 0 {
