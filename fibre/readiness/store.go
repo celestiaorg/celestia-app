@@ -385,10 +385,22 @@ func (b *storeBench) run(ctx context.Context) (storeResult, error) {
 		res.Aborted = true
 		res.Seconds = stopped.Sub(start).Seconds()
 	default:
-		if err = <-syncErr; err == nil {
-			err = b.sync()
+		// A stalled flush must not keep Ctrl-C from ending the run.
+		flushed := make(chan error, 1)
+		go func() {
+			err := <-syncErr
+			if err == nil {
+				err = b.sync()
+			}
+			flushed <- err
+		}()
+		select {
+		case err = <-flushed:
+			res.Seconds = max(w.duration, time.Since(start)).Seconds()
+		case <-parent.Done():
+			res.NoVerdict = "unfinished"
+			res.Seconds = time.Since(start).Seconds()
 		}
-		res.Seconds = max(w.duration, time.Since(start)).Seconds()
 	}
 	res.Uploads, res.UploadsOK, res.Reads, res.ReadsOK = uploads.scheduled, uploads.ok, reads.scheduled, reads.ok
 	res.Result = float64(uploads.bytes) / res.Seconds
