@@ -74,3 +74,39 @@ func TestV13UpgradeInitializesPqAccount(t *testing.T) {
 	require.True(t, pqStore.Has(pqaccounttypes.ParamsKey))
 	require.False(t, testApp.PqAccountKeeper.IsMlDsa65Enabled(ctx))
 }
+
+// TestV13UpgradeKeepsExistingPqAccountStore opens a database that already has
+// the pqaccount store, with v13 upgrade info for the next height. The app must
+// load it and keep its data.
+func TestV13UpgradeKeepsExistingPqAccountStore(t *testing.T) {
+	home := setNodeHome(t)
+	db := tmdb.NewMemDB()
+
+	keys := getTestApp().CommitMultiStore().(*rootmulti.Store).StoreKeysByName()
+	store := rootmulti.NewStore(db, log.NewNopLogger(), metrics.NewNoOpMetrics())
+	for _, key := range keys {
+		switch key.(type) {
+		case *storetypes.KVStoreKey:
+			store.MountStoreWithDB(key, storetypes.StoreTypeIAVL, nil)
+		case *storetypes.TransientStoreKey:
+			store.MountStoreWithDB(key, storetypes.StoreTypeTransient, nil)
+		case *storetypes.MemoryStoreKey:
+			store.MountStoreWithDB(key, storetypes.StoreTypeMemory, nil)
+		}
+	}
+	require.NoError(t, store.LoadLatestVersion())
+	store.GetCommitKVStore(keys[pqaccounttypes.StoreKey]).Set([]byte("k"), []byte("v"))
+	store.Commit()
+
+	writeUpgradeInfo(t, home, []byte(`{"name":"v13","height":2}`))
+
+	var v13App *app.App
+	require.NotPanics(t, func() {
+		v13App = app.New(log.NewNopLogger(), db, &NoopWriter{}, time.Second, 0, NoopAppOptions{})
+	})
+	require.EqualValues(t, 1, v13App.LastBlockHeight())
+	pq := v13App.CommitMultiStore().GetCommitKVStore(v13App.GetKey(pqaccounttypes.StoreKey))
+	require.Equal(t, []byte("v"), pq.Get([]byte("k")))
+	commit := v13App.CommitMultiStore().Commit()
+	require.EqualValues(t, 2, commit.Version)
+}
