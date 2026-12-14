@@ -92,9 +92,6 @@ func NewAnteHandler(
 		// the first, including those MsgExec and ICA packets dispatch.
 		// Side effect: consumes gas from the gas meter.
 		NewSDKMessageGasDecorator(sdkMessageCounter),
-		// Charge gas for the signatures a Hyperlane MsgProcessMessage carries.
-		// Side effect: consumes gas from the gas meter.
-		NewISMSignatureGasDecorator(),
 		// Reject multisig ISMs whose validator set exceeds the cap.
 		NewMultisigISMValidatorsDecorator(),
 		// Reject MsgModuleQuerySafe with more than MaxModuleQuerySafeRequests requests.
