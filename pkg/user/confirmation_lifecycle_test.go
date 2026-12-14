@@ -15,7 +15,8 @@ import (
 )
 
 // A rejection reaches the waiter both through the feed and through its direct
-// fallback check, and resets the signer's sequence.
+// fallback check. Once the node refuses the tx as expired, it is final and
+// resets the signer's sequence.
 func TestConfirmationRejection(t *testing.T) {
 	for _, viaFeed := range []bool{true, false} {
 		t.Run(fmt.Sprintf("feed=%v", viaFeed), func(t *testing.T) {
