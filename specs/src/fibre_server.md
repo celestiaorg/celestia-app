@@ -172,7 +172,7 @@ The server depends on `state.Client` for chain ID, validator sets, validator hos
 9. Compute `validator.Set.Assign(promise.commitment, totalRows, originalRows, minRows, livenessThreshold)`.
 10. Verify the uploaded row indices exactly match this validator's assignment by count, membership, and duplicate checks.
 11. Validate the shard: all rows must be present and share one nonzero row size, each row must include data and proof, `promise.blob_size` must equal `row_size * originalRows`, `shard.rlcs` must unmarshal, and `rsema1d.Verifier.Verify` must accept the commitment, row proofs, and RLC vector.
-12. Serialize uploads with the same promise hash, honoring cancellation while waiting, and re-check storage. Reserve encoded storage size for a shard not already accounted for by its marker, then store the promise and shard. Reject an over-budget upload with `ResourceExhausted` and `RetryInfo`; release a new reservation if storage fails.
+12. Serialize uploads with the same promise hash, honoring cancellation while waiting, and re-check storage. Reserve encoded storage size for a shard not already accounted for by its marker, then store the promise and shard. Reject an over-budget upload with `ResourceExhausted` and `RetryInfo`; release a new reservation if storage fails. A local shard write waits up to 3 seconds for write capacity and is otherwise rejected with `ResourceExhausted` and `RetryInfo`.
 13. Sign the payment promise with the validator signer and return the validator signature.
 
 The server stores before signing. A successful validator signature means the server accepted and stored the shard.
@@ -227,6 +227,7 @@ Current gRPC status behavior is intentionally simple:
 | `UploadShard` | assignment verification fails | `InvalidArgument` |
 | `UploadShard` | row, proof, RLC, upload-size, or commitment verification fails | `InvalidArgument` |
 | `UploadShard` | storage budget exceeded | `ResourceExhausted`, with `RetryInfo` |
+| `UploadShard` | shard writes busy (local disk slower than ingress) | `ResourceExhausted`, with `RetryInfo` of 1-2 seconds |
 | `UploadShard` | store write aborted by caller cancellation or deadline | `Canceled` or `DeadlineExceeded` |
 | `UploadShard` | store write or validator signing otherwise fails | `Internal` |
 | `DownloadShard` | invalid blob ID or unsupported blob version | `InvalidArgument` |
@@ -239,7 +240,7 @@ The implementation does not currently return `FailedPrecondition`, `PermissionDe
 
 ## Concurrency And DoS Controls
 
-The server limits stored and in-flight shard bytes. Its budget is `FullStakeStorageBudget * assignedRows / OriginalRows`, using the current validator set and the same row-count calculation as assignment. `UnlimitedBudget` disables this limiter. This is a shard-payload occupancy budget, not a limit on total filesystem usage including Pebble metadata. The transport defaults to 16 connections and 13 concurrent HTTP/2 streams per connection, configurable through `MaxConnections` and `MaxConcurrentStreams`, with a 15-second connection setup timeout and keepalive limits. These limits apply before shard verification. There are no per-peer token buckets or throughput caps. Upload verification concurrency is bounded by `UploadVerifyWorkers`, which is the size of the pooled `rsema1d.Verifier` channel. gRPC receive/send message size is bounded by `MaxMessageSize` from protocol params.
+The server limits stored and in-flight shard bytes. Its budget is `FullStakeStorageBudget * assignedRows / OriginalRows`, using the current validator set and the same row-count calculation as assignment. `UnlimitedBudget` disables this limiter. This is a shard-payload occupancy budget, not a limit on total filesystem usage including Pebble metadata. The transport defaults to 16 connections and 13 concurrent HTTP/2 streams per connection, configurable through `MaxConnections` and `MaxConcurrentStreams`, with a 15-second connection setup timeout and keepalive limits. These limits apply before shard verification. There are no per-peer token buckets or throughput caps. Upload verification concurrency is bounded by `UploadVerifyWorkers`, which is the size of the pooled `rsema1d.Verifier` channel. gRPC receive/send message size is bounded by `MaxMessageSize` from protocol params. Local shard writes in flight are capped at two max-size shards' worth of encoded bytes and at most 64 writes; see step 12 of the [UploadShard Flow](#uploadshard-flow) for the wait and shedding past the cap.
 
 ## Metrics
 

@@ -10,9 +10,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/cockroachdb/pebble/v2/vfs"
+	"golang.org/x/sync/semaphore"
 )
 
 const (
@@ -20,11 +22,37 @@ const (
 	stagingSubdir = "staging"
 )
 
+// Local shard writes in flight are capped by bytes and by count. A write
+// blocked on a slow disk cannot be cancelled and pins its shard, its write
+// buffer and an OS thread, so without a cap they pile up until the process
+// runs out of memory.
+//
+// maxShardWriteBytes holds two max-size shards. Every write reserves at least
+// 1/maxConcurrentShardWrites of it, which caps the count. So however slow the
+// disk, writes in flight pin bounded memory, threads and request budget, and
+// once the cap is full further Puts are shed within shardWriteWait. Per-write
+// latency is not bounded: a write sharing a slow disk can still outlast its
+// request deadline.
+var maxShardWriteBytes = 2 * maxPlausibleShardSize
+
+const maxConcurrentShardWrites = 64
+
+// shardWriteWait bounds the wait for write capacity. A Put queued for most of
+// its request deadline would write bytes that are discarded when it expires,
+// so it is shed early with [errShardWritesBusy] instead. A var so tests can
+// change it.
+var shardWriteWait = 3 * time.Second
+
+// errShardWritesBusy is returned when write capacity does not free within
+// shardWriteWait, meaning the disk is slower than ingress.
+var errShardWritesBusy = errors.New("shard writes busy")
+
 // localBackend stores shard payloads as flat files.
 type localBackend struct {
 	path    string
 	fs      vfs.FS
 	metrics *serverMetrics
+	writes  *semaphore.Weighted // shard bytes of writes in flight
 }
 
 // shardPayloadWriteCategory labels shard payload bytes in VFS disk-write metrics.
@@ -40,13 +68,26 @@ func newLocalBackend(path string, filesystem vfs.FS) (*localBackend, error) {
 			return nil, fmt.Errorf("creating %s directory: %w", sub, err)
 		}
 	}
-	return &localBackend{path: path, fs: filesystem}, nil
+	return &localBackend{path: path, fs: filesystem, writes: semaphore.NewWeighted(maxShardWriteBytes)}, nil
 }
 
 func (b *localBackend) Put(ctx context.Context, commitment Commitment, promiseHash []byte, shard *types.BlobShard) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	weight := max(shardBinarySize(shard), maxShardWriteBytes/maxConcurrentShardWrites)
+	if !b.writes.TryAcquire(weight) {
+		waitCtx, cancel := context.WithTimeout(ctx, shardWriteWait)
+		err := b.writes.Acquire(waitCtx, weight)
+		cancel()
+		if err != nil {
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("waiting for shard write capacity: %w", err)
+			}
+			return errShardWritesBusy
+		}
+	}
+	defer b.writes.Release(weight)
 
 	tmp, err := b.writeTmp(shard)
 	if err != nil {
