@@ -12,6 +12,7 @@ import (
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 	"github.com/celestiaorg/celestia-app/v13/app"
 	"github.com/celestiaorg/celestia-app/v13/test/util"
+	pqaccounttypes "github.com/celestiaorg/celestia-app/v13/x/pqaccount/types"
 	tmdb "github.com/cosmos/cosmos-db"
 	"github.com/stretchr/testify/require"
 )
@@ -20,15 +21,19 @@ import (
 const zkismStoreKey = "zkism"
 
 // TestV13UpgradeDeletesZkismStore opens a pre-v13 node's database, which has a
-// zkism store, with the v13 upgrade info that the old binary wrote. The v13 app
-// must load and delete the zkism store and its data.
+// zkism store and no pqaccount store, with the v13 upgrade info that the old
+// binary wrote. The v13 app must load, delete the zkism store and its data, and
+// add the pqaccount store in the same load.
 func TestV13UpgradeDeletesZkismStore(t *testing.T) {
 	home := setNodeHome(t)
 	db := tmdb.NewMemDB()
 
 	keys := getTestApp().CommitMultiStore().(*rootmulti.Store).StoreKeysByName()
 	oldStore := rootmulti.NewStore(db, log.NewNopLogger(), metrics.NewNoOpMetrics())
-	for _, key := range keys {
+	for name, key := range keys {
+		if name == pqaccounttypes.StoreKey {
+			continue
+		}
 		switch key.(type) {
 		case *storetypes.KVStoreKey:
 			oldStore.MountStoreWithDB(key, storetypes.StoreTypeIAVL, nil)
@@ -52,6 +57,7 @@ func TestV13UpgradeDeletesZkismStore(t *testing.T) {
 		v13App = app.New(log.NewNopLogger(), db, &NoopWriter{}, time.Second, 0, NoopAppOptions{})
 	})
 	require.EqualValues(t, 1, v13App.LastBlockHeight())
+	require.NotNil(t, v13App.CommitMultiStore().GetCommitKVStore(v13App.GetKey(pqaccounttypes.StoreKey)))
 
 	// The upgrade block's commit drops the store.
 	ms := v13App.CommitMultiStore().(*rootmulti.Store)
