@@ -18,6 +18,8 @@ import (
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -266,4 +268,99 @@ func TestPrepareProposalDropsLaterPayForFibreOfFailedSigner(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, resp.Txs)
 	require.Equal(t, abci.ResponseProcessProposal_ACCEPT, processProposalStatus(t, fx.testApp, resp.Txs...))
+}
+
+// TestProcessProposalRejectsTimeoutWithOtherMessages checks that a timeout
+// must be the only message of its tx. Another message in the same tx could
+// fail in FinalizeBlock and take the timeout with it, after the proposal
+// counted the timeout's escrow as changed.
+func TestProcessProposalRejectsTimeoutWithOtherMessages(t *testing.T) {
+	fx := newEscrowConflictFixture(t)
+	promise := fx.signedPromise(t, fx.signers(0), "alice", 2*time.Hour)
+	tx := fx.tx(t, 1,
+		&fibretypes.MsgPaymentPromiseTimeout{Signer: fx.addrs["bob"].String(), PaymentPromise: promise},
+		&banktypes.MsgSend{FromAddress: fx.addrs["bob"].String(), ToAddress: fx.addrs["carol"].String(), Amount: sdk.NewCoins(sdk.NewInt64Coin(appconsts.BondDenom, 1))},
+	)
+	require.Equal(t, abci.ResponseProcessProposal_REJECT, processProposalStatus(t, fx.testApp, tx))
+
+	resp, err := fx.testApp.PrepareProposal(&abci.RequestPrepareProposal{
+		Txs:    [][]byte{tx},
+		Height: fx.testApp.LastBlockHeight() + 1,
+		Time:   fx.blockTime,
+	})
+	require.NoError(t, err)
+	require.Empty(t, resp.Txs)
+}
+
+// TestTimeoutGasLimitsTheProposalKeepsSucceedInFinalizeBlock checks that a
+// timeout tx the proposer keeps has enough gas to run its message in
+// FinalizeBlock. A timeout that passes its ante handler but runs out of gas
+// would keep its escrow's pay-for-fibre txs out of the block and stay
+// unprocessed, so it could be sent again in every block.
+func TestTimeoutGasLimitsTheProposalKeepsSucceedInFinalizeBlock(t *testing.T) {
+	fx := newEscrowConflictFixture(t)
+	promise := fx.signedPromise(t, fx.signers(0), "alice", 2*time.Hour)
+	timeoutWithGas := func(gas uint64) []byte {
+		tx, _, err := fx.signers(1).CreateTx([]sdk.Msg{&fibretypes.MsgPaymentPromiseTimeout{Signer: fx.addrs["bob"].String(), PaymentPromise: promise}},
+			user.SetGasLimit(gas), user.SetFee(4_000))
+		require.NoError(t, err)
+		return tx
+	}
+	kept := func(gas uint64) bool {
+		resp, err := fx.testApp.PrepareProposal(&abci.RequestPrepareProposal{
+			Txs:    [][]byte{timeoutWithGas(gas)},
+			Height: fx.testApp.LastBlockHeight() + 1,
+			Time:   fx.blockTime,
+		})
+		require.NoError(t, err)
+		return len(resp.Txs) == 1
+	}
+	// Find the lowest gas limit the proposer keeps.
+	lo, hi := uint64(1_000), uint64(1_000_000)
+	require.False(t, kept(lo))
+	require.True(t, kept(hi))
+	for lo+1 < hi {
+		mid := (lo + hi) / 2
+		if kept(mid) {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	require.Equal(t, abci.ResponseProcessProposal_REJECT, processProposalStatus(t, fx.testApp, timeoutWithGas(lo)))
+	require.Equal(t, abci.ResponseProcessProposal_ACCEPT, processProposalStatus(t, fx.testApp, timeoutWithGas(hi)))
+
+	// A live chain's last commit has votes, so distribution empties the fee
+	// collector before any tx and fee deduction costs no more than in the
+	// proposal.
+	resp, err := fx.testApp.FinalizeBlock(testutil.WithBlockHash(&abci.RequestFinalizeBlock{
+		Txs:               [][]byte{timeoutWithGas(hi)},
+		Height:            fx.testApp.LastBlockHeight() + 1,
+		Time:              fx.blockTime,
+		DecidedLastCommit: abci.CommitInfo{Votes: lastCommitVotes(t, fx.testApp)},
+	}))
+	require.NoError(t, err)
+	require.Len(t, resp.TxResults, 1)
+	require.Equal(t, uint32(0), resp.TxResults[0].Code, resp.TxResults[0].Log)
+}
+
+// lastCommitVotes returns a last commit signed by every validator, and gives
+// each validator the signing info slashing needs to process it.
+func lastCommitVotes(t *testing.T, testApp *app.App) []abci.VoteInfo {
+	t.Helper()
+	ctx := testApp.NewUncachedContext(false, cmtproto.Header{ChainID: testutil.ChainID, Height: testApp.LastBlockHeight()})
+	validators, err := testApp.StakingKeeper.GetAllValidators(ctx)
+	require.NoError(t, err)
+	votes := make([]abci.VoteInfo, 0, len(validators))
+	for _, val := range validators {
+		consAddr, err := val.GetConsAddr()
+		require.NoError(t, err)
+		info := slashingtypes.NewValidatorSigningInfo(consAddr, 0, 0, time.Unix(0, 0), false, 0)
+		require.NoError(t, testApp.SlashingKeeper.SetValidatorSigningInfo(ctx, consAddr, info))
+		votes = append(votes, abci.VoteInfo{
+			Validator:   abci.Validator{Address: consAddr, Power: val.ConsensusPower(testApp.StakingKeeper.PowerReduction(ctx))},
+			BlockIdFlag: cmtproto.BlockIDFlagCommit,
+		})
+	}
+	return votes
 }

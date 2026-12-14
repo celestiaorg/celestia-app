@@ -12,6 +12,7 @@ import (
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
 	abci "github.com/cometbft/cometbft/abci/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
@@ -96,6 +97,9 @@ func (app *App) CheckTx(req *abci.RequestCheckTx) (*abci.ResponseCheckTx, error)
 
 	// MsgPayForFibre must be the only message in its tx.
 	if err := validatePayForFibreTxShape(sdkTx); err != nil {
+		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
+	}
+	if err := validateTimeoutTxShape(sdkTx); err != nil {
 		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
 	}
 	// A tx whose gas limit alone exceeds the block's SDK gas budget can never be
@@ -344,6 +348,22 @@ func validatePayForFibreTxShape(tx sdk.Tx) error {
 		}
 		if err := pff.PaymentPromise.ValidateBasic(); err != nil {
 			return errors.Wrapf(apperr.ErrInvalidPayForFibreTx, "invalid payment promise: %s", err)
+		}
+	}
+	return nil
+}
+
+// validateTimeoutTxShape rejects a tx that holds a MsgPaymentPromiseTimeout and
+// any other message. The proposal handlers run a timeout on its own to learn
+// whether it changes its escrow, so nothing else in the tx may make it fail.
+func validateTimeoutTxShape(tx sdk.Tx) error {
+	msgs := tx.GetMsgs()
+	if len(msgs) < 2 {
+		return nil
+	}
+	for _, msg := range msgs {
+		if _, ok := msg.(*fibretypes.MsgPaymentPromiseTimeout); ok {
+			return errors.Wrapf(sdkerrors.ErrInvalidRequest, "tx contains a MsgPaymentPromiseTimeout and %d total messages", len(msgs))
 		}
 	}
 	return nil

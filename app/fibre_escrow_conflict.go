@@ -18,16 +18,37 @@ func addEscrows(set escrowSet, escrows []string) {
 	}
 }
 
-// timeoutCheck reports whether a timeout message passes its handler's checks.
-type timeoutCheck func(*fibretypes.MsgPaymentPromiseTimeout) bool
+// timeoutCheck reports whether a timeout message changes its escrow. An error
+// means the tx must not be in the block.
+type timeoutCheck func(*fibretypes.MsgPaymentPromiseTimeout) (bool, error)
 
-// timeoutCheck returns a timeoutCheck that runs the timeout handler's checks
-// against ctx. The checks only read state, and their gas is not charged.
-func (app *App) timeoutCheck(ctx sdk.Context) timeoutCheck {
-	ctx = ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
-	return func(msg *fibretypes.MsgPaymentPromiseTimeout) bool {
-		_, err := app.FibreKeeper.ValidatePaymentPromiseTimeout(ctx, &msg.PaymentPromise)
-		return err == nil
+// timeoutCheck returns a timeoutCheck for a tx whose ante handler ran on ctx.
+// A timeout on an escrow the block already changes counts without running.
+// Otherwise it runs on a discarded branch, metered by a copy of the tx's gas
+// meter: it counts if it succeeds, and the tx is invalid if it runs out of
+// gas. FinalizeBlock runs it on the same escrow state, because any earlier
+// change to that escrow counts, and the timeout is the only message of its tx.
+func (app *App) timeoutCheck(ctx sdk.Context, changed escrowSet) timeoutCheck {
+	return func(msg *fibretypes.MsgPaymentPromiseTimeout) (bool, error) {
+		escrow, err := promiseEscrow(&msg.PaymentPromise)
+		if err != nil {
+			return false, err
+		}
+		if _, ok := changed[escrow]; ok {
+			return true, nil
+		}
+		txMeter := ctx.GasMeter()
+		if txMeter.IsPastLimit() {
+			return false, fmt.Errorf("tx is out of gas")
+		}
+		meter := storetypes.NewGasMeter(txMeter.Limit())
+		meter.ConsumeGas(txMeter.GasConsumed(), "ante")
+		branch, _ := ctx.WithGasMeter(meter).CacheContext()
+		err = runMsgs(branch, []sdk.Msg{msg}, app.MsgServiceRouter())
+		if meter.IsPastLimit() {
+			return false, fmt.Errorf("timeout runs out of gas")
+		}
+		return err == nil, nil
 	}
 }
 
@@ -36,11 +57,9 @@ func (app *App) timeoutCheck(ctx sdk.Context) timeoutCheck {
 // FinalizeBlock runs every message after every ante handler, so the proposal
 // cannot know what such a change leaves for settlement.
 //
-// A timeout counts only if timeoutPasses accepts it. Anyone can send a timeout
-// for any escrow, so a failing one must not hold back that escrow's
-// settlements. A timeout that fails before the block's messages run can pass
-// in FinalizeBlock only after a deposit to the same escrow, which counts.
-func changedEscrows(tx sdk.Tx, timeoutPasses timeoutCheck) ([]string, error) {
+// Anyone can send a timeout for any escrow, so a timeout counts only if
+// timeoutChanges says so; without timeoutChanges every timeout counts.
+func changedEscrows(tx sdk.Tx, timeoutChanges timeoutCheck) ([]string, error) {
 	var escrows []string
 	for _, msg := range tx.GetMsgs() {
 		var (
@@ -53,8 +72,14 @@ func changedEscrows(tx sdk.Tx, timeoutPasses timeoutCheck) ([]string, error) {
 		case *fibretypes.MsgRequestWithdrawal:
 			escrow, err = bech32Escrow(m.Signer)
 		case *fibretypes.MsgPaymentPromiseTimeout:
-			if timeoutPasses != nil && !timeoutPasses(m) {
-				continue
+			if timeoutChanges != nil {
+				changes, checkErr := timeoutChanges(m)
+				if checkErr != nil {
+					return nil, checkErr
+				}
+				if !changes {
+					continue
+				}
 			}
 			escrow, err = promiseEscrow(&m.PaymentPromise)
 		default:
@@ -98,7 +123,7 @@ func newBlockEscrows() *blockEscrows {
 
 // admit reports whether tx settles from an escrow the block changes, or changes
 // an escrow the block settles from. If not, it records the escrows of tx.
-func (b *blockEscrows) admit(tx sdk.Tx, timeoutPasses timeoutCheck) (conflict bool, err error) {
+func (b *blockEscrows) admit(tx sdk.Tx, timeoutChanges timeoutCheck) (conflict bool, err error) {
 	if pff := fibretypes.PayForFibreMsg(tx); pff != nil {
 		escrow, err := promiseEscrow(&pff.PaymentPromise)
 		if err != nil {
@@ -110,7 +135,7 @@ func (b *blockEscrows) admit(tx sdk.Tx, timeoutPasses timeoutCheck) (conflict bo
 		b.settled[escrow] = struct{}{}
 		return false, nil
 	}
-	escrows, err := changedEscrows(tx, timeoutPasses)
+	escrows, err := changedEscrows(tx, timeoutChanges)
 	if err != nil {
 		return false, err
 	}

@@ -38,10 +38,9 @@ type FilteredSquareBuilder struct {
 	preverifyPFF func(sdk.Context, []*fibretypes.DecodedPayForFibre)
 	// changedEscrows holds the escrows the kept txs of the last Fill change.
 	changedEscrows escrowSet
-	// timeoutCheck, when set, reports whether a timeout message passes its
-	// handler's checks against ctx. Without it every timeout counts as
-	// changing its escrow.
-	timeoutCheck func(sdk.Context) timeoutCheck
+	// timeoutCheck, when set, builds the timeoutCheck for a tx from its
+	// post-ante ctx. Without it every timeout counts as changing its escrow.
+	timeoutCheck func(sdk.Context, escrowSet) timeoutCheck
 }
 
 func NewFilteredSquareBuilder(
@@ -159,6 +158,10 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 			logger.Debug("dropping tx that fails message validation", "tx", lazyTxHash(tx), "err", err)
 			continue
 		}
+		if err := validateTimeoutTxShape(sdkTx); err != nil {
+			logger.Debug("dropping tx with an invalid timeout shape", "tx", lazyTxHash(tx), "err", err)
+			continue
+		}
 
 		// Set the tx size on the context before calling the AnteHandler
 		ctx = ctx.WithTxBytes(tx)
@@ -213,11 +216,11 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 		}
 		// Check timeouts only after the cheap limits and the ante handler, so
 		// a tx that is dropped anyway costs no promise signature checks.
-		var timeoutPasses timeoutCheck
+		var timeoutChanges timeoutCheck
 		if fsb.timeoutCheck != nil {
-			timeoutPasses = fsb.timeoutCheck(txCtx)
+			timeoutChanges = fsb.timeoutCheck(txCtx, fsb.changedEscrows)
 		}
-		escrows, err := changedEscrows(sdkTx, timeoutPasses)
+		escrows, err := changedEscrows(sdkTx, timeoutChanges)
 		if err != nil {
 			logger.Debug("dropping tx with an invalid escrow", "tx", lazyTxHash(tx), "err", err)
 			continue
