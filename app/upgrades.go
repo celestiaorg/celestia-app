@@ -124,9 +124,12 @@ func (app App) RegisterUpgradeHandlers() {
 }
 
 // v13StoreLoader adds the x/pqaccount store, new in v13, when the next block
-// runs the v13 upgrade and the last commit does not have the store yet. A chain
-// that started at v13 already has it. RunMigrations then runs InitGenesis with
-// the default params, so ML-DSA-65 keys stay disabled.
+// runs the v13 upgrade and the last commit does not have the store yet. The
+// store can already exist: on a chain whose app version 12 blocks ran on this
+// binary, and at later upgrades, because upgradeName follows appconsts.Version.
+// Adding an existing store fails to load, so the loader skips it then.
+// RunMigrations then runs InitGenesis with the default params, so ML-DSA-65
+// keys stay disabled.
 func v13StoreLoader(upgradeHeight int64) baseapp.StoreLoader {
 	return func(ms storetypes.CommitMultiStore) error {
 		last := ms.LastCommitID().Version
