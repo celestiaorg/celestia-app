@@ -109,7 +109,7 @@ func newServerMetrics(m metric.Meter, occ *occupancy) (*serverMetrics, error) {
 	}
 
 	sm.uploadShardRejected, err = m.Int64Counter("fibre.server.upload_shard.rejected",
-		metric.WithDescription("UploadShard RPCs rejected by the storage limiter, by reason"),
+		metric.WithDescription("UploadShard RPCs rejected by the storage limiter or busy shard writes, by reason (budget_exceeded, writes_busy)"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("creating upload_shard rejected counter: %w", err)
