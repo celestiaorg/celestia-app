@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.26.11-bookworm AS build
+FROM golang:1.26.12-bookworm AS build
 WORKDIR /src
 ENV GOWORK=off GOMAXPROCS=4
 COPY go.mod go.sum ./

@@ -3,7 +3,7 @@ package types
 import (
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/stretchr/testify/assert"
 )
 

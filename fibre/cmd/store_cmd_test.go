@@ -15,7 +15,7 @@ import (
 
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
-	"github.com/celestiaorg/celestia-app/v12/fibre"
+	"github.com/celestiaorg/celestia-app/v13/fibre"
 	pebbledb "github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 )

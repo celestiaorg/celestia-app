@@ -10,9 +10,9 @@ import (
 	"cosmossdk.io/store"
 	"cosmossdk.io/store/metrics"
 	storetypes "cosmossdk.io/store/types"
-	"github.com/celestiaorg/celestia-app/v12/fibre"
-	"github.com/celestiaorg/celestia-app/v12/x/fibre/keeper"
-	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v13/fibre"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/keeper"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
@@ -63,7 +63,7 @@ func (suite *KeeperTestSuite) SetupTest() {
 
 	mockBankKeeper := &MockBankKeeper{}
 	authority := authtypes.NewModuleAddress("gov").String()
-	suite.ctx = sdk.NewContext(stateStore, cmtproto.Header{ChainID: "test-chain", Time: time.Now().UTC(), Height: 100}, false, nil)
+	suite.ctx = sdk.NewContext(stateStore, cmtproto.Header{ChainID: "test-chain", Time: time.Now().UTC(), Height: 100}, false, log.NewNopLogger())
 	mockStakingKeeper := &MockStakingKeeper{}
 	suite.storeKey, suite.bankKeeper, suite.stakingKeeper, suite.authority = storeKey, mockBankKeeper, mockStakingKeeper, authority
 	suite.keeper = keeper.NewKeeper(suite.cdc, storeKey, mockBankKeeper, mockStakingKeeper, authority, false, nil)

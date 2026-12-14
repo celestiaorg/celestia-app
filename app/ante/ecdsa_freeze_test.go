@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	signaltypes "github.com/celestiaorg/celestia-app/v12/x/signal/types"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	signaltypes "github.com/celestiaorg/celestia-app/v13/x/signal/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/multisig"

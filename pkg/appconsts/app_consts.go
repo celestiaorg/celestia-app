@@ -8,7 +8,7 @@ import (
 
 const (
 	// Version is the current application version.
-	Version uint64 = 12
+	Version uint64 = 13
 	// ECDSAFreezeAppVersion is the first app version in which governance can
 	// freeze accounts that only ECDSA keys control.
 	ECDSAFreezeAppVersion uint64 = 14

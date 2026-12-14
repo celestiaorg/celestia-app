@@ -1,7 +1,7 @@
 package ante
 
 import (
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 

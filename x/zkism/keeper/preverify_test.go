@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 
 	storetypes "cosmossdk.io/store/types"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/test/util/testfactory"
-	"github.com/celestiaorg/celestia-app/v12/x/zkism/keeper"
-	"github.com/celestiaorg/celestia-app/v12/x/zkism/types"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/test/util/testfactory"
+	"github.com/celestiaorg/celestia-app/v13/x/zkism/keeper"
+	"github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )

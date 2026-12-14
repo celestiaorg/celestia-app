@@ -14,7 +14,7 @@ jobs:
       # If a PR was created by dependabot or mergify add the `bot` label.
       - name: Maybe label PR with `bot`
         if: env.IS_BOT == 'true'
-        uses: andymckay/labeler@master
+        uses: andymckay/labeler@3a4296e9dcdf9576b0456050db78cfd34853f260 # master
         with:
           add-labels: "bot"
           repo-token: ${{ secrets.GITHUB_TOKEN }}

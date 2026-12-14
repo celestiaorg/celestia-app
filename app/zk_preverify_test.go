@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	zkismtypes "github.com/celestiaorg/celestia-app/v12/x/zkism/types"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
 	sdk "github.com/cosmos/cosmos-sdk/types"

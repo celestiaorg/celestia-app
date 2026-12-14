@@ -5,9 +5,9 @@ import (
 	"time"
 
 	"cosmossdk.io/math"
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	"github.com/celestiaorg/celestia-app/v12/app/params"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	"github.com/celestiaorg/celestia-app/v13/app/params"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	tmcfg "github.com/cometbft/cometbft/config"
 	"github.com/cosmos/cosmos-sdk/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -149,7 +149,7 @@ func Test_ibcDefaultGenesis(t *testing.T) {
 	got := ibctypes.GenesisState{}
 	enc.Codec.MustUnmarshalJSON(raw, &got)
 
-	assert.Equal(t, []string{"06-solomachine", "07-tendermint"}, got.ClientGenesis.Params.AllowedClients)
+	assert.Equal(t, []string{"07-tendermint"}, got.ClientGenesis.Params.AllowedClients)
 	assert.Equal(t, uint64((4 * time.Second).Nanoseconds()), got.ConnectionGenesis.Params.MaxExpectedTimePerBlock)
 }
 

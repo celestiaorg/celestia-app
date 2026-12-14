@@ -6,12 +6,12 @@ import (
 	"time"
 
 	"cosmossdk.io/math"
-	"github.com/celestiaorg/celestia-app/v12/app/params"
-	blobtypes "github.com/celestiaorg/celestia-app/v12/x/blob/types"
-	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
-	minfeetypes "github.com/celestiaorg/celestia-app/v12/x/minfee/types"
-	minttypes "github.com/celestiaorg/celestia-app/v12/x/mint/types"
-	zkismtypes "github.com/celestiaorg/celestia-app/v12/x/zkism/types"
+	"github.com/celestiaorg/celestia-app/v13/app/params"
+	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
+	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
+	minfeetypes "github.com/celestiaorg/celestia-app/v13/x/minfee/types"
+	minttypes "github.com/celestiaorg/celestia-app/v13/x/mint/types"
+	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
@@ -204,7 +204,9 @@ func StripMintGenesisFields() Modifier {
 // app versions below 12 reject as unknown.
 func StripForkGenesisFields() Modifier {
 	return func(state map[string]json.RawMessage) map[string]json.RawMessage {
-		stripFields(state, stakingtypes.ModuleName, nil, "last_unbonding_id", "unbonding_ids")
+		stripFields(state, stakingtypes.ModuleName, nil, "last_unbonding_id", "unbonding_ids",
+			"consensus_key_rotation_history", "pending_consensus_key_rotations")
+		stripFields(state, stakingtypes.ModuleName, []string{"params"}, "key_rotation_fee")
 		stripFields(state, distrtypes.ModuleName, nil, "user_outstanding_rewards")
 		stripFields(state, ibcexported.ModuleName, []string{"channel_genesis"},
 			"upgrades", "counterparty_upgrades", "error_receipts", "pruning_sequence_starts", "recv_start_sequences")

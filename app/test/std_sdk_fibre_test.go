@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v12/pkg/user"
-	"github.com/celestiaorg/celestia-app/v12/test/util/blobfactory"
-	valaddrtypes "github.com/celestiaorg/celestia-app/v12/x/valaddr/types"
+	"github.com/celestiaorg/celestia-app/v13/pkg/user"
+	"github.com/celestiaorg/celestia-app/v13/test/util/blobfactory"
+	valaddrtypes "github.com/celestiaorg/celestia-app/v13/x/valaddr/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/assert"

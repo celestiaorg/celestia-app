@@ -1,7 +1,7 @@
 name: dependabot-auto-tidy
 
 # test/docker-e2e is a separate Go module that pins the root module by relative
-# path (github.com/celestiaorg/celestia-app/v12 => ../..), so its indirect
+# path (github.com/celestiaorg/celestia-app/v13 => ../..), so its indirect
 # requirements are a derived artifact of the root go.mod. A Dependabot bump to a
 # root dependency can leave test/docker-e2e untidy and turn go-mod-tidy-check
 # red, which a maintainer then has to fix by hand. Regenerate and push the result
@@ -49,7 +49,7 @@ jobs:
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
         if: steps.creds.outputs.configured == 'true'
         with:
           # Check out the branch itself rather than the detached merge commit,

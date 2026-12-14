@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v12/pkg/da"
-	"github.com/celestiaorg/celestia-app/v12/test/util/genesis"
-	"github.com/celestiaorg/celestia-app/v12/test/util/malicious"
+	"github.com/celestiaorg/celestia-app/v13/pkg/da"
+	"github.com/celestiaorg/celestia-app/v13/test/util/genesis"
+	"github.com/celestiaorg/celestia-app/v13/test/util/malicious"
 	tastoracontainertypes "github.com/celestiaorg/tastora/framework/docker/container"
 	"github.com/celestiaorg/tastora/framework/docker/cosmos"
 	"github.com/celestiaorg/tastora/framework/testutil/wait"

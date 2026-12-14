@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"slices"
 
-	"github.com/celestiaorg/celestia-app/v12/pkg/parallel"
-	zkismtypes "github.com/celestiaorg/celestia-app/v12/x/zkism/types"
+	"github.com/celestiaorg/celestia-app/v13/pkg/parallel"
+	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"

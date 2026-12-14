@@ -14,7 +14,7 @@ PROJECTNAME=$(shell basename "$(PWD)")
 DOCKER_GOOS ?= linux
 DOCKER_GOARCH ?= amd64
 HTTPS_GIT := https://github.com/celestiaorg/celestia-app.git
-PACKAGE_NAME := github.com/celestiaorg/celestia-app/v12
+PACKAGE_NAME := github.com/celestiaorg/celestia-app/v13
 # Before upgrading the GOLANG_CROSS_VERSION, please verify that a Docker image exists with the new tag
 # and update GOLANG_CROSS_DIGEST to the digest of that tag's manifest index.
 # See https://github.com/goreleaser/goreleaser-cross/pkgs/container/goreleaser-cross
@@ -43,7 +43,7 @@ endif
 BUILD_TAGS_STANDALONE := ledger$(if $(BUILD_TAGS_STATIC),$(comma)$(BUILD_TAGS_STATIC))
 BUILD_TAGS_MULTIPLEXER := ledger,multiplexer$(if $(BUILD_TAGS_STATIC),$(comma)$(BUILD_TAGS_STATIC))
 
-LDFLAGS_COMMON := -X github.com/cosmos/cosmos-sdk/version.Name=celestia-app -X github.com/cosmos/cosmos-sdk/version.AppName=celestia-appd -X github.com/cosmos/cosmos-sdk/version.Version=$(VERSION) -X github.com/cosmos/cosmos-sdk/version.Commit=$(COMMIT) -X github.com/celestiaorg/celestia-app/v12/cmd/celestia-appd/cmd.v2UpgradeHeight=$(V2_UPGRADE_HEIGHT) $(LDFLAGS_STATIC)
+LDFLAGS_COMMON := -X github.com/cosmos/cosmos-sdk/version.Name=celestia-app -X github.com/cosmos/cosmos-sdk/version.AppName=celestia-appd -X github.com/cosmos/cosmos-sdk/version.Version=$(VERSION) -X github.com/cosmos/cosmos-sdk/version.Commit=$(COMMIT) -X github.com/celestiaorg/celestia-app/v13/cmd/celestia-appd/cmd.v2UpgradeHeight=$(V2_UPGRADE_HEIGHT) $(LDFLAGS_STATIC)
 LDFLAGS_STANDALONE := $(LDFLAGS_COMMON) -X github.com/cosmos/cosmos-sdk/version.BuildTags=$(BUILD_TAGS_STANDALONE)
 LDFLAGS_MULTIPLEXER := $(LDFLAGS_COMMON) -X github.com/cosmos/cosmos-sdk/version.BuildTags=$(BUILD_TAGS_MULTIPLEXER)
 
@@ -238,7 +238,7 @@ lint:
 	@echo "--> Running markdownlint"
 	@markdownlint --config .markdownlint.yaml '**/*.md'
 	@echo "--> Running hadolint"
-	@hadolint docker/multiplexer.Dockerfile docker/e2e.Dockerfile docker/standalone.Dockerfile docker/txsim/Dockerfile
+	@hadolint docker/multiplexer.Dockerfile docker/e2e.Dockerfile docker/standalone.Dockerfile docker/txsim/Dockerfile docker/tmkms/Dockerfile
 	@echo "--> Running yamllint"
 	@yamllint --no-warnings . -c .yamllint.yml
 .PHONY: lint
@@ -251,10 +251,16 @@ lint-complexity:
 .PHONY: lint-complexity
 
 ## govulncheck: Check for vulnerabilities in dependencies.
+# When an imported package has a known vulnerability, govulncheck builds a call
+# graph of the whole module to check reachability. Its live heap then reaches
+# about 11 GB, and with the default GOGC the process grows past the 16 GB of a
+# GitHub-hosted runner, which kills the runner. GOMEMLIMIT makes the GC keep the
+# heap near the live size. It does not change the scan result.
+GOVULNCHECK_GOMEMLIMIT ?= 6GiB
 govulncheck:
 	@echo "--> Running govulncheck"
-	@go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
-	@cd test/docker-e2e && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
+	@GOMEMLIMIT=$(GOVULNCHECK_GOMEMLIMIT) go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
+	@cd test/docker-e2e && GOMEMLIMIT=$(GOVULNCHECK_GOMEMLIMIT) go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
 .PHONY: govulncheck
 
 ## markdown-link-check: Check all links in markdown files for validity.
@@ -405,11 +411,18 @@ build-docker-malicious:
 	$(DOCKER) build -t celestia-app-malicious:$(CELESTIA_TAG) -f docker/e2e.Dockerfile $(MALICIOUS_IMAGE_DIR)
 .PHONY: build-docker-malicious
 
+TMKMS_VERSION := 0.15.0
+## build-docker-tmkms: Build the test-only tmkms image (docker/tmkms) for TestTMKMS. Never publish it.
+build-docker-tmkms:
+	@echo "--> Building tmkms:$(TMKMS_VERSION)"
+	$(DOCKER) build --build-arg TMKMS_VERSION=$(TMKMS_VERSION) -t tmkms:$(TMKMS_VERSION) docker/tmkms
+.PHONY: build-docker-tmkms
+
 # TALIS_CGO_BUILD builds celestia-appd and fibre with cgo in a linux/amd64 Alpine
 # container. The static musl link runs on any VM regardless of its glibc.
 TALIS_CGO_BUILD = $(DOCKER) run --rm --platform linux/amd64 -v "$(CURDIR)":/src -w /src \
 	-v celestia-app-talis-gomod:/go/pkg/mod -v celestia-app-talis-gocache:/root/.cache/go-build \
-	-e GOFLAGS=-buildvcs=false docker.io/golang:1.26.11-alpine3.24 sh -c ' \
+	-e GOFLAGS=-buildvcs=false docker.io/golang:1.26.12-alpine3.24 sh -c ' \
 	apk add -q --no-cache gcc linux-headers make musl-dev && \
 	make -o mod build-standalone build-fibre-server STATIC=true \
 		VERSION=$(VERSION) COMMIT=$(COMMIT) COMMIT_DATE=$(COMMIT_DATE) CELESTIA_TAG=$(CELESTIA_TAG) && \

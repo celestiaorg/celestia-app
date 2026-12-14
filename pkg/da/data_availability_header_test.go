@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	appconstsv5 "github.com/celestiaorg/celestia-app/v12/pkg/appconsts/v5"
-	"github.com/celestiaorg/celestia-app/v12/pkg/wrapper"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	appconstsv5 "github.com/celestiaorg/celestia-app/v13/pkg/appconsts/v5"
+	"github.com/celestiaorg/celestia-app/v13/pkg/wrapper"
 	sharev2 "github.com/celestiaorg/go-square/v2/share"
 	sh "github.com/celestiaorg/go-square/v4/share"
 	"github.com/celestiaorg/rsmt2d"

@@ -4,14 +4,15 @@ import (
 	"fmt"
 
 	"cosmossdk.io/errors"
-	apperr "github.com/celestiaorg/celestia-app/v12/app/errors"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/pkg/txutil"
-	blobtypes "github.com/celestiaorg/celestia-app/v12/x/blob/types"
-	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	apperr "github.com/celestiaorg/celestia-app/v13/app/errors"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/pkg/txutil"
+	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
+	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
 	abci "github.com/cometbft/cometbft/abci/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/cosmos/cosmos-sdk/types/tx/signing"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 )
@@ -77,15 +78,18 @@ func (app *App) CheckTx(req *abci.RequestCheckTx) (*abci.ResponseCheckTx, error)
 		}
 	}
 
-	if msgCount := countExecutableMsgs(sdkTx.GetMsgs()); msgCount > appconsts.MaxSDKMessages {
+	msgCount := countExecutableMsgs(sdkTx.GetMsgs())
+	if msgCount > appconsts.MaxSDKMessages {
 		err := errors.Wrapf(apperr.ErrTxExceedsMaxSDKMessages, "tx contains %d messages, limit is %d", msgCount, appconsts.MaxSDKMessages)
 		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
 	}
-	if proofCount := countZKProofMsgs(sdkTx.GetMsgs()); proofCount > appconsts.MaxZKProofMessages {
+	proofCount := countZKProofMsgs(sdkTx.GetMsgs())
+	if proofCount > appconsts.MaxZKProofMessages {
 		err := errors.Wrapf(apperr.ErrTxExceedsMaxZKProofMessages, "tx contains %d proof-work messages, limit is %d", proofCount, appconsts.MaxZKProofMessages)
 		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
 	}
-	if sigCount := countISMSignatures(sdkTx.GetMsgs()); sigCount > appconsts.MaxISMSignatures {
+	sigCount := countISMSignatures(sdkTx.GetMsgs())
+	if sigCount > appconsts.MaxISMSignatures {
 		err := errors.Wrapf(apperr.ErrTxExceedsMaxISMSignatures, "tx carries %d ISM signatures, limit is %d", sigCount, appconsts.MaxISMSignatures)
 		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
 	}
@@ -97,15 +101,48 @@ func (app *App) CheckTx(req *abci.RequestCheckTx) (*abci.ResponseCheckTx, error)
 	// A tx whose gas limit alone exceeds the block's SDK gas budget can never be
 	// included. PayForFibre txs are bounded by their own per-block count instead.
 	isPFF := fibretypes.PayForFibreMsg(sdkTx) != nil
-	if !isPFF {
-		if gas := txGasLimit(sdkTx); !fitsSDKGas(0, gas) {
-			err := errors.Wrapf(apperr.ErrTxExceedsMaxSDKGas, "tx gas limit is %d, limit is %d", gas, appconsts.MaxSDKGas)
-			return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
-		}
+	gasLimit := txGasLimit(sdkTx)
+	if !isPFF && !fitsSDKGas(0, gasLimit) {
+		err := errors.Wrapf(apperr.ErrTxExceedsMaxSDKGas, "tx gas limit is %d, limit is %d", gasLimit, appconsts.MaxSDKGas)
+		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
 	}
 
-	return app.forwardCheckTx(req, sdkTx)
+	res, err := app.forwardCheckTx(req, sdkTx)
+	if err != nil || res.Code != abci.CodeTypeOK {
+		return res, err
+	}
+
+	// Tell the mempool what this tx uses of the per-block limits, so that it
+	// does not reap a tx that PrepareProposal would skip. PrepareProposal does
+	// not count PayForFibre txs towards them, and blob txs never reach here.
+	// The mempool keeps the usage from the first check and ignores recheck
+	// responses, so a recheck reports none, whichever recheck path it takes.
+	if !isPFF && req.Type == abci.CheckTxType_New {
+		res.Usage = abci.TxUsage{
+			SdkGas:          gasLimit,
+			SdkMessages:     uint64(msgCount),
+			ZkProofMessages: uint64(proofCount),
+			IsmSignatures:   uint64(sigCount),
+		}
+	}
+	// Like the usage, the execution group is only reported on the first
+	// check.
+	if isPFF && req.Type == abci.CheckTxType_New {
+		res.ExecutionGroup = executionGroupPayForFibre
+	}
+	return res, nil
 }
+
+// The execution groups that CheckTx reports a tx in. A block runs its txs in
+// ascending order of execution group: FilteredSquareBuilder.Fill puts the sdk
+// txs first, then the blob txs, then the PayForFibre txs. The mempool uses the
+// group to reap a signer's txs only in an order that a block can run them in.
+const (
+	// executionGroupSDK is the zero value, so CheckTx does not set it.
+	executionGroupSDK uint32 = iota
+	executionGroupBlob
+	executionGroupPayForFibre
+)
 
 // recheckCacheable allows only messages whose wrapper checks are pure and whose
 // decode stays near their raw size, so the cache's byte budget bounds its memory.
@@ -175,6 +212,9 @@ func (app *App) handleBlobCheckTx(req *abci.RequestCheckTx, btx *blobtx.BlobTx) 
 	// re-validation and invalid spam cannot evict legitimate entries.
 	if req.Type == abci.CheckTxType_New {
 		app.txCache.Set(btx.Tx, btx.Blobs)
+		// The mempool keeps the execution group from the first check and
+		// ignores recheck responses, so a recheck reports none.
+		res.ExecutionGroup = executionGroupBlob
 	}
 
 	return res, nil
@@ -194,13 +234,14 @@ func (app *App) forwardCheckTx(req *abci.RequestCheckTx, sdkTx sdk.Tx) (*abci.Re
 		return res, nil
 	}
 
-	signerAddr, signerSeq, err := signerDataFromTx(sdkTx)
+	signerAddr, signerSeq, cosigners, err := signerDataFromTx(sdkTx)
 	if err != nil {
 		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), err
 	}
 
 	res.Address = signerAddr
 	res.Sequence = signerSeq
+	res.Cosigners = cosigners
 	// Also on a recheck miss: a full cache refuses admissions until the next sweep.
 	if recheckCacheable(sdkTx) {
 		app.recheckTxs.add(req.Tx, sdkTx)
@@ -220,10 +261,13 @@ func responseCheckTxWithEvents(err error, gw, gu uint64, events []abci.Event, de
 	}
 }
 
-func signerDataFromTx(tx sdk.Tx) (addr []byte, seq uint64, err error) {
+// signerDataFromTx returns the address and the sequence of the tx's first
+// signer, and the other signers of the tx as cosigners, each with the sequence
+// it signed with. The mempool orders the txs of a signer by these sequences.
+func signerDataFromTx(tx sdk.Tx) (addr []byte, seq uint64, cosigners []abci.TxSigner, err error) {
 	sigTx, ok := tx.(authsigning.SigVerifiableTx)
 	if !ok {
-		return nil, 0, fmt.Errorf("tx of type %T does not implement SigVerifiableTx", tx)
+		return nil, 0, nil, fmt.Errorf("tx of type %T does not implement SigVerifiableTx", tx)
 	}
 
 	// GetSignaturesV2 panics on a malformed SignerInfo (e.g. an unset ModeInfo
@@ -231,24 +275,57 @@ func signerDataFromTx(tx sdk.Tx) (addr []byte, seq uint64, err error) {
 	// process, which is not always running under a recover (e.g. the mempool).
 	defer func() {
 		if r := recover(); r != nil {
-			addr, seq, err = nil, 0, fmt.Errorf("failed to get signer data: %v", r)
+			addr, seq, cosigners, err = nil, 0, nil, fmt.Errorf("failed to get signer data: %v", r)
 		}
 	}()
 
 	sigs, err := sigTx.GetSignaturesV2()
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 
 	if len(sigs) == 0 {
-		return nil, 0, fmt.Errorf("tx of type %T contains no signatures", tx)
+		return nil, 0, nil, fmt.Errorf("tx of type %T contains no signatures", tx)
 	}
 
 	if sigs[0].PubKey == nil {
-		return nil, 0, fmt.Errorf("tx signer %d has no associated pubkey", 0)
+		return nil, 0, nil, fmt.Errorf("tx signer %d has no associated pubkey", 0)
 	}
 
-	return sigs[0].PubKey.Address().Bytes(), sigs[0].Sequence, nil
+	cosigners, err = cosignersFromSignatures(sigTx, sigs)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+
+	return sigs[0].PubKey.Address().Bytes(), sigs[0].Sequence, cosigners, nil
+}
+
+// cosignersFromSignatures returns every signer of the tx but the first, each
+// with the sequence of its signature. A tx with one signer has none.
+func cosignersFromSignatures(sigTx authsigning.SigVerifiableTx, sigs []signing.SignatureV2) ([]abci.TxSigner, error) {
+	if len(sigs) < 2 {
+		return nil, nil
+	}
+
+	// Take the addresses from the signers, so this never reads a pubkey that
+	// may be nil. The ante handler checked that the tx has one signature per
+	// signer, in the order of the signers.
+	signers, err := sigTx.GetSigners()
+	if err != nil {
+		return nil, err
+	}
+	if len(signers) != len(sigs) {
+		return nil, fmt.Errorf("tx has %d signers but %d signatures", len(signers), len(sigs))
+	}
+
+	cosigners := make([]abci.TxSigner, 0, len(sigs)-1)
+	for i := 1; i < len(sigs); i++ {
+		cosigners = append(cosigners, abci.TxSigner{
+			Address:  signers[i],
+			Sequence: sigs[i].Sequence,
+		})
+	}
+	return cosigners, nil
 }
 
 // validatePayForFibreTxShape rejects txs that mix MsgPayForFibre with other

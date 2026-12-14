@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v12/app"
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/app"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/cometbft/cometbft/types"
 	svrcmd "github.com/cosmos/cosmos-sdk/server/cmd"
 	genutiltypes "github.com/cosmos/cosmos-sdk/x/genutil/types"
@@ -51,7 +51,7 @@ func TestInitCortoV12Genesis(t *testing.T) {
 			enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
 			require.NoError(t, enc.Codec.UnmarshalJSON(modules[stakingtypes.ModuleName], &staking))
 			require.Equal(t, appconsts.GetUnbondingTime(chain, 12), staking.Params.UnbondingTime)
-			require.Equal(t, uint64(12), genesis.Consensus.Params.Version.App)
+			require.Equal(t, uint64(13), genesis.Consensus.Params.Version.App)
 			evidence := genesis.Consensus.Params.Evidence
 			if chain == appconsts.CortoChainID {
 				require.Equal(t, appconsts.CortoMaxAgeDuration, evidence.MaxAgeDuration)

@@ -1,10 +1,10 @@
 package testnode
 
 import (
-	"github.com/celestiaorg/celestia-app/v12/app"
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	"github.com/celestiaorg/celestia-app/v12/pkg/user"
-	"github.com/celestiaorg/celestia-app/v12/test/util/testfactory"
+	"github.com/celestiaorg/celestia-app/v13/app"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	"github.com/celestiaorg/celestia-app/v13/pkg/user"
+	"github.com/celestiaorg/celestia-app/v13/test/util/testfactory"
 )
 
 func NewOfflineSigner() (*user.Signer, error) {

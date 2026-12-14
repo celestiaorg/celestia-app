@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v12/test/txsim"
+	"github.com/celestiaorg/celestia-app/v13/test/txsim"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"

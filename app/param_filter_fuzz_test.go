@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v12/app/ante"
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	"github.com/celestiaorg/celestia-app/v12/app/params"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/test/util/fuzzutil"
+	"github.com/celestiaorg/celestia-app/v13/app/ante"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	"github.com/celestiaorg/celestia-app/v13/app/params"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/test/util/fuzzutil"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	coretypes "github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -140,7 +140,7 @@ func FuzzParamFilterDecorator(f *testing.F) {
 	f.Add(fuzzutil.Records(paramFilterNodeWidth, node(1, 1, 0, 0), node(2, 1, 0, 0)))
 
 	enc := encoding.MakeConfig(ModuleEncodingRegisters...)
-	decorator := ante.NewParamFilterDecorator((*App)(nil).GovParamFilters())
+	decorator := ante.NewParamFilterDecorator(statelessGovParamFilters())
 	addr := sdk.AccAddress(bytes.Repeat([]byte{1}, 20))
 	f.Fuzz(func(t *testing.T, records []byte) {
 		tree := &paramTree{c: fuzzutil.New(records), addr: addr}

@@ -6,14 +6,17 @@ import (
 	"time"
 
 	"cosmossdk.io/errors"
-	"github.com/celestiaorg/celestia-app/v12/app/params"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/app/ante"
+	"github.com/celestiaorg/celestia-app/v13/app/params"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	coretypes "github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	consensustypes "github.com/cosmos/cosmos-sdk/x/consensus/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/stretchr/testify/require"
 )
@@ -223,4 +226,108 @@ func TestConsensusParamFilter(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestBankSendEnabledFilter checks that governance cannot change per-denom
+// send-enabled flags through MsgSetSendEnabled.
+func TestBankSendEnabledFilter(t *testing.T) {
+	gov := authtypes.NewModuleAddress(govtypes.ModuleName).String()
+	tests := []struct {
+		name string
+		msg  *banktypes.MsgSetSendEnabled
+	}{
+		{
+			name: "disable utia",
+			msg:  &banktypes.MsgSetSendEnabled{Authority: gov, SendEnabled: []*banktypes.SendEnabled{{Denom: params.BondDenom, Enabled: false}}},
+		},
+		{
+			name: "enable another denom",
+			msg:  &banktypes.MsgSetSendEnabled{Authority: gov, SendEnabled: []*banktypes.SendEnabled{{Denom: "atom", Enabled: true}}},
+		},
+		{
+			name: "delete a denom entry",
+			msg:  &banktypes.MsgSetSendEnabled{Authority: gov, UseDefaultFor: []string{params.BondDenom}},
+		},
+		{
+			name: "empty",
+			msg:  &banktypes.MsgSetSendEnabled{Authority: gov},
+		},
+	}
+
+	decorator := ante.NewParamFilterDecorator((*App)(nil).GovParamFilters())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := decorator.ValidateMsgs(sdk.Context{}, []sdk.Msg{tt.msg})
+			require.ErrorIs(t, err, sdkerrors.ErrUnauthorized)
+		})
+	}
+}
+
+func TestConsensusParamFilterValidatorPubKeyTypes(t *testing.T) {
+	ed25519Only := []string{coretypes.ABCIPubKeyTypeEd25519}
+	withMlDsa := []string{coretypes.ABCIPubKeyTypeEd25519, coretypes.ABCIPubKeyTypeMlDsa65}
+	tests := []struct {
+		current     []string
+		pubKeyTypes []string
+		wantErr     bool
+	}{
+		{ed25519Only, ed25519Only, false},
+		{ed25519Only, withMlDsa, false},
+		{withMlDsa, withMlDsa, false},
+		// Removing ML-DSA-65 would halt the chain once a validator uses it.
+		{withMlDsa, ed25519Only, true},
+		{ed25519Only, []string{coretypes.ABCIPubKeyTypeMlDsa65}, true},
+		{ed25519Only, []string{coretypes.ABCIPubKeyTypeMlDsa65, coretypes.ABCIPubKeyTypeEd25519}, true},
+		{ed25519Only, nil, true},
+	}
+	for _, tt := range tests {
+		ctx := sdk.Context{}.WithConsensusParams(tmproto.ConsensusParams{
+			Validator: &tmproto.ValidatorParams{PubKeyTypes: tt.current},
+		})
+		msg := &consensustypes.MsgUpdateParams{
+			Authority: "authority",
+			Block:     coretypes.DefaultConsensusParams().ToProto().Block,
+			Evidence:  EvidenceParams(),
+			Validator: &tmproto.ValidatorParams{PubKeyTypes: tt.pubKeyTypes},
+			Abci:      coretypes.DefaultConsensusParams().ToProto().Abci,
+		}
+		err := consensusParamFilter(ctx, msg)
+		if tt.wantErr {
+			require.ErrorIs(t, err, sdkerrors.ErrUnauthorized, "%v -> %v", tt.current, tt.pubKeyTypes)
+		} else {
+			require.NoError(t, err, "%v -> %v", tt.current, tt.pubKeyTypes)
+		}
+	}
+}
+
+func TestCheckBlockMaxBytesFloorMatchesCore(t *testing.T) {
+	const vals = 100
+	evidenceBytes := EvidenceParams().MaxBytes
+	// MaxDataBytes(m) is m minus the floor.
+	floor := int64(1<<30) - coretypes.MaxDataBytes(1<<30, evidenceBytes, vals)
+
+	require.NoError(t, checkBlockMaxBytesFloor(floor, evidenceBytes, vals))
+	require.NotPanics(t, func() { coretypes.MaxDataBytes(floor, evidenceBytes, vals) })
+	require.ErrorIs(t, checkBlockMaxBytesFloor(floor-1, evidenceBytes, vals), sdkerrors.ErrUnauthorized)
+	require.Panics(t, func() { coretypes.MaxDataBytes(floor-1, evidenceBytes, vals) })
+	require.NoError(t, checkBlockMaxBytesFloor(-1, evidenceBytes, vals))
+}
+
+func TestStakingParamFilterMaxValidatorsFloor(t *testing.T) {
+	const vals = 100
+	evidence := EvidenceParams()
+	floor := int64(1<<30) - coretypes.MaxDataBytes(1<<30, evidence.MaxBytes, vals)
+	ctx := sdk.Context{}.WithConsensusParams(tmproto.ConsensusParams{
+		Block:    &tmproto.BlockParams{MaxBytes: floor},
+		Evidence: evidence,
+	})
+	msg := func(maxValidators uint32) *stakingtypes.MsgUpdateParams {
+		return &stakingtypes.MsgUpdateParams{Params: stakingtypes.Params{
+			BondDenom:     params.BondDenom,
+			UnbondingTime: appconsts.GetUnbondingTime("", 0),
+			MaxValidators: maxValidators,
+		}}
+	}
+	require.NoError(t, stakingParamFilter(ctx, msg(vals)))
+	require.ErrorIs(t, stakingParamFilter(ctx, msg(vals+1)), sdkerrors.ErrUnauthorized)
 }

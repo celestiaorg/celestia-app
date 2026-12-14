@@ -13,6 +13,7 @@ type StakingKeeper interface {
 	GetLastTotalPower(ctx context.Context) (math.Int, error)
 	GetValidator(ctx context.Context, addr sdk.ValAddress) (validator stakingtypes.Validator, err error)
 	IterateValidators(ctx context.Context, cb func(index int64, validator stakingtypes.ValidatorI) (stop bool)) error
+	IterateLastValidatorPowers(ctx context.Context, cb func(operator sdk.ValAddress, power int64) (stop bool)) error
 }
 
 // VersionGetter returns the current app version.

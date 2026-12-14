@@ -3,6 +3,7 @@ package docker_e2e
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -37,6 +38,9 @@ const (
 	// maxDiagnosticLogBytes caps the container log tail printed when a node
 	// fails to start.
 	maxDiagnosticLogBytes = 20_000
+	// maxDiagnosticLatestRounds is how many of the latest rounds of the
+	// current height formatRoundState prints, after round 0.
+	maxDiagnosticLatestRounds = 3
 )
 
 // TestGenesisSyncMocha starts a full node from the Mocha genesis file and
@@ -197,8 +201,9 @@ func (s *CelestiaTestSuite) archivePeers(ctx context.Context, netCfg *networks.C
 	return peers
 }
 
-// logNodeDiagnostics logs each node's sync status, peer count, and the tail of
-// its container logs so a failed start can be diagnosed from CI output alone.
+// logNodeDiagnostics logs each node's sync status, consensus round state, peer
+// count, and the tail of its container logs so a failed start or a stalled
+// chain can be diagnosed from CI output alone.
 func (s *CelestiaTestSuite) logNodeDiagnostics(ctx context.Context, nodes []tastoratypes.ChainNode) {
 	t := s.T()
 	for _, n := range nodes {
@@ -211,6 +216,15 @@ func (s *CelestiaTestSuite) logNodeDiagnostics(ctx context.Context, nodes []tast
 				t.Logf("%s status error: %v", node.Name(), err)
 			} else {
 				t.Logf("%s status: height=%d catching_up=%t", node.Name(), status.SyncInfo.LatestBlockHeight, status.SyncInfo.CatchingUp)
+			}
+			// The round state shows why a node does not commit the next
+			// height: the round it is in and the votes it has for each round.
+			if cs, err := client.ConsensusState(ctx); err != nil {
+				t.Logf("%s consensus state error: %v", node.Name(), err)
+			} else if rs, err := formatRoundState(cs.RoundState); err != nil {
+				t.Logf("%s consensus state: %v: %s", node.Name(), err, cs.RoundState)
+			} else {
+				t.Logf("%s consensus state: %s", node.Name(), rs)
 			}
 			if netInfo, err := client.NetInfo(ctx); err == nil {
 				// Name the peers: a stalled sync with a healthy peer count
@@ -229,4 +243,43 @@ func (s *CelestiaTestSuite) logNodeDiagnostics(ctx context.Context, nodes []tast
 		}
 		t.Logf("%s logs (tail):\n%s", node.Name(), logs)
 	}
+}
+
+// formatRoundState formats the round_state of a consensus_state RPC response:
+// the height, round and step, the proposal, locked and valid block hashes, and
+// the prevotes and precommits of each round. A chain that cannot commit a
+// height keeps moving to new rounds, so only round 0 and the latest
+// maxDiagnosticLatestRounds rounds are printed.
+func formatRoundState(raw json.RawMessage) (string, error) {
+	var rs struct {
+		HeightRoundStep   string `json:"height/round/step"`
+		ProposalBlockHash string `json:"proposal_block_hash"`
+		LockedBlockHash   string `json:"locked_block_hash"`
+		ValidBlockHash    string `json:"valid_block_hash"`
+		Votes             []struct {
+			Round              int32    `json:"round"`
+			Prevotes           []string `json:"prevotes"`
+			PrevotesBitArray   string   `json:"prevotes_bit_array"`
+			Precommits         []string `json:"precommits"`
+			PrecommitsBitArray string   `json:"precommits_bit_array"`
+		} `json:"height_vote_set"`
+	}
+	if err := json.Unmarshal(raw, &rs); err != nil {
+		return "", fmt.Errorf("decode round state: %w", err)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "height/round/step=%s proposal=%s locked=%s valid=%s",
+		rs.HeightRoundStep, rs.ProposalBlockHash, rs.LockedBlockHash, rs.ValidBlockHash)
+	for i, v := range rs.Votes {
+		latest := len(rs.Votes) - maxDiagnosticLatestRounds
+		if i > 0 && i < latest {
+			if i == 1 {
+				fmt.Fprintf(&b, "\n  (%d rounds omitted)", latest-1)
+			}
+			continue
+		}
+		fmt.Fprintf(&b, "\n  round %d prevotes %s %v", v.Round, v.PrevotesBitArray, v.Prevotes)
+		fmt.Fprintf(&b, "\n  round %d precommits %s %v", v.Round, v.PrecommitsBitArray, v.Precommits)
+	}
+	return b.String(), nil
 }

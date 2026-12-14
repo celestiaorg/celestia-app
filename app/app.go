@@ -33,37 +33,37 @@ import (
 	"github.com/bcp-innovations/hyperlane-cosmos/x/warp"
 	warpkeeper "github.com/bcp-innovations/hyperlane-cosmos/x/warp/keeper"
 	warptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
-	"github.com/celestiaorg/celestia-app/v12/app/ante"
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	"github.com/celestiaorg/celestia-app/v12/app/grpc/gasestimation"
-	celestiatx "github.com/celestiaorg/celestia-app/v12/app/grpc/tx"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/pkg/proof"
-	"github.com/celestiaorg/celestia-app/v12/pkg/sigcache"
-	"github.com/celestiaorg/celestia-app/v12/pkg/wrapper"
-	"github.com/celestiaorg/celestia-app/v12/x/blob"
-	blobkeeper "github.com/celestiaorg/celestia-app/v12/x/blob/keeper"
-	blobtypes "github.com/celestiaorg/celestia-app/v12/x/blob/types"
-	"github.com/celestiaorg/celestia-app/v12/x/fibre"
-	fibrekeeper "github.com/celestiaorg/celestia-app/v12/x/fibre/keeper"
-	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
-	"github.com/celestiaorg/celestia-app/v12/x/forwarding"
-	forwardingkeeper "github.com/celestiaorg/celestia-app/v12/x/forwarding/keeper"
-	forwardingtypes "github.com/celestiaorg/celestia-app/v12/x/forwarding/types"
-	"github.com/celestiaorg/celestia-app/v12/x/minfee"
-	minfeekeeper "github.com/celestiaorg/celestia-app/v12/x/minfee/keeper"
-	minfeetypes "github.com/celestiaorg/celestia-app/v12/x/minfee/types"
-	"github.com/celestiaorg/celestia-app/v12/x/mint"
-	mintkeeper "github.com/celestiaorg/celestia-app/v12/x/mint/keeper"
-	minttypes "github.com/celestiaorg/celestia-app/v12/x/mint/types"
-	"github.com/celestiaorg/celestia-app/v12/x/signal"
-	signaltypes "github.com/celestiaorg/celestia-app/v12/x/signal/types"
-	"github.com/celestiaorg/celestia-app/v12/x/valaddr"
-	valaddrkeeper "github.com/celestiaorg/celestia-app/v12/x/valaddr/keeper"
-	valaddrtypes "github.com/celestiaorg/celestia-app/v12/x/valaddr/types"
-	"github.com/celestiaorg/celestia-app/v12/x/zkism"
-	zkismkeeper "github.com/celestiaorg/celestia-app/v12/x/zkism/keeper"
-	zkismtypes "github.com/celestiaorg/celestia-app/v12/x/zkism/types"
+	"github.com/celestiaorg/celestia-app/v13/app/ante"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	"github.com/celestiaorg/celestia-app/v13/app/grpc/gasestimation"
+	celestiatx "github.com/celestiaorg/celestia-app/v13/app/grpc/tx"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/pkg/proof"
+	"github.com/celestiaorg/celestia-app/v13/pkg/sigcache"
+	"github.com/celestiaorg/celestia-app/v13/pkg/wrapper"
+	"github.com/celestiaorg/celestia-app/v13/x/blob"
+	blobkeeper "github.com/celestiaorg/celestia-app/v13/x/blob/keeper"
+	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre"
+	fibrekeeper "github.com/celestiaorg/celestia-app/v13/x/fibre/keeper"
+	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v13/x/forwarding"
+	forwardingkeeper "github.com/celestiaorg/celestia-app/v13/x/forwarding/keeper"
+	forwardingtypes "github.com/celestiaorg/celestia-app/v13/x/forwarding/types"
+	"github.com/celestiaorg/celestia-app/v13/x/minfee"
+	minfeekeeper "github.com/celestiaorg/celestia-app/v13/x/minfee/keeper"
+	minfeetypes "github.com/celestiaorg/celestia-app/v13/x/minfee/types"
+	"github.com/celestiaorg/celestia-app/v13/x/mint"
+	mintkeeper "github.com/celestiaorg/celestia-app/v13/x/mint/keeper"
+	minttypes "github.com/celestiaorg/celestia-app/v13/x/mint/types"
+	"github.com/celestiaorg/celestia-app/v13/x/signal"
+	signaltypes "github.com/celestiaorg/celestia-app/v13/x/signal/types"
+	"github.com/celestiaorg/celestia-app/v13/x/valaddr"
+	valaddrkeeper "github.com/celestiaorg/celestia-app/v13/x/valaddr/keeper"
+	valaddrtypes "github.com/celestiaorg/celestia-app/v13/x/valaddr/types"
+	"github.com/celestiaorg/celestia-app/v13/x/zkism"
+	zkismkeeper "github.com/celestiaorg/celestia-app/v13/x/zkism/keeper"
+	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	abci "github.com/cometbft/cometbft/abci/types"
 	tmjson "github.com/cometbft/cometbft/libs/json"
@@ -159,6 +159,8 @@ var maccPerms = map[string][]string{
 	warptypes.ModuleName:           {authtypes.Minter, authtypes.Burner},
 	forwardingtypes.ModuleName:     nil, // No special permissions needed - only holds tokens temporarily
 	fibretypes.ModuleName:          nil,
+	// The staking keeper burns MsgRotateConsPubKey fees from this account.
+	stakingtypes.KeyRotationFeePoolName: {authtypes.Burner},
 }
 
 var (
@@ -381,20 +383,29 @@ func newApp(
 	}
 	app.UpgradeKeeper = upgradekeeper.NewKeeper(skipUpgradeHeights, runtime.NewKVStoreService(keys[upgradetypes.StoreKey]), encodingConfig.Codec, NodeHome, app.BaseApp, govModuleAddr)
 
+	app.SignalKeeper = signal.NewKeeper(
+		encodingConfig.Codec,
+		keys[signaltypes.StoreKey],
+		app.StakingKeeper,
+		app.BaseApp,
+	)
+
+	app.ValAddrKeeper = valaddrkeeper.NewKeeper(
+		encodingConfig.Codec,
+		runtime.NewKVStoreService(keys[valaddrtypes.StoreKey]),
+		logger,
+		app.StakingKeeper,
+	)
+
 	// Register the staking hooks. NOTE: stakingKeeper is passed by reference
 	// above so that it will contain these hooks.
 	app.StakingKeeper.SetHooks(
 		stakingtypes.NewMultiStakingHooks(
 			app.DistrKeeper.Hooks(),
 			app.SlashingKeeper.Hooks(),
+			app.SignalKeeper.Hooks(),
+			app.ValAddrKeeper.Hooks(),
 		),
-	)
-
-	app.SignalKeeper = signal.NewKeeper(
-		encodingConfig.Codec,
-		keys[signaltypes.StoreKey],
-		app.StakingKeeper,
-		app.BaseApp,
 	)
 
 	app.IBCKeeper = ibckeeper.NewKeeper(
@@ -423,7 +434,7 @@ func newApp(
 
 	app.GovKeeper = govkeeper.NewKeeper(
 		encodingConfig.Codec, runtime.NewKVStoreService(keys[govtypes.StoreKey]), app.AccountKeeper, app.BankKeeper,
-		app.StakingKeeper, app.DistrKeeper, govMsgRouter{app.MsgServiceRouter()}, govtypes.DefaultConfig(), govModuleAddr,
+		app.StakingKeeper, app.DistrKeeper, govMsgRouter{app.MsgServiceRouter(), app.checkStoredBlockMaxBytesFloor}, govtypes.DefaultConfig(), govModuleAddr,
 	)
 	// Set legacy router for backwards compatibility with gov v1beta1
 	app.GovKeeper.SetLegacyRouter(govv1beta1.NewRouter())
@@ -503,13 +514,6 @@ func newApp(
 	app.ForwardingKeeper = forwardingkeeper.NewKeeper(
 		app.BankKeeper,
 		forwardingkeeper.NewWarpKeeperAdapter(&app.WarpKeeper),
-	)
-
-	app.ValAddrKeeper = valaddrkeeper.NewKeeper(
-		encodingConfig.Codec,
-		runtime.NewKVStoreService(keys[valaddrtypes.StoreKey]),
-		logger,
-		app.StakingKeeper,
 	)
 
 	// The validator-local promise cache backs the ValidatePaymentPromise query to
@@ -650,7 +654,7 @@ func newApp(
 func (app *App) Name() string { return app.BaseApp.Name() }
 
 // Info implements the abci interface. It overrides baseapp's Info method, essentially becoming a decorator
-// in order to assign TimeoutInfo values in the response.
+// in order to assign TimeoutInfo and BlockLimits values in the response.
 func (app *App) Info(req *abci.RequestInfo) (*abci.ResponseInfo, error) {
 	res, err := app.BaseApp.Info(req)
 	if err != nil {
@@ -658,6 +662,21 @@ func (app *App) Info(req *abci.RequestInfo) (*abci.ResponseInfo, error) {
 	}
 
 	res.TimeoutInfo = app.TimeoutInfo(res.AppVersion)
+	res.BlockLimits = blockLimits()
+
+	return res, nil
+}
+
+// FinalizeBlock implements the abci interface. It overrides baseapp's
+// FinalizeBlock method in order to assign BlockLimits in the response, which
+// keeps the mempool's limits current across an app version upgrade.
+func (app *App) FinalizeBlock(req *abci.RequestFinalizeBlock) (*abci.ResponseFinalizeBlock, error) {
+	res, err := app.BaseApp.FinalizeBlock(req)
+	if err != nil {
+		return res, err
+	}
+
+	res.BlockLimits = blockLimits()
 
 	return res, nil
 }

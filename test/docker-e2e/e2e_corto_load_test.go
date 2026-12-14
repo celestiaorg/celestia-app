@@ -1,6 +1,7 @@
 package docker_e2e
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -15,6 +16,7 @@ import (
 	"celestiaorg/celestia-app/test/docker-e2e/networks"
 	rpchttp "github.com/cometbft/cometbft/rpc/client/http"
 	jsonrpcclient "github.com/cometbft/cometbft/rpc/jsonrpc/client"
+	cmttypes "github.com/cometbft/cometbft/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,6 +47,14 @@ const (
 	// while still catching real regressions, which drop the success rate well
 	// below this bound.
 	minSuccessRate = 0.99 // 99%
+
+	// numSlowestBlocks is how many of the slowest block intervals to log with
+	// their commit round and proposer. p99 over ~200 intervals is the third
+	// slowest, so this shows every interval that can decide the p99 assertion.
+	numSlowestBlocks = 5
+	// slowBlockLookupTimeout bounds each commit lookup for the slow-block log,
+	// so a slow RPC endpoint cannot hold up the assertions that follow.
+	slowBlockLookupTimeout = 10 * time.Second
 )
 
 // TestCortoLoad connects to the Corto internal testnet, submits blobs via the
@@ -170,6 +180,7 @@ func (s *CelestiaTestSuite) TestCortoLoad() {
 	t.Logf("Block Time Statistics (%d blocks):", len(blockTimes))
 	t.Logf("  Average: %v", avgBT)
 	t.Logf("  p99:     %v", p99BT)
+	logSlowestBlocks(ctx, t.Logf, rpcClient, slowBlockLookupTimeout, slowestIntervals(blockTimes, startHeight, endHeight, numSlowestBlocks))
 	t.Logf("")
 	t.Logf("Tx Submission Statistics:")
 	t.Logf("  Total Transactions: %d", latencyResults.TotalTxs)
@@ -270,24 +281,83 @@ func averageBlockTime(times map[int64]time.Time, startHeight, endHeight int64) (
 	return last.Sub(first) / time.Duration(endHeight-startHeight), nil
 }
 
-// p99BlockTime returns the 99th-percentile (nearest-rank) interval between
-// two consecutive blocks in [startHeight, endHeight].
-func p99BlockTime(times map[int64]time.Time, startHeight, endHeight int64) time.Duration {
-	intervals := make([]time.Duration, 0, endHeight-startHeight)
+// blockInterval is the time between the block at Height and the block before
+// it. Header times are the weighted median of the previous height's precommit
+// times, so the interval ending at Height measures how long Height-1 took.
+type blockInterval struct {
+	Height   int64
+	Duration time.Duration
+}
+
+// blockIntervals returns the interval ending at each height in
+// (startHeight, endHeight], in height order, skipping heights with a missing
+// neighbour.
+func blockIntervals(times map[int64]time.Time, startHeight, endHeight int64) []blockInterval {
+	intervals := make([]blockInterval, 0, max(endHeight-startHeight, 0))
 	for h := startHeight + 1; h <= endHeight; h++ {
 		cur, curOK := times[h]
 		prev, prevOK := times[h-1]
 		if !curOK || !prevOK {
 			continue
 		}
-		intervals = append(intervals, cur.Sub(prev))
+		intervals = append(intervals, blockInterval{Height: h, Duration: cur.Sub(prev)})
 	}
+	return intervals
+}
+
+// p99BlockTime returns the 99th-percentile (nearest-rank) interval between
+// two consecutive blocks in [startHeight, endHeight].
+func p99BlockTime(times map[int64]time.Time, startHeight, endHeight int64) time.Duration {
+	intervals := blockIntervals(times, startHeight, endHeight)
 	if len(intervals) == 0 {
 		return 0
 	}
-	slices.Sort(intervals)
-	rank := int(math.Ceil(0.99 * float64(len(intervals))))
-	return intervals[rank-1]
+	durations := make([]time.Duration, len(intervals))
+	for i, iv := range intervals {
+		durations[i] = iv.Duration
+	}
+	slices.Sort(durations)
+	rank := int(math.Ceil(0.99 * float64(len(durations))))
+	return durations[rank-1]
+}
+
+// slowestIntervals returns up to n of the longest intervals in
+// [startHeight, endHeight], longest first. Ties keep height order.
+func slowestIntervals(times map[int64]time.Time, startHeight, endHeight int64, n int) []blockInterval {
+	intervals := blockIntervals(times, startHeight, endHeight)
+	slices.SortStableFunc(intervals, func(a, b blockInterval) int {
+		return cmp.Compare(b.Duration, a.Duration)
+	})
+	return intervals[:min(n, len(intervals))]
+}
+
+// logSlowestBlocks logs the slowest block intervals with the consensus data
+// needed to explain them: the round in which the measured height committed,
+// how many validators did not precommit for it, and which validator proposed
+// it. A round above 0 means a round change, for example a proposer that was
+// down or too slow to propose and propagate its block. Each lookup gets
+// lookupTimeout; lookup errors are logged and never fail the test.
+func logSlowestBlocks(ctx context.Context, logf func(format string, args ...any), rpcClient *rpchttp.HTTP, lookupTimeout time.Duration, slowest []blockInterval) {
+	logf("Slowest block intervals (interval ending at H measures height H-1):")
+	for _, iv := range slowest {
+		measured := iv.Height - 1
+		lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
+		commit, err := rpcClient.Commit(lookupCtx, &measured)
+		cancel()
+		if err != nil {
+			logf("  H=%d  %v  (commit lookup for height %d failed: %v)", iv.Height, iv.Duration, measured, err)
+			continue
+		}
+		absent := 0
+		for _, sig := range commit.Commit.Signatures {
+			if sig.BlockIDFlag != cmttypes.BlockIDFlagCommit {
+				absent++
+			}
+		}
+		logf("  H=%d  %v  height %d committed in round %d, %d/%d precommits missing, proposer %s",
+			iv.Height, iv.Duration, measured, commit.Commit.Round,
+			absent, len(commit.Commit.Signatures), commit.ProposerAddress)
+	}
 }
 
 // envIntOr reads an integer from an environment variable or returns a default.

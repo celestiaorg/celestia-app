@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	fibregrpc "github.com/celestiaorg/celestia-app/v12/fibre/internal/grpc"
-	"github.com/celestiaorg/celestia-app/v12/fibre/internal/sign"
-	"github.com/celestiaorg/celestia-app/v12/fibre/state"
+	fibregrpc "github.com/celestiaorg/celestia-app/v13/fibre/internal/grpc"
+	"github.com/celestiaorg/celestia-app/v13/fibre/internal/sign"
+	"github.com/celestiaorg/celestia-app/v13/fibre/state"
 	cmtmath "github.com/cometbft/cometbft/libs/math"
 	core "github.com/cometbft/cometbft/types"
 	toml "github.com/pelletier/go-toml/v2"

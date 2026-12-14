@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+
+	"github.com/klauspost/reedsolomon"
 )
 
 func TestSplitParts(t *testing.T) {
@@ -132,26 +136,94 @@ func TestEncodeConcurrent(t *testing.T) {
 	wg.Wait()
 }
 
-func TestReservePartsSharesWorkers(t *testing.T) {
-	const rowSize = 32768
-	c, err := NewCoder(&Config{K: 4, N: 12, WorkerCount: 16})
+// gatedEncoder counts Encode calls in flight and blocks them until gate closes.
+type gatedEncoder struct {
+	reedsolomon.Encoder
+	gate    chan struct{}
+	running atomic.Int32
+}
+
+func (e *gatedEncoder) Encode([][]byte) error {
+	e.running.Add(1)
+	<-e.gate
+	return nil
+}
+
+// gatedCoder must be called inside a synctest bubble.
+func gatedCoder(t *testing.T, workers int) (*Coder, *gatedEncoder) {
+	c, err := NewCoder(&Config{K: 4, N: 12, WorkerCount: workers})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Overlapping encodes must not split beyond the slots left by earlier ones.
-	if got := c.reserveParts(rowSize); got != 16 {
-		t.Fatalf("first reserve = %d, want 16", got)
+	enc := &gatedEncoder{Encoder: c.enc, gate: make(chan struct{})}
+	c.enc = enc
+	return c, enc
+}
+
+func rowsOf(rowSize int) [][]byte {
+	rows := make([][]byte, 16)
+	for i := range rows {
+		rows[i] = make([]byte, rowSize)
 	}
-	for i := range 3 {
-		if got := c.reserveParts(rowSize); got != 1 {
-			t.Fatalf("overlapping reserve %d = %d, want 1", i, got)
+	return rows
+}
+
+func expectRunning(t *testing.T, enc *gatedEncoder, want int32) {
+	t.Helper()
+	synctest.Wait()
+	if got := enc.running.Load(); got != want {
+		t.Fatalf("parts running = %d, want %d", got, want)
+	}
+}
+
+func TestEncodePartsCappedAtWorkers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, enc := gatedCoder(t, 4)
+		var wg sync.WaitGroup
+		for range 3 {
+			wg.Go(func() { _ = c.encodeParity(rowsOf(32768)) })
 		}
-	}
-	c.busy.Add(-16)
-	if got := c.reserveParts(rowSize); got != 8 {
-		t.Fatalf("reserve after release = %d, want 8", got)
-	}
-	if got := c.busy.Load(); got != 11 {
-		t.Fatalf("busy = %d, want 11", got)
-	}
+		expectRunning(t, enc, 4)
+		close(enc.gate)
+		wg.Wait()
+	})
+}
+
+func TestEncodeTakesFreedSlots(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, enc := gatedCoder(t, 4)
+		for range 4 {
+			c.slots <- struct{}{}
+		}
+		done := make(chan error)
+		go func() { done <- c.encodeParity(rowsOf(32768)) }()
+		expectRunning(t, enc, 0)
+		<-c.slots
+		<-c.slots
+		expectRunning(t, enc, 2)
+		<-c.slots
+		<-c.slots
+		close(enc.gate)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestSmallEncodeWaitsForSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, enc := gatedCoder(t, 4)
+		for range 4 {
+			c.slots <- struct{}{}
+		}
+		done := make(chan error)
+		go func() { done <- c.encodeParity(rowsOf(64)) }()
+		expectRunning(t, enc, 0)
+		<-c.slots
+		expectRunning(t, enc, 1)
+		close(enc.gate)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
 }

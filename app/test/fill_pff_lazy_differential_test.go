@@ -8,18 +8,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v12/app"
-	"github.com/celestiaorg/celestia-app/v12/app/encoding"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/pkg/user"
-	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
-	"github.com/celestiaorg/celestia-app/v12/test/util/testfactory"
+	"github.com/celestiaorg/celestia-app/v13/app"
+	"github.com/celestiaorg/celestia-app/v13/app/encoding"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/pkg/user"
+	testutil "github.com/celestiaorg/celestia-app/v13/test/util"
+	"github.com/celestiaorg/celestia-app/v13/test/util/testfactory"
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/stretchr/testify/require"
 )
 
 // TestPrepareProposalPFFDifferential is TestPrepareProposalDifferential for PayForFibre txs that
-// pass CheckTx and fail in the proposal. Only pff-ante-fail-flood may differ from before the fix.
+// fail in the proposal. Only pff-ante-fail-flood may differ from before the fix.
 func TestPrepareProposalPFFDifferential(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping prepare proposal differential test in short mode.")
@@ -58,7 +58,7 @@ func TestPrepareProposalPFFDifferential(t *testing.T) {
 		return txs
 	}
 	valid := pffs(numValid, true, true)
-	// Expiring txs pass CheckTx at the committed height and fail ante in the proposal; unfunded
+	// Expiring txs time out at the committed height and fail ante in the proposal; unfunded
 	// ones stand for an escrow drained since CheckTx; bad-cert ones fail signature verification.
 	expiring := pffs(numExpiring, true, true, user.SetTimeoutHeight(uint64(testApp.LastBlockHeight())))
 	unfunded := pffs(numUnfunded, false, true)

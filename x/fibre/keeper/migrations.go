@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	storetypes "cosmossdk.io/store/types"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
@@ -29,6 +29,12 @@ func (m Migrator) Migrate1to2(ctx sdk.Context) error {
 		return err
 	}
 	k := m.keeper
+	// Discard the events of the migration. Every refund emits bank events, and
+	// their number grows with the number of legacy escrows in state. The log
+	// line at the end reports what the migration did.
+	ctx = ctx.WithEventManager(sdk.NewEventManager())
+	refundedEscrows := 0
+	canonicalizedEscrows := 0
 	// Remove unsupported records before canonicalizing: a lowercase key may
 	// contain an unsupported denomination while its uppercase alias holds utia.
 	for _, normalize := range []bool{false, true} {
@@ -93,11 +99,13 @@ func (m Migrator) Migrate1to2(ctx sdk.Context) error {
 					}
 				}
 				k.DeleteEscrowAccount(ctx, account.Signer)
+				refundedEscrows++
 				return nil
 			}
 			if account.Signer == addr.String() {
 				return nil
 			}
+			canonicalizedEscrows++
 			k.DeleteEscrowAccount(ctx, account.Signer)
 			account.Signer = addr.String()
 			if existing, found := k.GetEscrowAccount(ctx, account.Signer); found {
@@ -117,6 +125,11 @@ func (m Migrator) Migrate1to2(ctx sdk.Context) error {
 			return err
 		}
 	}
+	k.Logger(ctx).Info(
+		"migrated legacy fibre escrows",
+		"refunded", refundedEscrows,
+		"canonicalized", canonicalizedEscrows,
+	)
 	return nil
 }
 

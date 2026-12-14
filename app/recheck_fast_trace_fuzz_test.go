@@ -12,7 +12,7 @@ import (
 	"cosmossdk.io/store"
 	"cosmossdk.io/store/metrics"
 	storetypes "cosmossdk.io/store/types"
-	"github.com/celestiaorg/celestia-app/v12/test/util/fuzzutil"
+	"github.com/celestiaorg/celestia-app/v13/test/util/fuzzutil"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
@@ -256,7 +256,7 @@ func (e *traceEnv) program(ctx sdk.Context, r traceRun) (err error) {
 			err = errTracePass
 		}
 	}()
-	if r.timeout > 0 && uint64(ctx.BlockHeight()) > r.timeout {
+	if r.timeout > 0 && uint64(ctx.BlockHeight()) >= r.timeout {
 		return errTracePass
 	}
 	h := fnv.New64a()
@@ -344,7 +344,7 @@ func runTraceReplay(t *testing.T, data []byte) traceOutcome {
 	got, ok := f.replay(replayCtx, rec)
 	if !ok {
 		// Nothing changed and the tx has not timed out: the replay must not miss.
-		require.False(t, len(r.edits) == 0 && (r.timeout == 0 || uint64(r.h1) <= r.timeout), "replay missed on unchanged state")
+		require.False(t, len(r.edits) == 0 && (r.timeout == 0 || uint64(r.h1) < r.timeout), "replay missed on unchanged state")
 		return traceMissed
 	}
 	fullCtx := sdk.NewContext(s0.CacheMultiStore(), cmtproto.Header{Height: r.h1}, true, nop).

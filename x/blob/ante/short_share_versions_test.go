@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-	blobtypes "github.com/celestiaorg/celestia-app/v12/x/blob/types"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 )

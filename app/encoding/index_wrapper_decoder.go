@@ -1,8 +1,8 @@
 package encoding
 
 import (
-	apperr "github.com/celestiaorg/celestia-app/v12/app/errors"
-	blobtypes "github.com/celestiaorg/celestia-app/v12/x/blob/types"
+	apperr "github.com/celestiaorg/celestia-app/v13/app/errors"
+	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 

@@ -8,7 +8,7 @@ When editing Go code, always run `make build` after changes to catch compilation
 
 ```bash
 make build              # Build multiplexer version (embeds v3-v11 binaries) into ./build/
-make build-standalone   # Build v12-only version (no embedded binaries)
+make build-standalone   # Build v13-only version (no embedded binaries)
 make mod                # Update all go.mod files
 ```
 
@@ -46,7 +46,7 @@ celestia-app is a Cosmos SDK-based blockchain implementing Celestia's data avail
 ### Multiplexer vs Standalone
 
 - **`make build`** (default): Multiplexer build embeds v3-v11 binaries, enables syncing from genesis through all upgrades. Build tag: `ledger,multiplexer`
-- **`make build-standalone`**: v12-only, lighter. Build tag: `ledger`
+- **`make build-standalone`**: v13-only, lighter. Build tag: `ledger`
 
 ### Dependency Forks
 

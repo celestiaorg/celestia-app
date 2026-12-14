@@ -3,7 +3,7 @@ package sigcache_test
 import (
 	"testing"
 
-	"github.com/celestiaorg/celestia-app/v12/pkg/sigcache"
+	"github.com/celestiaorg/celestia-app/v13/pkg/sigcache"
 	"github.com/stretchr/testify/require"
 )
 

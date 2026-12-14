@@ -34,7 +34,7 @@ node            |  |                               |  |
 
 ### From source
 
-1. [Install Go](https://go.dev/doc/install) 1.26.11. With another Go version installed, the Makefile downloads and uses Go 1.26.11, so the binary matches the release binaries.
+1. [Install Go](https://go.dev/doc/install) 1.26.12. With another Go version installed, the Makefile downloads and uses Go 1.26.12, so the binary matches the release binaries.
 1. Clone this repo
 1. Install the celestia-appd binary. This installs a "multiplexer" binary that will also download embedded binaries for celestia-app v3 through v11.
 
@@ -351,7 +351,8 @@ The source of truth for dependencies is the `go.mod` file but the table below de
 
 | celestia-app | celestia-core      | cosmos-sdk                  |
 |--------------|--------------------|-----------------------------|
-| `main`       | `v0.43.x`          | `main` (`v0.53.x` releases) |
+| `main`       | `main`             | `main`                      |
+| `v12.x`      | `v0.43.x`          | `release/v0.53.x-celestia`  |
 | `v11.x`      | `v0.42.x`          | `release/v0.52.x-celestia`  |
 | `v10.x`      | `v0.42.x`          | `release/v0.52.x-celestia`  |
 | `v9.x`       | `v0.40.x`          | `release/v0.52.x-celestia`  |
