@@ -13,7 +13,10 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/app/grpc/tx"
 	"github.com/cometbft/cometbft/rpc/core"
 	coregrpc "github.com/cometbft/cometbft/rpc/grpc"
+	sdktypes "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	grpctypes "github.com/cosmos/cosmos-sdk/types/grpc"
+	sdktx "github.com/cosmos/cosmos-sdk/types/tx"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -143,6 +146,15 @@ func (s *confirmationServer) calls() (single, batches int) {
 	return s.single, s.batches
 }
 
+// expiredBroadcaster refuses every tx because its timeout height has passed.
+type expiredBroadcaster struct {
+	*sdktx.UnimplementedServiceServer
+}
+
+func (expiredBroadcaster) BroadcastTx(context.Context, *sdktx.BroadcastTxRequest) (*sdktx.BroadcastTxResponse, error) {
+	return &sdktx.BroadcastTxResponse{TxResponse: &sdktypes.TxResponse{Code: sdkerrors.ErrTxTimeoutHeight.ABCICode(), Codespace: sdkerrors.RootCodespace}}, nil
+}
+
 func newConfirmationTestClient(t *testing.T) (*TxClient, *confirmationServer) {
 	t.Helper()
 	s := &confirmationServer{height: 1, statuses: make(map[string]*tx.TxStatusResponse), streams: make(chan confirmationStream, 10)}
@@ -150,6 +162,7 @@ func newConfirmationTestClient(t *testing.T) (*TxClient, *confirmationServer) {
 	server := grpc.NewServer()
 	tx.RegisterTxServer(server, s)
 	coregrpc.RegisterBlockAPIServer(server, s)
+	sdktx.RegisterServiceServer(server, expiredBroadcaster{})
 	go func() { _ = server.Serve(listener) }()
 	conn, err := grpc.NewClient("passthrough:///confirmation", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
 		return listener.DialContext(ctx)

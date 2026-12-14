@@ -262,3 +262,72 @@ func TestBankSendEnabledFilter(t *testing.T) {
 		})
 	}
 }
+
+func TestConsensusParamFilterValidatorPubKeyTypes(t *testing.T) {
+	ed25519Only := []string{coretypes.ABCIPubKeyTypeEd25519}
+	withMlDsa := []string{coretypes.ABCIPubKeyTypeEd25519, coretypes.ABCIPubKeyTypeMlDsa65}
+	tests := []struct {
+		current     []string
+		pubKeyTypes []string
+		wantErr     bool
+	}{
+		{ed25519Only, ed25519Only, false},
+		{ed25519Only, withMlDsa, false},
+		{withMlDsa, withMlDsa, false},
+		// Removing ML-DSA-65 would halt the chain once a validator uses it.
+		{withMlDsa, ed25519Only, true},
+		{ed25519Only, []string{coretypes.ABCIPubKeyTypeMlDsa65}, true},
+		{ed25519Only, []string{coretypes.ABCIPubKeyTypeMlDsa65, coretypes.ABCIPubKeyTypeEd25519}, true},
+		{ed25519Only, nil, true},
+	}
+	for _, tt := range tests {
+		ctx := sdk.Context{}.WithConsensusParams(tmproto.ConsensusParams{
+			Validator: &tmproto.ValidatorParams{PubKeyTypes: tt.current},
+		})
+		msg := &consensustypes.MsgUpdateParams{
+			Authority: "authority",
+			Block:     coretypes.DefaultConsensusParams().ToProto().Block,
+			Evidence:  EvidenceParams(),
+			Validator: &tmproto.ValidatorParams{PubKeyTypes: tt.pubKeyTypes},
+			Abci:      coretypes.DefaultConsensusParams().ToProto().Abci,
+		}
+		err := consensusParamFilter(ctx, msg)
+		if tt.wantErr {
+			require.ErrorIs(t, err, sdkerrors.ErrUnauthorized, "%v -> %v", tt.current, tt.pubKeyTypes)
+		} else {
+			require.NoError(t, err, "%v -> %v", tt.current, tt.pubKeyTypes)
+		}
+	}
+}
+
+func TestCheckBlockMaxBytesFloorMatchesCore(t *testing.T) {
+	const vals = 100
+	evidenceBytes := EvidenceParams().MaxBytes
+	// MaxDataBytes(m) is m minus the floor.
+	floor := int64(1<<30) - coretypes.MaxDataBytes(1<<30, evidenceBytes, vals)
+
+	require.NoError(t, checkBlockMaxBytesFloor(floor, evidenceBytes, vals))
+	require.NotPanics(t, func() { coretypes.MaxDataBytes(floor, evidenceBytes, vals) })
+	require.ErrorIs(t, checkBlockMaxBytesFloor(floor-1, evidenceBytes, vals), sdkerrors.ErrUnauthorized)
+	require.Panics(t, func() { coretypes.MaxDataBytes(floor-1, evidenceBytes, vals) })
+	require.NoError(t, checkBlockMaxBytesFloor(-1, evidenceBytes, vals))
+}
+
+func TestStakingParamFilterMaxValidatorsFloor(t *testing.T) {
+	const vals = 100
+	evidence := EvidenceParams()
+	floor := int64(1<<30) - coretypes.MaxDataBytes(1<<30, evidence.MaxBytes, vals)
+	ctx := sdk.Context{}.WithConsensusParams(tmproto.ConsensusParams{
+		Block:    &tmproto.BlockParams{MaxBytes: floor},
+		Evidence: evidence,
+	})
+	msg := func(maxValidators uint32) *stakingtypes.MsgUpdateParams {
+		return &stakingtypes.MsgUpdateParams{Params: stakingtypes.Params{
+			BondDenom:     params.BondDenom,
+			UnbondingTime: appconsts.GetUnbondingTime("", 0),
+			MaxValidators: maxValidators,
+		}}
+	}
+	require.NoError(t, stakingParamFilter(ctx, msg(vals)))
+	require.ErrorIs(t, stakingParamFilter(ctx, msg(vals+1)), sdkerrors.ErrUnauthorized)
+}

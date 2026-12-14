@@ -58,3 +58,9 @@ func (Hooks) BeforeValidatorSlashed(context.Context, sdk.ValAddress, math.Legacy
 }
 
 func (Hooks) AfterUnbondingInitiated(context.Context, uint64) error { return nil }
+
+// AfterValidatorConsKeyUpdated is a no-op: signals are keyed by operator
+// address, which a consensus key rotation does not change.
+func (Hooks) AfterValidatorConsKeyUpdated(context.Context, sdk.ConsAddress, sdk.ConsAddress, sdk.ValAddress) error {
+	return nil
+}

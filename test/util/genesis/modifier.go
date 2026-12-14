@@ -204,7 +204,9 @@ func StripMintGenesisFields() Modifier {
 // app versions below 12 reject as unknown.
 func StripForkGenesisFields() Modifier {
 	return func(state map[string]json.RawMessage) map[string]json.RawMessage {
-		stripFields(state, stakingtypes.ModuleName, nil, "last_unbonding_id", "unbonding_ids")
+		stripFields(state, stakingtypes.ModuleName, nil, "last_unbonding_id", "unbonding_ids",
+			"consensus_key_rotation_history", "pending_consensus_key_rotations")
+		stripFields(state, stakingtypes.ModuleName, []string{"params"}, "key_rotation_fee")
 		stripFields(state, distrtypes.ModuleName, nil, "user_outstanding_rewards")
 		stripFields(state, ibcexported.ModuleName, []string{"channel_genesis"},
 			"upgrades", "counterparty_upgrades", "error_receipts", "pruning_sequence_starts", "recv_start_sequences")

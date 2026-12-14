@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
@@ -98,6 +99,14 @@ func (app App) RegisterUpgradeHandlers() {
 					return nil, fmt.Errorf("failed to rescale block-count parameters: %w", err)
 				}
 			}
+			// A solo machine client is controlled by one classical key, so a
+			// quantum attacker could forge its packets. Existing solo machine
+			// clients become Unauthorized; governance can allow the type again.
+			clientParams := app.IBCKeeper.ClientKeeper.GetParams(sdkCtx)
+			clientParams.AllowedClients = slices.DeleteFunc(clientParams.AllowedClients, func(clientType string) bool {
+				return clientType == ibcexported.Solomachine
+			})
+			app.IBCKeeper.ClientKeeper.SetParams(sdkCtx, clientParams)
 			return versionMap, nil
 		},
 	)
