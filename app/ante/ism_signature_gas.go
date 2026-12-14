@@ -2,7 +2,15 @@ package ante
 
 import (
 	"strings"
+
+	ismtypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/types"
+	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	"github.com/cosmos/cosmos-sdk/x/authz"
 )
+
+var _ sdk.AnteDecorator = ISMSignatureGasDecorator{}
 
 // Multisig ISM metadata is a header followed by whole 65-byte signatures; any
 // other length is rejected before a key is recovered.
@@ -29,4 +37,63 @@ func ProcessMessageSignatures(metadata string) int {
 		}
 	}
 	return 0
+}
+
+// ISMSignatureGasDecorator rejects a tx whose gas limit does not cover
+// GasPerSignatureRecovery for every signature its MsgProcessMessages carry.
+// The per-block MaxISMSignatures budget counts those signatures before the tx
+// executes, so without this check a tx with a small gas limit could take the
+// whole budget for a minimal fee. It consumes no gas: hyperlane-cosmos charges
+// for each recovery when the message executes.
+type ISMSignatureGasDecorator struct{}
+
+func NewISMSignatureGasDecorator() ISMSignatureGasDecorator {
+	return ISMSignatureGasDecorator{}
+}
+
+func (ISMSignatureGasDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
+	// A simulated tx has no gas limit yet; the estimate covers the recoveries
+	// hyperlane-cosmos charges for.
+	if simulate {
+		return next(ctx, tx, simulate)
+	}
+	sigs := ismSignatureCount(tx.GetMsgs())
+	if sigs == 0 {
+		return next(ctx, tx, simulate)
+	}
+	feeTx, ok := tx.(sdk.FeeTx)
+	if !ok {
+		return ctx, sdkerrors.ErrTxDecode.Wrap("tx must be a FeeTx")
+	}
+	// The tx size bounds sigs, so the product cannot overflow.
+	required := uint64(sigs) * ismtypes.GasPerSignatureRecovery
+	if gasLimit := feeTx.GetGas(); gasLimit < required {
+		return ctx, sdkerrors.ErrOutOfGas.Wrapf("gas limit %d is below the %d required for %d ISM signatures", gasLimit, required, sigs)
+	}
+	return next(ctx, tx, simulate)
+}
+
+// ismSignatureCount sums ProcessMessageSignatures over msgs and one level of
+// MsgExec, like the MaxISMSignatures count. NestedMsgDecorator rejects a nested
+// MsgExec, and a MsgProcessMessage in an ICA packet always exceeds
+// MaxISMSignatures.
+func ismSignatureCount(msgs []sdk.Msg) int {
+	count := 0
+	for _, msg := range msgs {
+		switch msg := msg.(type) {
+		case *hyperlanetypes.MsgProcessMessage:
+			count += ProcessMessageSignatures(msg.Metadata)
+		case *authz.MsgExec:
+			nested, err := msg.GetMessages()
+			if err != nil {
+				continue
+			}
+			for _, nestedMsg := range nested {
+				if process, ok := nestedMsg.(*hyperlanetypes.MsgProcessMessage); ok {
+					count += ProcessMessageSignatures(process.Metadata)
+				}
+			}
+		}
+	}
+	return count
 }
