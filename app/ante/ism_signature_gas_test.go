@@ -82,7 +82,6 @@ func TestISMSignatureGasDecorator(t *testing.T) {
 		{name: "authz skips nested exec", msgs: []sdk.Msg{execWith(execWith(process(5)), process(2))}, gasLimit: 2 * rate},
 		{name: "full block budget covered", msgs: []sdk.Msg{process(appconsts.MaxISMSignatures)}, gasLimit: fullBudget},
 		{name: "full block budget with a gas limit that only covers the tx bytes", msgs: []sdk.Msg{process(appconsts.MaxISMSignatures)}, gasLimit: 5_000_000, wantErr: true},
-		{name: "simulation has no gas limit", msgs: []sdk.Msg{process(appconsts.MaxISMSignatures)}, gasLimit: 0, simulate: true},
 	}
 
 	decorator := ante.NewISMSignatureGasDecorator()
@@ -110,6 +109,54 @@ func TestISMSignatureGasDecorator(t *testing.T) {
 			}
 			// hyperlane-cosmos charges for each recovery, so the decorator must not.
 			require.Zero(t, gotCtx.GasMeter().GasConsumed())
+		})
+	}
+}
+
+// A multisig ISM recovers only its threshold of the carried signatures, so a
+// simulation can use less gas than the decorator requires of the gas limit.
+func TestISMSignatureGasDecoratorSimulation(t *testing.T) {
+	const rate = uint64(ismtypes.GasPerSignatureRecovery)
+	const sigs = 20
+
+	tests := []struct {
+		name     string
+		msgs     []sdk.Msg
+		executed uint64
+		want     uint64
+	}{
+		{name: "execution uses less than required", msgs: []sdk.Msg{&hyperlanetypes.MsgProcessMessage{Metadata: ismMetadataHex(sigs)}}, executed: 2 * rate, want: sigs * rate},
+		{name: "execution uses more than required", msgs: []sdk.Msg{&hyperlanetypes.MsgProcessMessage{Metadata: ismMetadataHex(sigs)}}, executed: sigs*rate + 50_000, want: sigs*rate + 50_000},
+		{name: "no signatures", msgs: []sdk.Msg{&banktypes.MsgSend{}}, executed: 70_000, want: 70_000},
+	}
+
+	decorator := ante.NewISMSignatureGasDecorator()
+	cdc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			txBuilder := cdc.TxConfig.NewTxBuilder()
+			require.NoError(t, txBuilder.SetMsgs(tc.msgs...))
+			inner := storetypes.NewInfiniteGasMeter()
+			ctx := sdk.Context{}.WithGasMeter(inner)
+
+			// next stands in for the rest of the ante chain and the messages.
+			gotCtx, err := decorator.AnteHandle(ctx, txBuilder.GetTx(), true, func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) {
+				ctx.GasMeter().ConsumeGas(tc.executed, "execution")
+				return ctx, nil
+			})
+			require.NoError(t, err)
+
+			// baseapp reports the gas of the context the ante handler returns.
+			require.Equal(t, tc.want, gotCtx.GasMeter().GasConsumed())
+			// Only the reported gas is raised: nothing extra is consumed.
+			require.Equal(t, tc.executed, inner.GasConsumed())
+
+			// A gas limit set from the estimate passes the check.
+			txBuilder.SetGasLimit(gotCtx.GasMeter().GasConsumed())
+			_, err = decorator.AnteHandle(sdk.Context{}.WithGasMeter(storetypes.NewInfiniteGasMeter()), txBuilder.GetTx(), false, func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) {
+				return ctx, nil
+			})
+			require.NoError(t, err)
 		})
 	}
 }

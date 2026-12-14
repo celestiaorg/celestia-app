@@ -3,6 +3,7 @@ package ante
 import (
 	"strings"
 
+	storetypes "cosmossdk.io/store/types"
 	ismtypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/types"
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -52,25 +53,43 @@ func NewISMSignatureGasDecorator() ISMSignatureGasDecorator {
 }
 
 func (ISMSignatureGasDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
-	// A simulated tx has no gas limit yet; the estimate covers the recoveries
-	// hyperlane-cosmos charges for.
-	if simulate {
-		return next(ctx, tx, simulate)
-	}
 	sigs := ismSignatureCount(tx.GetMsgs())
 	if sigs == 0 {
 		return next(ctx, tx, simulate)
+	}
+	// The tx size bounds sigs, so the product cannot overflow.
+	required := uint64(sigs) * ismtypes.GasPerSignatureRecovery
+	if simulate {
+		// A simulated tx has no gas limit to check. A multisig ISM recovers only
+		// its threshold of the carried signatures, so the gas the simulation
+		// uses can be below required. Report at least required, so that a gas
+		// limit set from the estimate passes this check.
+		return next(ctx.WithGasMeter(gasFloorMeter{GasMeter: ctx.GasMeter(), floor: required}), tx, simulate)
 	}
 	feeTx, ok := tx.(sdk.FeeTx)
 	if !ok {
 		return ctx, sdkerrors.ErrTxDecode.Wrap("tx must be a FeeTx")
 	}
-	// The tx size bounds sigs, so the product cannot overflow.
-	required := uint64(sigs) * ismtypes.GasPerSignatureRecovery
 	if gasLimit := feeTx.GetGas(); gasLimit < required {
 		return ctx, sdkerrors.ErrOutOfGas.Wrapf("gas limit %d is below the %d required for %d ISM signatures", gasLimit, required, sigs)
 	}
 	return next(ctx, tx, simulate)
+}
+
+// gasFloorMeter reports at least floor gas consumed. It only raises what a
+// simulation reports: consuming, refunding and the limit are those of the
+// wrapped meter.
+type gasFloorMeter struct {
+	storetypes.GasMeter
+	floor storetypes.Gas
+}
+
+func (m gasFloorMeter) GasConsumed() storetypes.Gas {
+	return max(m.GasMeter.GasConsumed(), m.floor)
+}
+
+func (m gasFloorMeter) GasConsumedToLimit() storetypes.Gas {
+	return max(m.GasMeter.GasConsumedToLimit(), m.floor)
 }
 
 // ismSignatureCount sums ProcessMessageSignatures over msgs and one level of
