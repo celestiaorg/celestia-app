@@ -159,15 +159,6 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 			logger.Debug("dropping tx that fails message validation", "tx", lazyTxHash(tx), "err", err)
 			continue
 		}
-		var timeoutPasses timeoutCheck
-		if fsb.timeoutCheck != nil {
-			timeoutPasses = fsb.timeoutCheck(ctx)
-		}
-		escrows, err := changedEscrows(sdkTx, timeoutPasses)
-		if err != nil {
-			logger.Debug("dropping tx with an invalid escrow", "tx", lazyTxHash(tx), "err", err)
-			continue
-		}
 
 		// Set the tx size on the context before calling the AnteHandler
 		ctx = ctx.WithTxBytes(tx)
@@ -218,6 +209,17 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 				"msgs", msgTypes(sdkTx),
 			)
 			telemetry.IncrCounter(1, "prepare_proposal", "invalid_std_txs")
+			continue
+		}
+		// Check timeouts only after the cheap limits and the ante handler, so
+		// a tx that is dropped anyway costs no promise signature checks.
+		var timeoutPasses timeoutCheck
+		if fsb.timeoutCheck != nil {
+			timeoutPasses = fsb.timeoutCheck(txCtx)
+		}
+		escrows, err := changedEscrows(sdkTx, timeoutPasses)
+		if err != nil {
+			logger.Debug("dropping tx with an invalid escrow", "tx", lazyTxHash(tx), "err", err)
 			continue
 		}
 		// Fits ran on the same builder state, so this append succeeds.

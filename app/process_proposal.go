@@ -236,17 +236,6 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 				return reject(), nil
 			}
 
-			// A block must not settle from an escrow it also changes.
-			conflict, err := escrows.admit(sdkTx, app.timeoutCheck(ctx))
-			if err != nil {
-				logInvalidPropBlockError(app.Logger(), blockHeader, fmt.Sprintf("tx %d has an invalid escrow", idx), err)
-				return reject(), nil
-			}
-			if conflict {
-				logInvalidPropBlock(app.Logger(), blockHeader, fmt.Sprintf("tx %d settles from or changes an escrow the block also changes or settles from", idx))
-				return reject(), nil
-			}
-
 			isPFF := fibretypes.PayForFibreMsg(sdkTx) != nil
 			if isPFF {
 				pffMessageCount++
@@ -273,6 +262,19 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 			ctx, err = handler(ctx, sdkTx, false)
 			if err != nil {
 				logInvalidPropBlockError(app.Logger(), blockHeader, "failure to increment sequence", err)
+				return reject(), nil
+			}
+
+			// A block must not settle from an escrow it also changes. This
+			// runs after the cheap limits and the ante handler, so a block
+			// rejected for those costs no promise signature checks.
+			conflict, err := escrows.admit(sdkTx, app.timeoutCheck(ctx))
+			if err != nil {
+				logInvalidPropBlockError(app.Logger(), blockHeader, fmt.Sprintf("tx %d has an invalid escrow", idx), err)
+				return reject(), nil
+			}
+			if conflict {
+				logInvalidPropBlock(app.Logger(), blockHeader, fmt.Sprintf("tx %d settles from or changes an escrow the block also changes or settles from", idx))
 				return reject(), nil
 			}
 
