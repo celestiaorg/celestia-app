@@ -7,12 +7,13 @@
 - 2026-12-07: Resolve open questions: one flag, AI-agent audit before merge, Fibre keys out of scope
 - 2026-12-07: Use the threshold rule for multisigs at the cutoff; note that `MsgChangePubKey` recovery needs a cutoff exception
 - 2026-12-08: Make the `MsgChangePubKey` backport a precondition for any cutoff
+- 2026-12-11: Update after celestiaorg/cosmos-sdk#317 merged: the keys wrap celestia-core, multisig simulation keeps the secp256k1 placeholder, and the gate must ship before the cosmos-sdk pin includes #317
 
 ## Status
 
 Proposed
 
-The cosmos-sdk part is an open draft pull request ([celestiaorg/cosmos-sdk#317](https://github.com/celestiaorg/cosmos-sdk/pull/317)). Nothing in celestia-app is implemented.
+The cosmos-sdk part is merged to the fork's `main` ([celestiaorg/cosmos-sdk#317](https://github.com/celestiaorg/cosmos-sdk/pull/317)), after the `release/v0.53.x-celestia` branch was cut. Nothing in celestia-app is implemented.
 
 ## Summary
 
@@ -41,14 +42,14 @@ Accounts that never sent a transaction expose only the 20-byte address hash, so 
 
 ### Upstream support
 
-Cosmos SDK v0.55 adds ML-DSA-65 keys (`cosmos.crypto.mldsa65.PubKey` and `PrivKey`) and the `sig_verify_cost_mldsa65` auth param. celestiaorg/cosmos-sdk#317 backports that support to the fork, with the same proto type URLs and amino names, so wallets built for upstream also work on Celestia. In the fork:
+Cosmos SDK v0.55 adds ML-DSA-65 keys (`cosmos.crypto.mldsa65.PubKey` and `PrivKey`) and the `sig_verify_cost_mldsa65` auth param. The fork has the same support, with the same proto type URLs and amino names, so wallets built for upstream also work on Celestia. In the fork:
 
-- the keys use `github.com/cloudflare/circl` directly, because celestia-core has no ML-DSA package;
+- the key type comes from celestiaorg/cosmos-sdk#321 (ML-DSA-65 consensus keys) and wraps celestia-core's `crypto/mldsa65` package, which uses `github.com/cloudflare/circl`; celestiaorg/cosmos-sdk#317 adds the account support on top of it;
 - ML-DSA-65 keys can be multisig members, so the hybrid account needs no new code;
 - x/auth has the new param (default 750 gas) and a migration (x/auth consensus version 5 to 6);
-- SDK simulation sizes the placeholder signature by key type, so gas estimation does not undercount ML-DSA-65 signatures.
+- SDK simulation uses a 3,309-byte placeholder signature for a single ML-DSA-65 key, so gas estimation does not undercount it. A multisig keeps the 64-byte placeholder: the decorator already multiplies a multisig's placeholder, which holds every member's public key, by `TxSigLimit`, and that covers ML-DSA-65 member signatures ([celestiaorg/cosmos-sdk#333](https://github.com/celestiaorg/cosmos-sdk/pull/333)).
 
-Merging that SDK change into celestia-app without more work would enable ML-DSA-65 accounts at once, in the upgrade that ships it. This ADR describes the gate that prevents that.
+Merging that SDK change into celestia-app without more work would enable ML-DSA-65 accounts at once, in the upgrade that ships it. Today the only thing that rejects an ML-DSA-65 user key is the SDK's `DefaultSigVerificationGasConsumer`, which before #317 returns an error for an unknown key type. #317 makes it charge 750 gas instead. So the gate in this ADR must be in celestia-app before, or in the same pull request as, the cosmos-sdk pin that includes #317.
 
 ## Decision
 
@@ -90,7 +91,7 @@ Limits that matter:
 
 - `appconsts.MaxTxSize` (8 MiB) and the square size are not affected in practice. A transaction with the maximum `TxSigLimit` of 7 ML-DSA-65 signers is about 37 KB.
 - `TxSigLimit` (7) counts an ML-DSA-65 key as one signature, the same as any other key. The hybrid account uses 2.
-- Gas estimation: celestia-app has its own `ConsumeGasForTxSizeDecorator` (`app/ante/tx_size_gas.go`). In simulate mode it charges for a 64-byte secp256k1 signature, so it undercounts an ML-DSA-65 signer by about 32,000 gas. It must size the placeholder signature by key type, the same as the SDK change does (part of [cosmos/cosmos-sdk#26984](https://github.com/cosmos/cosmos-sdk/pull/26984)). The gas estimation service ([ADR 023](./adr-023-gas-used-and-gas-price-estimation.md)) and `pkg/user` then return correct estimates.
+- Gas estimation: celestia-app has its own `ConsumeGasForTxSizeDecorator` (`app/ante/tx_size_gas.go`). In simulate mode it charges for a 64-byte secp256k1 signature, so it undercounts an ML-DSA-65 signer by about 32,000 gas. It must use the ML-DSA-65 placeholder for a single ML-DSA-65 key only, the same as the SDK does (part of [cosmos/cosmos-sdk#26984](https://github.com/cosmos/cosmos-sdk/pull/26984)). A hybrid multisig keeps the 64-byte placeholder and the `TxSigLimit` factor; a larger placeholder would charge it about 11 times the size gas its signatures need, and Celestia does not refund unused gas. The gas estimation service ([ADR 023](./adr-023-gas-used-and-gas-price-estimation.md)) and `pkg/user` then return correct estimates.
 
 ### Activation gate
 
@@ -131,7 +132,7 @@ Funds can be sent to the address of an ML-DSA-65 key while the gate is off, beca
 - `PubKeySizeDecorator`: accept an ML-DSA-65 key only if it is exactly 1,952 bytes, and accept ML-DSA-65 as a multisig member. `mldsa65.PubKey.Address()` panics on a key of the wrong length, the same as the ed25519 key, so this check must stay before `SetPubKeyDecorator` (INV-5).
 - `app/ante/tx_size_gas.go`: the simulation fix above. It affects only simulate mode.
 - Upgrade handler: run the x/auth migration (sets `sig_verify_cost_mldsa65 = 750`) and add the `x/pqaccount` store.
-- Bump the cosmos-sdk dependency to a release that contains celestiaorg/cosmos-sdk#317.
+- Bump the cosmos-sdk dependency to a commit or release that contains celestiaorg/cosmos-sdk#317 (and #333). celestia-app#8917 pins the fork's `main` at a commit before #317; the pin must not move past #317 until the gate decorator is in place.
 
 #### Version gating
 
@@ -207,7 +208,7 @@ Recommended policy: set the cutoff only after `MsgChangePubKey` is backported an
 ### Neutral
 
 - No change for existing accounts. ECDSA stays accepted in v13.
-- The SDK change is consensus-breaking and needs a new cosmos-sdk release line (see celestiaorg/cosmos-sdk#317).
+- The SDK change is consensus-breaking. It is on the fork's `main`, which became a new release line when `release/v0.53.x-celestia` was cut.
 
 ## Open Questions
 
@@ -218,7 +219,9 @@ Out of scope: keys inside Fibre messages, such as `PaymentPromise.SignerPublicKe
 ## References
 
 - [FIPS 204: Module-Lattice-Based Digital Signature Standard](https://csrc.nist.gov/pubs/fips/204/final)
-- [celestiaorg/cosmos-sdk#317](https://github.com/celestiaorg/cosmos-sdk/pull/317): ML-DSA-65 keys and hybrid accounts backport
+- [celestiaorg/cosmos-sdk#317](https://github.com/celestiaorg/cosmos-sdk/pull/317): ML-DSA-65 account support (merged)
+- [celestiaorg/cosmos-sdk#321](https://github.com/celestiaorg/cosmos-sdk/pull/321): ML-DSA-65 key type (merged)
+- [celestiaorg/cosmos-sdk#333](https://github.com/celestiaorg/cosmos-sdk/pull/333): multisig simulation placeholder
 - [cosmos/cosmos-sdk#26872](https://github.com/cosmos/cosmos-sdk/pull/26872): PQHD
 - [cosmos/cosmos-sdk#26865](https://github.com/cosmos/cosmos-sdk/pull/26865): `MsgChangePubKey`
 - [cosmos/cosmos-sdk#26984](https://github.com/cosmos/cosmos-sdk/pull/26984): gas estimation for large signatures
