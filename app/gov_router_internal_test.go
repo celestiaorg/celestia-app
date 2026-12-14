@@ -78,7 +78,7 @@ func TestCortoGovernancePolicy(t *testing.T) {
 						called := false
 						handler := govMsgHandler(func(sdk.Context, sdk.Msg) (*sdk.Result, error) { called = true; return &sdk.Result{}, nil }, noFloor)
 						_, err = handler(ctx.WithValue(govEndBlockKey{}, true), wrapped)
-						reject := active && !corto
+						reject := corto != active
 						require.Equal(t, reject, err != nil)
 						require.Equal(t, !reject, called)
 						if reject {

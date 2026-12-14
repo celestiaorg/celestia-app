@@ -112,6 +112,10 @@ jobs:
         if: steps.changes.outputs.docker == 'true'
         with:
           dockerfile: docker/txsim/Dockerfile
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        if: steps.changes.outputs.docker == 'true'
+        with:
+          dockerfile: docker/tmkms/Dockerfile
 
   go-mod-tidy-check:
     name: go-mod-tidy-check
