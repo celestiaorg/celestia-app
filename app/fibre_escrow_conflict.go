@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 
+	storetypes "cosmossdk.io/store/types"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -17,11 +18,29 @@ func addEscrows(set escrowSet, escrows []string) {
 	}
 }
 
+// timeoutCheck reports whether a timeout message passes its handler's checks.
+type timeoutCheck func(*fibretypes.MsgPaymentPromiseTimeout) bool
+
+// timeoutCheck returns a timeoutCheck that runs the timeout handler's checks
+// against ctx. The checks only read state, and their gas is not charged.
+func (app *App) timeoutCheck(ctx sdk.Context) timeoutCheck {
+	ctx = ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
+	return func(msg *fibretypes.MsgPaymentPromiseTimeout) bool {
+		_, err := app.FibreKeeper.ValidatePaymentPromiseTimeout(ctx, &msg.PaymentPromise)
+		return err == nil
+	}
+}
+
 // changedEscrows returns the escrows that tx's escrow messages change. A block
 // must not change an escrow that one of its pay-for-fibre txs settles from:
 // FinalizeBlock runs every message after every ante handler, so the proposal
 // cannot know what such a change leaves for settlement.
-func changedEscrows(tx sdk.Tx) ([]string, error) {
+//
+// A timeout counts only if timeoutPasses accepts it. Anyone can send a timeout
+// for any escrow, so a failing one must not hold back that escrow's
+// settlements. A timeout that fails before the block's messages run can pass
+// in FinalizeBlock only after a deposit to the same escrow, which counts.
+func changedEscrows(tx sdk.Tx, timeoutPasses timeoutCheck) ([]string, error) {
 	var escrows []string
 	for _, msg := range tx.GetMsgs() {
 		var (
@@ -34,6 +53,9 @@ func changedEscrows(tx sdk.Tx) ([]string, error) {
 		case *fibretypes.MsgRequestWithdrawal:
 			escrow, err = bech32Escrow(m.Signer)
 		case *fibretypes.MsgPaymentPromiseTimeout:
+			if timeoutPasses != nil && !timeoutPasses(m) {
+				continue
+			}
 			escrow, err = promiseEscrow(&m.PaymentPromise)
 		default:
 			continue
@@ -74,18 +96,21 @@ func newBlockEscrows() *blockEscrows {
 	return &blockEscrows{settled: escrowSet{}, changed: escrowSet{}}
 }
 
-// conflicts reports whether tx settles from an escrow the block changes, or
-// changes an escrow the block settles from.
-func (b *blockEscrows) conflicts(tx sdk.Tx) (bool, error) {
+// admit reports whether tx settles from an escrow the block changes, or changes
+// an escrow the block settles from. If not, it records the escrows of tx.
+func (b *blockEscrows) admit(tx sdk.Tx, timeoutPasses timeoutCheck) (conflict bool, err error) {
 	if pff := fibretypes.PayForFibreMsg(tx); pff != nil {
 		escrow, err := promiseEscrow(&pff.PaymentPromise)
 		if err != nil {
 			return false, err
 		}
-		_, ok := b.changed[escrow]
-		return ok, nil
+		if _, ok := b.changed[escrow]; ok {
+			return true, nil
+		}
+		b.settled[escrow] = struct{}{}
+		return false, nil
 	}
-	escrows, err := changedEscrows(tx)
+	escrows, err := changedEscrows(tx, timeoutPasses)
 	if err != nil {
 		return false, err
 	}
@@ -94,18 +119,6 @@ func (b *blockEscrows) conflicts(tx sdk.Tx) (bool, error) {
 			return true, nil
 		}
 	}
-	return false, nil
-}
-
-// add records the escrows tx settles from or changes. Call it only after
-// conflicts returned false without an error.
-func (b *blockEscrows) add(tx sdk.Tx) {
-	if pff := fibretypes.PayForFibreMsg(tx); pff != nil {
-		if escrow, err := promiseEscrow(&pff.PaymentPromise); err == nil {
-			b.settled[escrow] = struct{}{}
-		}
-		return
-	}
-	escrows, _ := changedEscrows(tx)
 	addEscrows(b.changed, escrows)
+	return false, nil
 }

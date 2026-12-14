@@ -112,6 +112,23 @@ func TestProcessProposalRejectsEscrowChangeAndPayForFibreOnSameEscrow(t *testing
 			want: abci.ResponseProcessProposal_REJECT,
 		},
 		{
+			name: "timeout with a forged promise signature",
+			change: func(fx escrowConflictFixture, t *testing.T) []byte {
+				promise := fx.signedPromise(t, fx.signers(0), "alice", 2*time.Hour)
+				promise.Signature[0] ^= 0xff
+				return fx.tx(t, 1, &fibretypes.MsgPaymentPromiseTimeout{Signer: fx.addrs["bob"].String(), PaymentPromise: promise})
+			},
+			want: abci.ResponseProcessProposal_ACCEPT,
+		},
+		{
+			name: "timeout of a promise that has not timed out",
+			change: func(fx escrowConflictFixture, t *testing.T) []byte {
+				promise := fx.signedPromise(t, fx.signers(0), "alice", time.Minute)
+				return fx.tx(t, 1, &fibretypes.MsgPaymentPromiseTimeout{Signer: fx.addrs["bob"].String(), PaymentPromise: promise})
+			},
+			want: abci.ResponseProcessProposal_ACCEPT,
+		},
+		{
 			name: "deposit to another escrow",
 			change: func(fx escrowConflictFixture, t *testing.T) []byte {
 				return fx.tx(t, 2, &fibretypes.MsgDepositToEscrow{Signer: fx.addrs["carol"].String(), Amount: coin})
@@ -151,6 +168,26 @@ func TestPrepareProposalSkipsPayForFibreOnChangedEscrow(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, [][]byte{deposit}, resp.Txs)
+}
+
+// TestPrepareProposalKeepsPayForFibreBehindFailingTimeout checks that a timeout
+// that cannot succeed does not keep pay-for-fibre txs from its escrow out of the
+// block. Anyone can send such a timeout for any escrow.
+func TestPrepareProposalKeepsPayForFibreBehindFailingTimeout(t *testing.T) {
+	fx := newEscrowConflictFixture(t)
+	promise := fx.signedPromise(t, fx.signers(0), "alice", 2*time.Hour)
+	promise.Signature[0] ^= 0xff
+	timeout := fx.tx(t, 1, &fibretypes.MsgPaymentPromiseTimeout{Signer: fx.addrs["bob"].String(), PaymentPromise: promise})
+	pff := newSignedPayForFibreTxAt(t, fx.signers(0), "alice", true, fx.blockTime.Add(-time.Second),
+		user.SetGasLimit(1_000_000), user.SetFee(4_000))
+
+	resp, err := fx.testApp.PrepareProposal(&abci.RequestPrepareProposal{
+		Txs:    [][]byte{timeout, pff},
+		Height: fx.testApp.LastBlockHeight() + 1,
+		Time:   fx.blockTime,
+	})
+	require.NoError(t, err)
+	require.Equal(t, [][]byte{timeout, pff}, resp.Txs)
 }
 
 // TestPrepareProposalKeepsOnlyGasLimitsProcessProposalAccepts checks that the

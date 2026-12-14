@@ -237,7 +237,7 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 			}
 
 			// A block must not settle from an escrow it also changes.
-			conflict, err := escrows.conflicts(sdkTx)
+			conflict, err := escrows.admit(sdkTx, app.timeoutCheck(ctx))
 			if err != nil {
 				logInvalidPropBlockError(app.Logger(), blockHeader, fmt.Sprintf("tx %d has an invalid escrow", idx), err)
 				return reject(), nil
@@ -246,7 +246,6 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 				logInvalidPropBlock(app.Logger(), blockHeader, fmt.Sprintf("tx %d settles from or changes an escrow the block also changes or settles from", idx))
 				return reject(), nil
 			}
-			escrows.add(sdkTx)
 
 			isPFF := fibretypes.PayForFibreMsg(sdkTx) != nil
 			if isPFF {

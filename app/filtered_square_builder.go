@@ -38,6 +38,10 @@ type FilteredSquareBuilder struct {
 	preverifyPFF func(sdk.Context, []*fibretypes.DecodedPayForFibre)
 	// changedEscrows holds the escrows the kept txs of the last Fill change.
 	changedEscrows escrowSet
+	// timeoutCheck, when set, reports whether a timeout message passes its
+	// handler's checks against ctx. Without it every timeout counts as
+	// changing its escrow.
+	timeoutCheck func(sdk.Context) timeoutCheck
 }
 
 func NewFilteredSquareBuilder(
@@ -155,7 +159,11 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 			logger.Debug("dropping tx that fails message validation", "tx", lazyTxHash(tx), "err", err)
 			continue
 		}
-		escrows, err := changedEscrows(sdkTx)
+		var timeoutPasses timeoutCheck
+		if fsb.timeoutCheck != nil {
+			timeoutPasses = fsb.timeoutCheck(ctx)
+		}
+		escrows, err := changedEscrows(sdkTx, timeoutPasses)
 		if err != nil {
 			logger.Debug("dropping tx with an invalid escrow", "tx", lazyTxHash(tx), "err", err)
 			continue

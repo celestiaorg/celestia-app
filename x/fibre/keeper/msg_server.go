@@ -220,24 +220,24 @@ func (k Keeper) ValidatePayForFibreSignatures(ctx sdk.Context, msg *types.MsgPay
 	return nil
 }
 
-// PaymentPromiseTimeout processes a payment promise after the timeout period
-func (ms msgServer) PaymentPromiseTimeout(goCtx context.Context, msg *types.MsgPaymentPromiseTimeout) (*types.MsgPaymentPromiseTimeoutResponse, error) {
-	ctx := sdk.UnwrapSDKContext(goCtx)
-
+// ValidatePaymentPromiseTimeout runs every check PaymentPromiseTimeout makes
+// before it changes state, and returns the converted promise. It only reads
+// state.
+func (k Keeper) ValidatePaymentPromiseTimeout(ctx sdk.Context, promise *types.PaymentPromise) (*fibre.PaymentPromise, error) {
 	// Convert payment promise to internal format
-	pp := fibre.PaymentPromise{}
-	if err := pp.FromProto(&msg.PaymentPromise); err != nil {
+	pp := &fibre.PaymentPromise{}
+	if err := pp.FromProto(promise); err != nil {
 		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "failed to convert payment promise: %s", err)
 	}
 
 	// Perform stateless validation (signature verification, format checks, etc.)
-	if err := ms.ValidatePromiseStateless(&pp); err != nil {
+	if err := k.ValidatePromiseStateless(pp); err != nil {
 		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "payment promise validation failed: %s", err)
 	}
 
 	// Perform stateful verification (escrow account, balance, not already processed)
 	// Use ValidatePaymentPromiseStatefulForTimeout which allows expired promises
-	expirationTime, err := ms.ValidatePaymentPromiseStatefulForTimeout(ctx, &msg.PaymentPromise)
+	expirationTime, err := k.ValidatePaymentPromiseStatefulForTimeout(ctx, promise)
 	if err != nil {
 		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "payment promise stateful verification failed: %s", err)
 	}
@@ -246,6 +246,17 @@ func (ms msgServer) PaymentPromiseTimeout(goCtx context.Context, msg *types.MsgP
 	currentTime := ctx.BlockTime()
 	if currentTime.Before(expirationTime) {
 		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "payment promise has not yet timed out. Timeout at: %s, current time: %s", expirationTime, currentTime)
+	}
+	return pp, nil
+}
+
+// PaymentPromiseTimeout processes a payment promise after the timeout period
+func (ms msgServer) PaymentPromiseTimeout(goCtx context.Context, msg *types.MsgPaymentPromiseTimeout) (*types.MsgPaymentPromiseTimeoutResponse, error) {
+	ctx := sdk.UnwrapSDKContext(goCtx)
+
+	pp, err := ms.ValidatePaymentPromiseTimeout(ctx, &msg.PaymentPromise)
+	if err != nil {
+		return nil, err
 	}
 
 	// Calculate payment amount based on blob size and gas per byte (same as PayForFibre)
