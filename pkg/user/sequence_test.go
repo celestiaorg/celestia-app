@@ -2,6 +2,7 @@ package user_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/test/util/testfactory"
 	"github.com/celestiaorg/celestia-app/v13/test/util/testnode"
 	abci "github.com/cometbft/cometbft/abci/types"
+	"github.com/cometbft/cometbft/mempool/cat"
 	"github.com/cometbft/cometbft/rpc/core"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
@@ -33,7 +35,8 @@ type scriptedNode struct {
 	decoder sdk.TxDecoder
 	seqs    []uint64
 	txs     [][]byte
-	// answer returns the response for the n-th broadcast, signed at seq.
+	// answer returns the response for the n-th broadcast, signed at seq, or
+	// nil for the error of a node that still holds the tx in its mempool.
 	answer func(n int, seq uint64) *sdk.TxResponse
 }
 
@@ -50,7 +53,11 @@ func (s *scriptedNode) broadcast(_ context.Context, req *sdktx.BroadcastTxReques
 	defer s.mu.Unlock()
 	s.seqs = append(s.seqs, sigs[0].Sequence)
 	s.txs = append(s.txs, req.TxBytes)
-	return &sdktx.BroadcastTxResponse{TxResponse: s.answer(len(s.txs)-1, sigs[0].Sequence)}, nil
+	resp := s.answer(len(s.txs)-1, sigs[0].Sequence)
+	if resp == nil {
+		return nil, status.Error(codes.Unknown, cat.ErrTxInMempool.Error())
+	}
+	return &sdktx.BroadcastTxResponse{TxResponse: resp}, nil
 }
 
 // distinctAt returns the number of different txs received at sequence seq.
@@ -82,9 +89,9 @@ func timedOut() *sdk.TxResponse {
 	return &sdk.TxResponse{Code: sdkerrors.ErrTxTimeoutHeight.ABCICode(), Codespace: sdkerrors.RootCodespace, RawLog: "tx timeout height"}
 }
 
-func setupScriptedNode(t *testing.T, statuses map[string][]*tx.TxStatusResponse, answer func(n int, seq uint64) *sdk.TxResponse) (*scriptedNode, *user.TxClient, []sdk.Msg) {
+func setupScriptedNode(t *testing.T, statuses map[string][]*tx.TxStatusResponse, answer func(n int, seq uint64) *sdk.TxResponse, opts ...user.Option) (*scriptedNode, *user.TxClient, []sdk.Msg) {
 	node := &scriptedNode{decoder: encoding.MakeConfig(app.ModuleEncodingRegisters...).TxConfig.TxDecoder(), answer: answer}
-	txClient, conns := setupTxClientWithMockServers(t, []BroadcastHandler{node.broadcast}, statuses, user.WithPollTime(10*time.Millisecond))
+	txClient, conns := setupTxClientWithMockServers(t, []BroadcastHandler{node.broadcast}, statuses, append(opts, user.WithPollTime(10*time.Millisecond))...)
 	t.Cleanup(func() { _ = conns[0].Close() })
 	msg := bank.NewMsgSend(txClient.DefaultAddress(), testnode.RandomAddress().(sdk.AccAddress), sdk.NewCoins(sdk.NewInt64Coin(appconsts.BondDenom, 10)))
 	return node, txClient, []sdk.Msg{msg}
@@ -182,6 +189,27 @@ func TestConfirmTxRejectedButStillValid(t *testing.T) {
 	require.Equal(t, node.txs[0], node.txs[3])
 }
 
+// A sequence log that cannot be parsed does not widen the set of txs sent
+// again. A tx whose sequence was used leaves the local sequence at the one
+// the node expects.
+func TestConfirmTxSequenceUsed(t *testing.T) {
+	statuses := map[string][]*tx.TxStatusResponse{"TX1": {{Status: core.TxStatusRejected, ExecutionCode: sdkerrors.ErrWrongSequence.ABCICode(), Error: "no sequence"}}}
+	node, txClient, msgs := setupScriptedNode(t, statuses, func(n int, seq uint64) *sdk.TxResponse {
+		if n < 2 {
+			return accepted(seq)
+		}
+		return mismatch(5, seq)
+	})
+	_, err := txClient.BroadcastTx(context.Background(), msgs, fixedFee...)
+	require.NoError(t, err)
+	resp, err := txClient.BroadcastTx(context.Background(), msgs, fixedFee...)
+	require.NoError(t, err)
+	_, err = txClient.ConfirmTx(context.Background(), resp.TxHash)
+	require.ErrorContains(t, err, "rejected by the node")
+	require.Equal(t, []uint64{0, 1, 1}, node.seqs)
+	require.Equal(t, uint64(5), txClient.Account(txClient.DefaultAccountName()).Sequence())
+}
+
 func TestBroadcastSequenceMismatchRetriesAreBounded(t *testing.T) {
 	t.Run("node always reports a mismatch", func(t *testing.T) {
 		node, txClient, msgs := setupScriptedNode(t, nil, func(_ int, seq uint64) *sdk.TxResponse {
@@ -196,22 +224,28 @@ func TestBroadcastSequenceMismatchRetriesAreBounded(t *testing.T) {
 		require.LessOrEqual(t, len(node.txs), 2)
 	})
 
-	t.Run("tracked tx is sent again instead of signing at its sequence", func(t *testing.T) {
-		node, txClient, msgs := setupScriptedNode(t, nil, func(n int, seq uint64) *sdk.TxResponse {
-			if n == 1 {
-				return mismatch(0, seq) // the node lost the first tx
-			}
-			return accepted(seq)
+	// The node lost the first tx, or reports a mismatch while it still holds it.
+	for name, held := range map[string]bool{"tracked tx is sent again instead of signing at its sequence": false, "tracked tx is still in the mempool": true} {
+		t.Run(name, func(t *testing.T) {
+			node, txClient, msgs := setupScriptedNode(t, nil, func(n int, seq uint64) *sdk.TxResponse {
+				switch {
+				case n == 1:
+					return mismatch(0, seq)
+				case n == 2 && held:
+					return nil
+				}
+				return accepted(seq)
+			})
+			_, err := txClient.BroadcastTx(context.Background(), msgs, fixedFee...)
+			require.NoError(t, err)
+			_, err = txClient.BroadcastTx(context.Background(), msgs, fixedFee...)
+			require.NoError(t, err)
+			require.Equal(t, []uint64{0, 1, 0, 1}, node.seqs)
+			require.Equal(t, node.txs[0], node.txs[2])
+			require.Equal(t, node.txs[1], node.txs[3])
+			require.Equal(t, uint64(2), txClient.Account(txClient.DefaultAccountName()).Sequence())
 		})
-		_, err := txClient.BroadcastTx(context.Background(), msgs, fixedFee...)
-		require.NoError(t, err)
-		_, err = txClient.BroadcastTx(context.Background(), msgs, fixedFee...)
-		require.NoError(t, err)
-		require.Equal(t, []uint64{0, 1, 0, 1}, node.seqs)
-		require.Equal(t, node.txs[0], node.txs[2])
-		require.Equal(t, node.txs[1], node.txs[3])
-		require.Equal(t, uint64(2), txClient.Account(txClient.DefaultAccountName()).Sequence())
-	})
+	}
 
 	t.Run("sequence of a tracked tx is reused once the tx is past its timeout height", func(t *testing.T) {
 		node, txClient, msgs := setupScriptedNode(t, nil, func(n int, seq uint64) *sdk.TxResponse {
@@ -242,8 +276,33 @@ func TestEstimateGasSequenceMismatchRetriesAreBounded(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_, _, err := txClient.EstimateGasPriceAndUsage(ctx, []sdk.Msg{msg}, 1)
-	require.ErrorContains(t, err, "account sequence mismatch")
+	require.ErrorIs(t, err, user.ErrSequenceMismatch)
 	require.LessOrEqual(t, estimator.calls.Load(), int32(2))
+	_, err = txClient.BroadcastTx(ctx, []sdk.Msg{msg})
+	require.ErrorIs(t, err, user.ErrSequenceMismatch)
+}
+
+// EstimateGasPriceAndUsage is safe to call while other calls sign and confirm.
+func TestEstimateGasConcurrentWithBroadcast(t *testing.T) {
+	estimator := setupEstimatorServiceWithErr(t, status.Error(codes.Unknown, sequenceLog(0, 1)))
+	statuses := map[string][]*tx.TxStatusResponse{"TX0": {{Status: core.TxStatusCommitted, Height: 10}}}
+	_, txClient, msgs := setupScriptedNode(t, statuses, func(int, uint64) *sdk.TxResponse { return accepted(0) }, user.WithEstimatorService(estimator.conn))
+	ctx, done := context.Background(), make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 20 {
+			if _, _, err := txClient.EstimateGasPriceAndUsage(ctx, msgs, 1); !errors.Is(err, user.ErrSequenceMismatch) {
+				t.Errorf("unexpected error: %v", err)
+			}
+		}
+	}()
+	for range 20 {
+		resp, err := txClient.BroadcastTx(ctx, msgs, fixedFee...)
+		require.NoError(t, err)
+		_, err = txClient.ConfirmTx(ctx, resp.TxHash)
+		require.NoError(t, err)
+	}
+	<-done
 }
 
 // On a real node, tx A misses its timeout height, so tx B behind it leaves the
@@ -310,8 +369,15 @@ func TestSequenceGapTxExecutesOnce(t *testing.T) {
 	require.Equal(t, respB.TxHash, resp.TxHash)
 	require.EqualValues(t, sendAmount, received())
 
-	// The first client continues at the next sequence.
-	_, err = txClient.SubmitTx(ctx, filler, fixedFee...)
+	// The first client continues at the next sequence. The node answers a tx
+	// that is still in its mempool with the error the client expects.
+	require.NoError(t, cctx.WaitForNextBlock())
+	respC, err := txClient.BroadcastTx(ctx, filler, fixedFee...)
+	require.NoError(t, err)
+	_, _, txBytes, _ := txClient.GetTxFromTxTracker(respC.TxHash)
+	_, err = sdktx.NewServiceClient(cctx.GRPCClient).BroadcastTx(ctx, &sdktx.BroadcastTxRequest{TxBytes: txBytes, Mode: sdktx.BroadcastMode_BROADCAST_MODE_SYNC})
+	require.ErrorContains(t, err, cat.ErrTxInMempool.Error())
+	_, err = txClient.ConfirmTx(ctx, respC.TxHash)
 	require.NoError(t, err)
 	require.EqualValues(t, sendAmount, received())
 }

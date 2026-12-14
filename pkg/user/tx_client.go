@@ -24,6 +24,7 @@ import (
 	"github.com/celestiaorg/go-square/v4/share"
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
 	abci "github.com/cometbft/cometbft/abci/types"
+	"github.com/cometbft/cometbft/mempool/cat"
 	"github.com/cometbft/cometbft/rpc/core"
 	"github.com/cosmos/cosmos-sdk/client"
 	tmservice "github.com/cosmos/cosmos-sdk/client/grpc/cmtservice"
@@ -65,8 +66,7 @@ var (
 	// later. Do not sign its messages again while this is the answer.
 	ErrTxNotFinal = errors.New("transaction is not final and may still execute")
 	// ErrSequenceMismatch matches a broadcast or gas estimation that failed
-	// because the node expects another account sequence, when the client did
-	// not move to that sequence.
+	// because the node expects an account sequence the client did not move to.
 	ErrSequenceMismatch = errors.New("account sequence mismatch")
 )
 
@@ -123,6 +123,14 @@ func (e *BroadcastTxError) provesDead(sequence uint64) bool {
 	}
 	expected, err := apperrors.ParseExpectedSequence(e.ErrorLog)
 	return apperrors.IsNonceMismatchCode(e.Code) && err == nil && expected > sequence
+}
+
+// asSequenceMismatch makes a gas estimation sequence mismatch match ErrSequenceMismatch.
+func asSequenceMismatch(err error) error {
+	if strings.Contains(err.Error(), sdkerrors.ErrWrongSequence.Error()) {
+		return fmt.Errorf("%w: %w", ErrSequenceMismatch, err)
+	}
+	return err
 }
 
 // ExecutionError is an error that occurs when a transaction gets executed.
@@ -472,7 +480,7 @@ func (client *TxClient) BroadcastPayForBlobWithAccount(ctx context.Context, acco
 	if err != nil {
 		return nil, err
 	}
-	gasPrice, gasLimit, err := client.EstimateGasPriceAndUsage(ctx, []sdktypes.Msg{msg}, gasestimation.TxPriority_TX_PRIORITY_MEDIUM, opts...)
+	gasPrice, gasLimit, err := client.estimateGasPriceAndUsage(ctx, []sdktypes.Msg{msg}, gasestimation.TxPriority_TX_PRIORITY_MEDIUM, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -556,7 +564,7 @@ func (client *TxClient) BroadcastTx(ctx context.Context, msgs []sdktypes.Msg, op
 			// Retry gas estimation with the corrected sequence.
 			gasLimit, err = client.estimateGas(ctx, txBuilder)
 			if err != nil {
-				return nil, fmt.Errorf("retrying gas estimation: %w", err)
+				return nil, fmt.Errorf("retrying gas estimation: %w", asSequenceMismatch(err))
 			}
 		}
 		txBuilder.SetGasLimit(gasLimit)
@@ -616,7 +624,7 @@ func (client *TxClient) handleSequenceMismatch(ctx context.Context, sequenceErr 
 // A transaction at expected itself excludes whatever is signed there next.
 // ok is false when neither is possible. The caller must hold the mutex.
 func (client *TxClient) reconcileSequence(ctx context.Context, signer string, expected uint64) (moved, ok bool, err error) {
-	alive, blocked, err := client.resubmitTracked(ctx, signer, expected, math.MaxUint64)
+	alive, blocked, _, err := client.resubmitTracked(ctx, signer, expected, math.MaxUint64)
 	if err != nil || (len(blocked) > 0 && blocked[len(blocked)-1] > expected) {
 		return false, false, err
 	}
@@ -633,8 +641,9 @@ func (client *TxClient) reconcileSequence(ctx context.Context, signer string, ex
 // signer with a sequence in [from, to] again, lowest sequence first. It marks
 // the ones the node proves dead, counts the ones the node holds as alive, and
 // returns the sequences of the others as blocked: they can still execute
-// later. The caller must hold the mutex.
-func (client *TxClient) resubmitTracked(ctx context.Context, signer string, from, to uint64) (alive int, blocked []uint64, err error) {
+// later. expected is the highest sequence the node reported as expected when
+// it proved a transaction dead. The caller must hold the mutex.
+func (client *TxClient) resubmitTracked(ctx context.Context, signer string, from, to uint64) (alive int, blocked []uint64, expected uint64, err error) {
 	var hashes []string
 	for hash, info := range client.txTracker {
 		if info.signer == signer && !info.dead && info.sequence >= from && info.sequence <= to {
@@ -647,22 +656,29 @@ func (client *TxClient) resubmitTracked(ctx context.Context, signer string, from
 	for _, hash := range hashes {
 		info := client.txTracker[hash]
 		_, err := client.sendTxToConnection(ctx, client.conns[0], info.txBytes)
-		var broadcastErr *BroadcastTxError
-		switch {
-		case err == nil:
+		// A node that still holds the tx in its mempool answers with a plain error.
+		if err == nil || strings.Contains(err.Error(), cat.ErrTxInMempool.Error()) {
 			alive++
-		case !errors.As(err, &broadcastErr):
-			return 0, nil, err
+			continue
+		}
+		var broadcastErr *BroadcastTxError
+		if !errors.As(err, &broadcastErr) {
+			return 0, nil, 0, err
+		}
+		switch {
 		case broadcastErr.Codespace == sdkerrors.RootCodespace && broadcastErr.Code == sdkerrors.ErrTxInMempoolCache.ABCICode():
 			alive++
 		case broadcastErr.provesDead(info.sequence):
 			info.dead = true
 			client.txTracker[hash] = info
+			if nodeExpected, err := apperrors.ParseExpectedSequence(broadcastErr.ErrorLog); err == nil {
+				expected = max(expected, nodeExpected)
+			}
 		default:
 			blocked = append(blocked, info.sequence)
 		}
 	}
-	return alive, blocked, nil
+	return alive, blocked, expected, nil
 }
 
 // routeTx routes to single or multi-connection handling
@@ -891,9 +907,8 @@ func (client *TxClient) pruneTxTracker() {
 // ExecutionError and a "rejected by the node" error are final: the latter is
 // returned once the node shows that the timeout height has passed or that
 // another transaction used the sequence. After any other error, such as
-// ErrTxNotFinal, the signed bytes can still be committed later, so signing the
-// same messages again can execute them twice. To retry safely, sign with
-// SetTimeoutHeight and retry after that height.
+// ErrTxNotFinal, the signed bytes can still be committed later. To sign the
+// same messages again safely, use SetTimeoutHeight and wait for that height.
 func (client *TxClient) ConfirmTx(ctx context.Context, txHash string) (*TxResponse, error) {
 	span := trace.SpanFromContext(ctx)
 
@@ -1011,8 +1026,9 @@ func (client *TxClient) checkTxStatus(ctx context.Context, txHash string, resp *
 // final only if the node proves the transaction dead when its original bytes
 // are sent again, after the tracked transactions below it if it was dropped
 // for its sequence. Otherwise it stays tracked. final reports that it is dead
-// and forgotten; the local sequence then goes back to its sequence, unless
-// that is below a tracked transaction that can still execute.
+// and forgotten; the local sequence then goes back to its sequence, or to the
+// higher sequence the node just reported as expected, unless that is below a
+// tracked transaction that can still execute.
 func (client *TxClient) settleRejected(ctx context.Context, txHash string, resp *tx.TxStatusResponse) (final bool, err error) {
 	client.mtx.Lock()
 	defer client.mtx.Unlock()
@@ -1020,17 +1036,20 @@ func (client *TxClient) settleRejected(ctx context.Context, txHash string, resp 
 	if !exists {
 		return false, fmt.Errorf("tx: %s not found in tx client txTracker; likely failed during broadcast", txHash)
 	}
+	sequence := info.sequence
 	if !info.dead {
 		from := info.sequence
 		if apperrors.IsNonceMismatchCode(resp.ExecutionCode) {
 			// The log can be stale, so it only bounds the sequences to resubmit.
-			expected, _ := apperrors.ParseExpectedSequence(resp.Error)
-			from = min(expected, from)
+			if expected, err := apperrors.ParseExpectedSequence(resp.Error); err == nil {
+				from = min(expected, from)
+			}
 		}
-		_, blocked, err := client.resubmitTracked(ctx, info.signer, from, info.sequence)
+		_, blocked, expected, err := client.resubmitTracked(ctx, info.signer, from, info.sequence)
 		if err != nil {
 			return false, err
 		}
+		sequence = max(sequence, expected)
 		if info = client.txTracker[txHash]; !info.dead {
 			if len(blocked) > 0 {
 				return false, fmt.Errorf("tx %s at sequence %d left the mempool with code %d and log %q: %w", txHash, info.sequence, resp.ExecutionCode, resp.Error, ErrTxNotFinal)
@@ -1046,7 +1065,7 @@ func (client *TxClient) settleRejected(ctx context.Context, txHash string, resp 
 		}
 	}
 	if rollback {
-		if err := client.signer.SetSequence(info.signer, info.sequence); err != nil {
+		if err := client.signer.SetSequence(info.signer, sequence); err != nil {
 			return false, fmt.Errorf("setting sequence: %w", err)
 		}
 	}
@@ -1082,9 +1101,13 @@ func (client *TxClient) EstimateGasPriceAndUsage(
 	priority gasestimation.TxPriority,
 	opts ...TxOption,
 ) (gasPrice float64, gasUsed uint64, err error) {
-	// Note: This function does NOT acquire client.mtx because it's always called
-	// from methods (like BroadcastPayForBlobWithAccount) that already hold the lock.
-	// Acquiring the lock here would cause a deadlock.
+	client.mtx.Lock()
+	defer client.mtx.Unlock()
+	return client.estimateGasPriceAndUsage(ctx, msgs, priority, opts...)
+}
+
+// estimateGasPriceAndUsage is EstimateGasPriceAndUsage for callers that hold the mutex.
+func (client *TxClient) estimateGasPriceAndUsage(ctx context.Context, msgs []sdktypes.Msg, priority gasestimation.TxPriority, opts ...TxOption) (gasPrice float64, gasUsed uint64, err error) {
 	txBuilder, err := client.signer.txBuilder(msgs, opts...)
 	if err != nil {
 		return 0, 0, err
@@ -1114,7 +1137,7 @@ func (client *TxClient) EstimateGasPriceAndUsage(
 			break
 		}
 		if retry >= maxSequenceRetries {
-			return 0, 0, err
+			return 0, 0, asSequenceMismatch(err)
 		}
 		if ok, err := client.handleSequenceMismatch(ctx, err, txBuilder); !ok {
 			return 0, 0, err
