@@ -22,8 +22,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
-// haltedAfter is how long the client may go without a successful broadcast. It
-// covers the blocks until the txs behind an expired tx are past their timeout heights.
+// haltedAfter is how long the client may go without a successful broadcast: txs behind an expired tx wait for their timeout heights.
 const haltedAfter = time.Minute
 
 type Config struct {

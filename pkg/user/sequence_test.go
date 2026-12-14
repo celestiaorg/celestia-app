@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,25 +19,29 @@ import (
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cometbft/cometbft/mempool/cat"
 	"github.com/cometbft/cometbft/rpc/core"
+	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	sdktx "github.com/cosmos/cosmos-sdk/types/tx"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	bank "github.com/cosmos/cosmos-sdk/x/bank/types"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-// scriptedNode is a broadcast endpoint that records the sequence and bytes of
-// every tx it receives and answers with a per-test script.
+// scriptedNode records the sequence and bytes of every tx it receives and answers with a per-test script.
 type scriptedNode struct {
-	mu      sync.Mutex
-	decoder sdk.TxDecoder
-	seqs    []uint64
-	txs     [][]byte
-	// answer returns the response for the n-th broadcast, signed at seq, or
-	// nil for the error of a node that still holds the tx in its mempool.
+	authtypes.UnimplementedQueryServer
+	committed atomic.Uint64 // account sequence in committed state
+	queries   atomic.Int32
+	mu        sync.Mutex
+	decoder   sdk.TxDecoder
+	seqs      []uint64
+	txs       [][]byte
+	// answer returns the response for the n-th broadcast, signed at seq, or nil for a tx still in the mempool.
 	answer func(n int, seq uint64) *sdk.TxResponse
 }
 
@@ -58,6 +63,12 @@ func (s *scriptedNode) broadcast(_ context.Context, req *sdktx.BroadcastTxReques
 		return nil, status.Error(codes.Unknown, cat.ErrTxInMempool.Error())
 	}
 	return &sdktx.BroadcastTxResponse{TxResponse: resp}, nil
+}
+
+func (s *scriptedNode) Account(context.Context, *authtypes.QueryAccountRequest) (*authtypes.QueryAccountResponse, error) {
+	s.queries.Add(1)
+	account, err := codectypes.NewAnyWithValue(&authtypes.BaseAccount{Sequence: s.committed.Load()})
+	return &authtypes.QueryAccountResponse{Account: account}, err
 }
 
 // distinctAt returns the number of different txs received at sequence seq.
@@ -90,18 +101,22 @@ func timedOut() *sdk.TxResponse {
 }
 
 func setupScriptedNode(t *testing.T, statuses map[string][]*tx.TxStatusResponse, answer func(n int, seq uint64) *sdk.TxResponse, opts ...user.Option) (*scriptedNode, *user.TxClient, []sdk.Msg) {
-	node := &scriptedNode{decoder: encoding.MakeConfig(app.ModuleEncodingRegisters...).TxConfig.TxDecoder(), answer: answer}
-	txClient, conns := setupTxClientWithMockServers(t, []BroadcastHandler{node.broadcast}, statuses, append(opts, user.WithPollTime(10*time.Millisecond))...)
-	t.Cleanup(func() { _ = conns[0].Close() })
+	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
+	node := &scriptedNode{decoder: enc.TxConfig.TxDecoder(), answer: answer}
+	conn := createMockServer(t, statuses, node.broadcast, func(s *grpc.Server) { authtypes.RegisterQueryServer(s, node) })
+	t.Cleanup(func() { _ = conn.Close() })
+	signer, err := user.NewSigner(testfactory.TestKeyring(enc.Codec), enc.TxConfig, testfactory.ChainID, user.NewAccount(testfactory.TestAccName, 1, 0))
+	require.NoError(t, err)
+	txClient, err := user.NewTxClient(enc.Codec, signer, conn, enc.InterfaceRegistry, append(opts, user.WithPollTime(10*time.Millisecond))...)
+	require.NoError(t, err)
 	msg := bank.NewMsgSend(txClient.DefaultAddress(), testnode.RandomAddress().(sdk.AccAddress), sdk.NewCoins(sdk.NewInt64Coin(appconsts.BondDenom, 10)))
 	return node, txClient, []sdk.Msg{msg}
 }
 
 var fixedFee = []user.TxOption{user.SetGasLimit(100_000), user.SetFee(1_000)}
 
-// A tx that left the mempool only because of a sequence gap stays tracked, is
-// reported as not final, and its original bytes are sent again once the gap is
-// filled. The client signs nothing at a sequence below it in the meantime.
+// A tx that left the mempool only because of a sequence gap stays tracked and not final. Its original bytes
+// are sent again once the gap is filled. The client signs nothing at a sequence below it in the meantime.
 func TestConfirmTxSequenceGapKeepsTx(t *testing.T) {
 	gapStatus := &tx.TxStatusResponse{Status: core.TxStatusRejected, ExecutionCode: sdkerrors.ErrWrongSequence.ABCICode(), Error: sequenceLog(0, 1)}
 	statuses := map[string][]*tx.TxStatusResponse{
@@ -189,11 +204,12 @@ func TestConfirmTxRejectedButStillValid(t *testing.T) {
 	require.Equal(t, node.txs[0], node.txs[3])
 }
 
-// A sequence log that cannot be parsed does not widen the set of txs sent
-// again. A tx whose sequence was used leaves the local sequence at the one
-// the node expects.
+// A sequence log that cannot be parsed does not widen the set of txs sent again. A tx stays tracked while
+// the committed sequence is not above its sequence, whatever sequence the node expects. Once it is above,
+// the tx is final and the local sequence is the committed one, queried once per pass.
 func TestConfirmTxSequenceUsed(t *testing.T) {
-	statuses := map[string][]*tx.TxStatusResponse{"TX1": {{Status: core.TxStatusRejected, ExecutionCode: sdkerrors.ErrWrongSequence.ABCICode(), Error: "no sequence"}}}
+	code := sdkerrors.ErrWrongSequence.ABCICode()
+	statuses := map[string][]*tx.TxStatusResponse{"TX1": {{Status: core.TxStatusRejected, ExecutionCode: code, Error: "no sequence"}, {Status: core.TxStatusRejected, ExecutionCode: code, Error: sequenceLog(0, 1)}}}
 	node, txClient, msgs := setupScriptedNode(t, statuses, func(n int, seq uint64) *sdk.TxResponse {
 		if n < 2 {
 			return accepted(seq)
@@ -205,9 +221,15 @@ func TestConfirmTxSequenceUsed(t *testing.T) {
 	resp, err := txClient.BroadcastTx(context.Background(), msgs, fixedFee...)
 	require.NoError(t, err)
 	_, err = txClient.ConfirmTx(context.Background(), resp.TxHash)
-	require.ErrorContains(t, err, "rejected by the node")
+	require.ErrorIs(t, err, user.ErrTxNotFinal)
 	require.Equal(t, []uint64{0, 1, 1}, node.seqs)
-	require.Equal(t, uint64(5), txClient.Account(txClient.DefaultAccountName()).Sequence())
+	require.Equal(t, uint64(2), txClient.Account(txClient.DefaultAccountName()).Sequence())
+	node.committed.Store(4)
+	_, err = txClient.ConfirmTx(context.Background(), resp.TxHash)
+	require.ErrorContains(t, err, "rejected by the node")
+	require.Equal(t, []uint64{0, 1, 1, 0, 1}, node.seqs)
+	require.Equal(t, int32(2), node.queries.Load())
+	require.Equal(t, uint64(4), txClient.Account(txClient.DefaultAccountName()).Sequence())
 }
 
 func TestBroadcastSequenceMismatchRetriesAreBounded(t *testing.T) {
@@ -305,9 +327,8 @@ func TestEstimateGasConcurrentWithBroadcast(t *testing.T) {
 	<-done
 }
 
-// On a real node, tx A misses its timeout height, so tx B behind it leaves the
-// mempool because of the sequence gap. B must execute exactly once, also when
-// the caller submits its messages again.
+// On a real node, tx A misses its timeout height, so tx B behind it leaves the mempool because of the
+// sequence gap. B must execute exactly once, also when the caller submits its messages again.
 func TestSequenceGapTxExecutesOnce(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping testnode test in short mode")
@@ -337,8 +358,7 @@ func TestSequenceGapTxExecutesOnce(t *testing.T) {
 	filler := []sdk.Msg{bank.NewMsgSend(sender, testnode.RandomAddress().(sdk.AccAddress), sdk.NewCoins(sdk.NewInt64Coin(appconsts.BondDenom, 1)))}
 	payment := []sdk.Msg{bank.NewMsgSend(sender, recipient, sdk.NewCoins(sdk.NewInt64Coin(appconsts.BondDenom, sendAmount)))}
 
-	// Broadcast A and B while the node already votes on the next block, so
-	// that this block does not contain them and A misses its timeout height.
+	// Broadcast A and B while the node already votes on the next block, so that A misses its timeout height.
 	require.NoError(t, cctx.WaitForNextBlock())
 	height, err := cctx.LatestHeight()
 	require.NoError(t, err)
@@ -360,8 +380,7 @@ func TestSequenceGapTxExecutesOnce(t *testing.T) {
 	require.ErrorIs(t, err, user.ErrSequenceMismatch)
 	require.Zero(t, received())
 
-	// Another client of the same account fills the gap. The first client then
-	// sends the original bytes of B again and B commits.
+	// Another client of the account fills the gap. The first client then sends B again and B commits.
 	_, err = setup().SubmitTx(ctx, filler, fixedFee...)
 	require.NoError(t, err)
 	resp, err := txClient.ConfirmTx(ctx, respB.TxHash)
@@ -369,8 +388,7 @@ func TestSequenceGapTxExecutesOnce(t *testing.T) {
 	require.Equal(t, respB.TxHash, resp.TxHash)
 	require.EqualValues(t, sendAmount, received())
 
-	// The first client continues at the next sequence. The node answers a tx
-	// that is still in its mempool with the error the client expects.
+	// The first client continues. The node answers a tx still in its mempool with the error the client expects.
 	require.NoError(t, cctx.WaitForNextBlock())
 	respC, err := txClient.BroadcastTx(ctx, filler, fixedFee...)
 	require.NoError(t, err)
