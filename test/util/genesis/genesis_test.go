@@ -80,11 +80,16 @@ func TestExportBytesV11Fields(t *testing.T) {
 
 		var stakingState map[string]json.RawMessage
 		require.NoError(t, json.Unmarshal(appState[stakingtypes.ModuleName], &stakingState))
-		for _, field := range []string{"last_unbonding_id", "unbonding_ids"} {
+		for _, field := range []string{"last_unbonding_id", "unbonding_ids", "consensus_key_rotation_history", "pending_consensus_key_rotations"} {
 			_, has := stakingState[field]
 			require.Equal(t, tc.wantV11Fields, has, "app version %d, staking field %s", tc.appVersion, field)
 		}
 		require.Contains(t, stakingState, "params", "app version %d", tc.appVersion)
+		var stakingParams map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(stakingState["params"], &stakingParams))
+		_, hasKeyRotationFee := stakingParams["key_rotation_fee"]
+		require.Equal(t, tc.wantV11Fields, hasKeyRotationFee, "app version %d", tc.appVersion)
+		require.Contains(t, stakingParams, "bond_denom", "app version %d", tc.appVersion)
 
 		var ibcState struct {
 			ChannelGenesis map[string]json.RawMessage `json:"channel_genesis"`
