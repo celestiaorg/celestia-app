@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/celestiaorg/celestia-app/v13/fibre"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/stretchr/testify/require"
 )
 
@@ -74,6 +75,18 @@ func TestStoreStopsEarly(t *testing.T) {
 	require.Contains(t, res.FirstError, "deadline exceeded")
 	require.False(t, res.OK)
 	require.Less(t, res.Seconds, 1.0)
+}
+
+func TestConsensus(t *testing.T) {
+	b, err := newConsensusBench(t.Context(), 2)
+	require.NoError(t, err)
+	before := b.app.VerifiedSignatureCount()
+	for _, block := range b.blocks {
+		_, err := b.execute(block)
+		require.NoError(t, err)
+	}
+	// Certificate, promise and tx signature of each tx are verified and cached once.
+	require.Equal(t, before+2*3*appconsts.MaxPayForFibreMessages, b.app.VerifiedSignatureCount())
 }
 
 // fakeBucket serves the listings in order and records what is deleted.
