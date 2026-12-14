@@ -15,8 +15,12 @@ const (
 	// MaxZKProofMessages bounds messages that verify a ZK proof or parse a verifying key in a block.
 	MaxZKProofMessages = 64
 
-	// MaxISMSignatures bounds Hyperlane multisig ISM signatures in a block, about
-	// 90 ms of secp256k1 recovery with cgo or 350 ms in pure Go.
+	// MaxISMSignatures bounds the signatures that MsgProcessMessage metadata in
+	// a multisig ISM layout carries in a block, about 90 ms of secp256k1
+	// recovery with cgo or 350 ms in pure Go. It does not count recoveries by
+	// the sub-ISMs of an aggregation ISM, whose metadata has another layout.
+	// hyperlane-cosmos charges gas before every recovery, so MaxSDKGas bounds
+	// those.
 	MaxISMSignatures = 2048
 
 	// MaxSDKGas bounds the summed gas limits of the txs MaxSDKMessages counts,
