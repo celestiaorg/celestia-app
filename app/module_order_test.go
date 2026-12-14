@@ -89,6 +89,7 @@ func TestModuleOrder(t *testing.T) {
 		"forwarding",
 		"fibre",
 		"valaddr",
+		"pqaccount",
 	}
 	require.Equal(t, initGenesis, mm.OrderInitGenesis)
 	require.Equal(t, initGenesis, mm.OrderExportGenesis)

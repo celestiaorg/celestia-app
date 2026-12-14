@@ -12,6 +12,7 @@ import (
 	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	minfeetypes "github.com/celestiaorg/celestia-app/v13/x/minfee/types"
+	pqaccounttypes "github.com/celestiaorg/celestia-app/v13/x/pqaccount/types"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
@@ -129,26 +130,41 @@ func (app App) RegisterUpgradeHandlers() {
 // zkismStoreKey is the store and module name of x/zkism, removed in v13.
 const zkismStoreKey = "zkism"
 
-// v13StoreLoader deletes the x/zkism store when the next block runs the v13
-// upgrade and the last commit still has the store. A chain that started at v13,
-// or a node that restarts after the upgrade, does not have it. The store only
-// deletes a mounted store, so the loader mounts the zkism key for this load;
-// the next commit drops it.
+// v13StoreLoader applies the v13 store changes when the next block runs the
+// v13 upgrade. It adds the x/pqaccount store unless the last commit already has
+// it: on a chain whose app version 12 blocks ran on this binary, and at later
+// upgrades, because upgradeName follows appconsts.Version. Adding an existing
+// store fails to load. It deletes the x/zkism store if the last commit still
+// has it; the store only deletes a mounted store, so the loader mounts the
+// zkism key for this load and the next commit drops it. RunMigrations then runs
+// InitGenesis for x/pqaccount with the default params, so ML-DSA-65 keys stay
+// disabled.
 func v13StoreLoader(upgradeHeight int64) baseapp.StoreLoader {
 	return func(ms storetypes.CommitMultiStore) error {
 		last := ms.LastCommitID().Version
 		if upgradeHeight != last+1 {
 			return ms.LoadLatestVersion()
 		}
-		has, err := hasStore(ms, last, zkismStoreKey)
+		hasPqAccount, err := hasStore(ms, last, pqaccounttypes.StoreKey)
 		if err != nil {
 			return err
 		}
-		if !has {
+		hasZkism, err := hasStore(ms, last, zkismStoreKey)
+		if err != nil {
+			return err
+		}
+		upgrades := &storetypes.StoreUpgrades{}
+		if !hasPqAccount {
+			upgrades.Added = []string{pqaccounttypes.StoreKey}
+		}
+		if hasZkism {
+			ms.MountStoreWithDB(storetypes.NewKVStoreKey(zkismStoreKey), storetypes.StoreTypeIAVL, nil)
+			upgrades.Deleted = []string{zkismStoreKey}
+		}
+		if len(upgrades.Added) == 0 && len(upgrades.Deleted) == 0 {
 			return ms.LoadLatestVersion()
 		}
-		ms.MountStoreWithDB(storetypes.NewKVStoreKey(zkismStoreKey), storetypes.StoreTypeIAVL, nil)
-		return ms.LoadLatestVersionAndUpgrade(&storetypes.StoreUpgrades{Deleted: []string{zkismStoreKey}})
+		return ms.LoadLatestVersionAndUpgrade(upgrades)
 	}
 }
 

@@ -21,6 +21,8 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/x/minfee"
 	minfeetypes "github.com/celestiaorg/celestia-app/v13/x/minfee/types"
 	minttypes "github.com/celestiaorg/celestia-app/v13/x/mint/types"
+	"github.com/celestiaorg/celestia-app/v13/x/pqaccount"
+	pqaccounttypes "github.com/celestiaorg/celestia-app/v13/x/pqaccount/types"
 	"github.com/celestiaorg/celestia-app/v13/x/signal"
 	signaltypes "github.com/celestiaorg/celestia-app/v13/x/signal/types"
 	"github.com/celestiaorg/celestia-app/v13/x/valaddr"
@@ -96,6 +98,7 @@ var ModuleEncodingRegisters = []module.AppModuleBasic{
 	signal.AppModule{},
 	fibre.AppModule{},
 	valaddr.AppModule{},
+	pqaccount.AppModule{},
 }
 
 func (app *App) setModuleOrder() {
@@ -197,6 +200,7 @@ func (app *App) setModuleOrder() {
 		forwardingtypes.ModuleName,
 		fibretypes.ModuleName,
 		valaddrtypes.ModuleName,
+		pqaccounttypes.ModuleName,
 	}
 	app.ModuleManager.SetOrderInitGenesis(initGenesis...)
 	app.ModuleManager.SetOrderExportGenesis(initGenesis...)
@@ -230,5 +234,6 @@ func allStoreKeys() []string {
 		warptypes.ModuleName,      // added in v4
 		valaddrtypes.StoreKey,
 		fibretypes.StoreKey,
+		pqaccounttypes.StoreKey, // added in v13
 	}
 }
