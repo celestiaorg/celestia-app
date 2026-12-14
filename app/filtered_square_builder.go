@@ -36,6 +36,8 @@ type FilteredSquareBuilder struct {
 	// for the whole Fill; preverifyPFF warms the signature cache. Both are optional.
 	decodePFF    func([]byte, *fibretypes.MsgPayForFibre) *fibretypes.DecodedPayForFibre
 	preverifyPFF func(sdk.Context, []*fibretypes.DecodedPayForFibre)
+	// changedEscrows holds the escrows the kept txs of the last Fill change.
+	changedEscrows escrowSet
 }
 
 func NewFilteredSquareBuilder(
@@ -73,6 +75,7 @@ func (fsb *FilteredSquareBuilder) KeptBlobTxs() []*tx.BlobTx {
 
 func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes int64) [][]byte {
 	logger := ctx.Logger().With("app/filtered-square-builder")
+	fsb.changedEscrows = escrowSet{}
 
 	// Drop any txs whose cumulative on-wire size would exceed maxTxBytes.
 	// Required because the data square can be configured larger than
@@ -132,8 +135,6 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 		pfbMessageCount = 0
 		n               = 0
 		m               = 0
-		// fibreStateTxs holds the kept txs with fibre escrow messages.
-		fibreStateTxs []deferredMsgs
 	)
 
 	for _, tx := range normalTxs {
@@ -152,6 +153,11 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 		}
 		if err := validateTxMsgs(sdkTx, fsb.msgRouter); err != nil {
 			logger.Debug("dropping tx that fails message validation", "tx", lazyTxHash(tx), "err", err)
+			continue
+		}
+		escrows, err := changedEscrows(sdkTx)
+		if err != nil {
+			logger.Debug("dropping tx with an invalid escrow", "tx", lazyTxHash(tx), "err", err)
 			continue
 		}
 
@@ -213,12 +219,7 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 		}
 		commit()
 		ctx = txCtx.WithMultiStore(ctx.MultiStore()).WithEventManager(ctx.EventManager())
-
-		// FinalizeBlock runs every ante handler before any message, so the
-		// fibre messages run after the blob tx ante handlers below.
-		if containsFibreStateMsg(sdkTx) {
-			fibreStateTxs = append(fibreStateTxs, deferredMsgs{tx: sdkTx, txBytes: tx, gasMeter: ctx.GasMeter()})
-		}
+		addEscrows(fsb.changedEscrows, escrows)
 
 		sdkMessageCount += execMsgCount
 		zkProofMsgCount += zkProofCount
@@ -303,18 +304,7 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 		m++
 	}
 
-	// Replay fibre escrow effects (e.g. a timeout debit) on a separate branch, so
-	// pay-for-fibre settlement sees the balance it will in FinalizeBlock while
-	// pay-for-fibre ante handlers, like FinalizeBlock's, do not. A failed
-	// message keeps the tx (gas only), so ignore the error.
-	msgCtx, _ := ctx.CacheContext()
-	for _, d := range fibreStateTxs {
-		if err := executeTxMsgs(msgCtx.WithTxBytes(d.txBytes).WithGasMeter(d.gasMeter), d.tx, fsb.msgRouter); err != nil {
-			logger.Debug("fibre state msg did not settle in proposal; keeping tx", "tx", lazyTxHash(d.txBytes), "error", err)
-		}
-	}
-
-	fibreTxs := processFibreTxsForSquare(fsb, ctx, msgCtx, dec, payForFibreTxs)
+	fibreTxs := processFibreTxsForSquare(fsb, ctx, dec, payForFibreTxs)
 
 	kept := make([][]byte, 0, n+m+len(fibreTxs))
 	kept = append(kept, normalTxs[:n]...)
@@ -503,10 +493,9 @@ func countMsgPayForFibre(sdkTx sdk.Tx) int {
 }
 
 // processFibreTxsForSquare processes pay-for-fibre transactions: synthesize
-// system blob, validate, append to builder. Ante handlers run on ctx, which
-// holds no message writes, and settlement runs on msgCtx, which does. Returns
-// the raw tx bytes of accepted fibre txs.
-func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx, msgCtx sdk.Context, dec sdk.TxDecoder, payForFibreTxs []decodedFibreTx) [][]byte {
+// system blob, validate, append to builder. Returns the raw tx bytes of
+// accepted fibre txs.
+func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx sdk.Context, dec sdk.TxDecoder, payForFibreTxs []decodedFibreTx) [][]byte {
 	logger := ctx.Logger().With("app/filtered-square-builder")
 	var pffMessageCount int
 	fibreTxs := make([][]byte, 0, min(len(payForFibreTxs), appconsts.MaxPayForFibreMessages))
@@ -514,7 +503,6 @@ func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx, msgCtx sdk.Contex
 	settled := make(map[sigcache.Key]struct{})
 	certKeys := &fibretypes.CertKeyHolder{}
 	ctx = fibretypes.WithCertKeyHolder(ctx, certKeys)
-	msgCtx = fibretypes.WithCertKeyHolder(msgCtx, certKeys)
 
 	for i := range payForFibreTxs {
 		// Every tx decodeFibreTx accepts weighs exactly one message, so nothing more fits.
@@ -530,6 +518,9 @@ func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx, msgCtx sdk.Contex
 			if _, ok := settled[entry.decoded.PromiseKey]; ok {
 				continue
 			}
+		}
+		if fsb.settlesFromChangedEscrow(logger, entry) {
+			continue
 		}
 
 		// The system blob comes from the decoded view, or from parsing when there is none. Only txs
@@ -582,15 +573,12 @@ func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx, msgCtx sdk.Contex
 			continue
 		}
 
-		// Settle the promise on a message branch so later fibre txs are
-		// validated against the escrow debit and processed-payment record it
-		// leaves behind. Settlement uses the tx's gas meter after its ante
-		// handler. A promise that cannot settle (overdraw, duplicate, out of
+		// Settle the promise on the branch so later fibre txs are validated
+		// against the escrow debit and processed-payment record it leaves
+		// behind. A promise that cannot settle (overdraw, duplicate, out of
 		// gas) would commit its blob to the square without payment in
 		// FinalizeBlock, so drop the tx.
-		settleCtx, commitSettle := msgCtx.CacheContext()
-		settleCtx = settleCtx.WithTxBytes(rawTx).WithGasMeter(txCtx.GasMeter())
-		if err := runMsgs(settleCtx, sdkTx.GetMsgs(), fsb.msgRouter); err != nil {
+		if err := runMsgs(txCtx, sdkTx.GetMsgs(), fsb.msgRouter); err != nil {
 			logger.Error(
 				"dropping pay-for-fibre tx: promise cannot settle on the proposal state (e.g. escrow overdrawn or promise already processed)",
 				"tx", lazyTxHash(rawTx),
@@ -605,7 +593,6 @@ func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx, msgCtx sdk.Contex
 			continue
 		}
 		commit()
-		commitSettle()
 		if entry.decoded != nil && entry.decoded.PromiseKeyed() {
 			settled[entry.decoded.PromiseKey] = struct{}{}
 		}
@@ -615,6 +602,26 @@ func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx, msgCtx sdk.Contex
 	}
 
 	return fibreTxs
+}
+
+// settlesFromChangedEscrow reports whether the pay-for-fibre tx settles from an
+// escrow a kept tx changes, which ProcessProposal rejects. Pay-for-fibre txs
+// come after every other tx, so the tx waits for a later block.
+func (fsb *FilteredSquareBuilder) settlesFromChangedEscrow(logger log.Logger, entry *decodedFibreTx) bool {
+	pff := fibretypes.PayForFibreMsg(entry.sdkTx)
+	if pff == nil {
+		return false
+	}
+	escrow, err := promiseEscrow(&pff.PaymentPromise)
+	if err != nil {
+		logger.Debug("dropping pay-for-fibre tx with an invalid escrow", "tx", lazyTxHash(entry.raw), "err", err)
+		return true
+	}
+	if _, ok := fsb.changedEscrows[escrow]; ok {
+		logger.Debug("skipping pay-for-fibre tx whose escrow the block changes", "tx", lazyTxHash(entry.raw))
+		return true
+	}
+	return false
 }
 
 // lazyTxHash defers hashing a transaction until a log line is written, so

@@ -3,19 +3,16 @@ package app
 import (
 	"errors"
 	"math"
-	"sync"
 	"testing"
 
 	"cosmossdk.io/log"
 	"cosmossdk.io/store"
 	"cosmossdk.io/store/metrics"
 	storetypes "cosmossdk.io/store/types"
-	"github.com/celestiaorg/celestia-app/v13/app/encoding"
 	"github.com/celestiaorg/celestia-app/v13/test/util/fuzzutil"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/baseapp"
-	"github.com/cosmos/cosmos-sdk/client"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	"github.com/stretchr/testify/require"
@@ -36,11 +33,6 @@ const (
 	execUnregistered
 	execActions
 )
-
-// execFuzzTxConfig is built once; the registry it builds is costly per input.
-var execFuzzTxConfig = sync.OnceValue(func() client.TxConfig {
-	return encoding.MakeConfig(ModuleEncodingRegisters...).TxConfig
-})
 
 type execStep struct {
 	action, key, value byte
@@ -63,13 +55,12 @@ func (r scriptRouter) HandlerByTypeURL(string) baseapp.MsgServiceHandler { retur
 
 // FuzzExecuteTxMsgs runs a tx of up to eight messages whose handlers write a
 // key, optionally emit an event, then succeed, fail, panic, consume gas or
-// turn out to be unregistered, under a fuzz-chosen gas limit. runMsgs and
-// executeTxMsgs must stop at the first failing message, turn every panic
-// (including running out of gas) into an error, and return an error exactly
-// when a message failed. runMsgs keeps the writes made up to the failure on
-// the context it was given; executeTxMsgs keeps the store and the events of
-// the parent context unchanged on failure and applies every write and event,
-// in order, on success.
+// turn out to be unregistered, under a fuzz-chosen gas limit. runMsgs must
+// stop at the first failing message, turn every panic (including running out
+// of gas) into an error, and return an error exactly when a message failed. It
+// keeps the writes made up to the failure on the context it was given; run on
+// a branch, it keeps the store and the events of the parent context unchanged
+// on failure and applies every write and event, in order, on success.
 func FuzzExecuteTxMsgs(f *testing.F) {
 	f.Add(uint32(0), fuzzutil.Records(execFuzzRecord, []byte{execSucceed, 1, 1, 0, 0, 1}))
 	for action := range byte(execActions) {
@@ -169,9 +160,7 @@ func fuzzExecuteTxMsgs(t *testing.T, gasLimit uint64, script []byte, branch bool
 
 	var err error
 	if branch {
-		builder := execFuzzTxConfig().NewTxBuilder()
-		require.NoError(t, builder.SetMsgs(msgs...))
-		err = executeTxMsgs(ctx, builder.GetTx(), router)
+		err = runMsgsOnBranch(ctx, msgs, router)
 	} else {
 		err = runMsgs(ctx, msgs, router)
 	}
