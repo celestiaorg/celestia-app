@@ -337,6 +337,40 @@ builds:
       - -X main.version={{ .Version }}
       - -X main.commit={{ .FullCommit }}
       - -X main.buildDate={{ .CommitDate }}
+  # fibre-readiness is a one-shot check validators run before Fibre load
+  # arrives. Linux only; its report names the VCS revision Go stamps in.
+  - id: fibre-readiness-linux-amd64
+    main: ./tools/fibre-readiness
+    binary: fibre-readiness
+    env:
+      - CGO_ENABLED=1
+      - CC=x86_64-linux-gnu-gcc
+      - CXX=x86_64-linux-gnu-g++
+    goarch:
+      - amd64
+    goos:
+      - linux
+    flags:
+      - -trimpath
+    ldflags:
+      - -s
+      - -w
+  - id: fibre-readiness-linux-arm64
+    main: ./tools/fibre-readiness
+    binary: fibre-readiness
+    env:
+      - CGO_ENABLED=1
+      - CC=aarch64-linux-gnu-gcc
+      - CXX=aarch64-linux-gnu-g++
+    goarch:
+      - arm64
+    goos:
+      - linux
+    flags:
+      - -trimpath
+    ldflags:
+      - -s
+      - -w
 dist: ./build/goreleaser
 archives:
   - id: multiplexer
@@ -383,6 +417,16 @@ archives:
       {{- else if eq .Arch "386" }}i386
       {{- else }}{{ .Arch }}{{ end }}
       {{- if .Arm }}v{{ .Arm }}{{ end }}
+  - id: fibre-readiness
+    ids:
+      - fibre-readiness-linux-amd64
+      - fibre-readiness-linux-arm64
+    formats: ['tar.gz']
+    name_template: >-
+      fibre-readiness_
+      {{- title .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else }}{{ .Arch }}{{ end }}
 checksum:
   name_template: "checksums.txt"
   extra_files:

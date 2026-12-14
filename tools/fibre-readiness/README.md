@@ -10,19 +10,12 @@ A one-shot check, run by hand on the host that will run Fibre: can this host car
 
 ## Run
 
-TODO(release): where to download the released binary.
+Download `fibre-readiness_Linux_x86_64.tar.gz` or `fibre-readiness_Linux_arm64.tar.gz`, for this host's architecture, from the [celestia-app releases page](https://github.com/celestiaorg/celestia-app/releases) and unpack it. Or build it from a full clone (not a linked worktree), so that the report names the commit: `make build-fibre-readiness STATIC=true` (Go and a C compiler, on the target architecture), or `make build-fibre-readiness-docker` (Docker with buildx), both giving the static Linux binary `build/fibre-readiness`.
 
-To build the static Linux binary `build/fibre-readiness` (Go and a C compiler, on the target architecture): `make build-fibre-readiness STATIC=true`. Or in a container, from a full clone (not a linked worktree), so that the report names the commit:
-
-```sh
-docker run --rm -v "$PWD":/src -w /src docker.io/golang:1.26.11-alpine3.24 \
-  sh -c 'apk add -q --no-cache gcc linux-headers make musl-dev git && make build-fibre-readiness STATIC=true'
-```
-
-Then:
+Then, from the directory that holds the binary:
 
 ```sh
-./build/fibre-readiness --stake 1.02%
+./fibre-readiness --stake 1.02%
 ```
 
 `--stake` is your validator's share of the total active voting power, with the `%` sign. To compute it from your consensus node's RPC, before you stop the node:
