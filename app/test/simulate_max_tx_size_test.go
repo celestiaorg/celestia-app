@@ -50,8 +50,8 @@ func nestedSignatureData(levels int) []byte {
 // TestSimulateRejectsTxsLargerThanMaxTxSize checks that every simulate entry
 // point rejects a tx larger than MaxTxSize before it runs. The tx creates a
 // solo machine client and updates it with a signature nested 1.4 million
-// levels deep. Decoding that signature overflows the goroutine stack, which
-// stops the process.
+// levels deep. On app versions that allow solo machine clients, decoding that
+// signature overflows the goroutine stack, which stops the process.
 func TestSimulateRejectsTxsLargerThanMaxTxSize(t *testing.T) {
 	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
 	accounts := testfactory.GenerateAccounts(1)
@@ -110,9 +110,10 @@ func TestSimulateRejectsTxsLargerThanMaxTxSize(t *testing.T) {
 		} {
 			res, err := testApp.Query(context.Background(), query)
 			require.NoError(t, err)
-			// The signature does not match the client's key, so the update
-			// fails in signature verification, after the tx ran.
-			require.Contains(t, res.Log, "signature verification failed", query.Path)
+			// The tx reaches simulate. It then fails, because this app
+			// version does not allow solo machine clients.
+			require.NotContains(t, res.Log, apperr.ErrTxExceedsMaxSize.Error(), query.Path)
+			require.Contains(t, res.Log, "06-solomachine", query.Path)
 		}
 	})
 }

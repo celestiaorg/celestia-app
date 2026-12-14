@@ -22,6 +22,8 @@ On startup, a v12 binary raises `ttl-num-blocks` below 117 to 117 (was 36) and `
 
 **Hyperlane**: hyperlane-cosmos v1.4.1 charges gas while `MsgProcessMessage` executes: 36,000 before every signature a multisig ISM recovers, and 1 per message byte for each sub-ISM of an aggregation ISM. A tx is rejected before inclusion unless its gas limit covers 36,000 for each signature its `MsgProcessMessage` metadata carries. A `MsgProcessMessage` that passes this check but still runs out of gas is included in a block and fails, and its fee is still paid. Relayers that set gas without simulating must cover these charges.
 
+**IBC**: the v12 upgrade handler removes `06-solomachine` from the IBC client `AllowedClients`, and the genesis default is `["07-tendermint"]`. Existing solo machine clients become `Unauthorized`: they cannot be updated, and their channels cannot send or receive packets. Governance can allow the type again.
+
 **`x/signal`**:
 
 - The 5/6 upgrade threshold is computed exactly as `ceil(total_power * 5 / 6)`. The previous 18-digit decimal 5/6 could round the threshold one or more below the exact ceiling once total voting power reached 5e17; at current voting power the threshold is unchanged.
