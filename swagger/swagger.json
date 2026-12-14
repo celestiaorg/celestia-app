@@ -698,6 +698,29 @@
         ]
       }
     },
+    "/celestia/pqaccount/v1/params": {
+      "get": {
+        "summary": "Params queries the parameters of the module.",
+        "operationId": "Params",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1QueryParamsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/signal/v1/missing/{version}": {
       "get": {
         "summary": "GetMissingValidators enables a client to query for the validators that\nhave not yet signalled for a particular version",
@@ -6152,6 +6175,20 @@
       },
       "description": "QueryInflationRateResponse is the response type for the Query/InflationRate\nRPC method."
     },
+    "pqaccountv1Params": {
+      "type": "object",
+      "properties": {
+        "mlDsa65Enabled": {
+          "type": "boolean",
+          "description": "ml_dsa65_enabled allows transactions signed by ML-DSA-65 keys, alone or\nin a multisig. Governance turns it on; it is off by default."
+        }
+      },
+      "description": "Params defines the parameters for the pqaccount module."
+    },
+    "v1MsgUpdateParamsResponse": {
+      "type": "object",
+      "description": "MsgUpdateParamsResponse defines the response structure for executing a\nMsgUpdateParams message."
+    },
     "v1QueryGetMissingValidatorsResponse": {
       "type": "object",
       "properties": {
@@ -7170,10 +7207,6 @@
         }
       },
       "description": "VersionParams contains the ABCI application version."
-    },
-    "v1MsgUpdateParamsResponse": {
-      "type": "object",
-      "description": "MsgUpdateParamsResponse defines the response structure for executing a\nMsgUpdateParams message."
     },
     "distributionv1beta1DelegatorStartingInfo": {
       "type": "object",
