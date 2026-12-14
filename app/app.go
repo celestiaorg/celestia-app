@@ -156,6 +156,8 @@ var maccPerms = map[string][]string{
 	warptypes.ModuleName:           {authtypes.Minter, authtypes.Burner},
 	forwardingtypes.ModuleName:     nil, // No special permissions needed - only holds tokens temporarily
 	fibretypes.ModuleName:          nil,
+	// The staking keeper burns MsgRotateConsPubKey fees from this account.
+	stakingtypes.KeyRotationFeePoolName: {authtypes.Burner},
 }
 
 var (
@@ -384,6 +386,13 @@ func newApp(
 		app.BaseApp,
 	)
 
+	app.ValAddrKeeper = valaddrkeeper.NewKeeper(
+		encodingConfig.Codec,
+		runtime.NewKVStoreService(keys[valaddrtypes.StoreKey]),
+		logger,
+		app.StakingKeeper,
+	)
+
 	// Register the staking hooks. NOTE: stakingKeeper is passed by reference
 	// above so that it will contain these hooks.
 	app.StakingKeeper.SetHooks(
@@ -391,6 +400,7 @@ func newApp(
 			app.DistrKeeper.Hooks(),
 			app.SlashingKeeper.Hooks(),
 			app.SignalKeeper.Hooks(),
+			app.ValAddrKeeper.Hooks(),
 		),
 	)
 
@@ -420,7 +430,7 @@ func newApp(
 
 	app.GovKeeper = govkeeper.NewKeeper(
 		encodingConfig.Codec, runtime.NewKVStoreService(keys[govtypes.StoreKey]), app.AccountKeeper, app.BankKeeper,
-		app.StakingKeeper, app.DistrKeeper, govMsgRouter{app.MsgServiceRouter()}, govtypes.DefaultConfig(), govModuleAddr,
+		app.StakingKeeper, app.DistrKeeper, govMsgRouter{app.MsgServiceRouter(), app.checkStoredBlockMaxBytesFloor}, govtypes.DefaultConfig(), govModuleAddr,
 	)
 	// Set legacy router for backwards compatibility with gov v1beta1
 	app.GovKeeper.SetLegacyRouter(govv1beta1.NewRouter())
@@ -493,13 +503,6 @@ func newApp(
 	app.ForwardingKeeper = forwardingkeeper.NewKeeper(
 		app.BankKeeper,
 		forwardingkeeper.NewWarpKeeperAdapter(&app.WarpKeeper),
-	)
-
-	app.ValAddrKeeper = valaddrkeeper.NewKeeper(
-		encodingConfig.Codec,
-		runtime.NewKVStoreService(keys[valaddrtypes.StoreKey]),
-		logger,
-		app.StakingKeeper,
 	)
 
 	// The validator-local promise cache backs the ValidatePaymentPromise query to
