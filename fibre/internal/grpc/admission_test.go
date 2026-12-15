@@ -176,12 +176,13 @@ func TestShrinkReservation(t *testing.T) {
 	require.NoError(t, err)
 	ctx := context.WithValue(t.Context(), reservationKey{}, r)
 
-	ShrinkReservation(ctx, 100)
-	require.EqualValues(t, 100, a.reserved.Load())
+	require.Equal(t, testMsg, a.reserved.Load())
+	ShrinkReservation(ctx, 10)
+	require.EqualValues(t, 10, a.reserved.Load())
 	ShrinkReservation(ctx, testMsg)
-	require.EqualValues(t, 100, a.reserved.Load(), "never grows")
+	require.EqualValues(t, 10, a.reserved.Load(), "never grows")
 	ShrinkReservation(t.Context(), 0)
-	require.EqualValues(t, 100, a.reserved.Load(), "no reservation in ctx")
+	require.EqualValues(t, 10, a.reserved.Load(), "no reservation in ctx")
 
 	r.release()
 	require.Zero(t, a.reserved.Load())
