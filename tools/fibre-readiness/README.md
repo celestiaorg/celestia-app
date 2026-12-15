@@ -29,7 +29,7 @@ curl -s "$RPC/validators?per_page=100" | jq -r --arg a "$ADDR" '.result.validato
 
 Exit status: 0 OK, 2 NOT OK, 1 error. A bad flag or a missing config writes no report; a later error writes it with an `error` field and whatever was measured, and a check it did not finish has `no_verdict` set or is absent. A run first removes the report in the current directory: keep a copy of one you still need.
 
-Send `readiness-report.json` to the Celestia team as described in the request you received.
+Email `readiness-report.json` to fibre-readiness@celestia.org.
 
 ## Output
 
