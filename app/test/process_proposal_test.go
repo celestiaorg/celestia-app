@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	ismtypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/types"
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v13/app"
 	"github.com/celestiaorg/celestia-app/v13/app/ante"
@@ -842,7 +843,7 @@ func ismMetadataHex(sigs int) string {
 // ismGasLimit returns a gas limit that pays for sigs ISM signatures and still
 // fits MaxSDKGas.
 func ismGasLimit(sigs int) uint64 {
-	return uint64(sigs)*appconsts.GasPerISMSignature + 5_000_000
+	return uint64(sigs)*ismtypes.GasPerSignatureRecovery + 5_000_000
 }
 
 // seedICAHostChannel writes the ICA host channel the test packets arrive on, so
