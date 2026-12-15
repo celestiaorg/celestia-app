@@ -30,7 +30,6 @@ func TestModuleOrder(t *testing.T) {
 		"minfee",
 		"interchainaccounts",
 		"packetfowardmiddleware",
-		"zkism",
 		"fibre",
 		"valaddr",
 	}, mm.OrderBeginBlockers)
@@ -87,7 +86,6 @@ func TestModuleOrder(t *testing.T) {
 		"circuit",
 		"hyperlane",
 		"warp",
-		"zkism",
 		"forwarding",
 		"fibre",
 		"valaddr",
