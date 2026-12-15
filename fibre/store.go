@@ -34,6 +34,20 @@ var ErrStoreNotFound = errors.New("no shard found in store")
 // ErrStoreIntegrity is returned when stored metadata is invalid.
 var ErrStoreIntegrity = errors.New("store integrity error")
 
+// errIndexedPutFailed marks an object PUT that failed after its metadata was
+// committed. The marker stays, holding its occupancy until the pruner deletes
+// the key and releases it.
+var errIndexedPutFailed = errors.New("indexed object put failed")
+
+// errPruneTooSoon rejects an object shard whose prune time is due before its
+// PUT could safely finish.
+var errPruneTooSoon = errors.New("shard prunes before its upload can finish")
+
+// objectPutPruneMargin is how long before its prune time an object PUT must
+// end, so that S3 has finished any PUT the client gave up on before the pruner
+// deletes its key.
+const objectPutPruneMargin = time.Minute
+
 // Store manages persistent storage of [PaymentPromise] and row data.
 // It provides indexed access by [Commitment], promise hash, and timestamp.
 type Store struct {
@@ -107,7 +121,7 @@ func openStore(ctx context.Context, cfg StoreConfig, filesystem vfs.FS) (*Store,
 // Put stores a [PaymentPromise] and [types.BlobShard] using a stage → publish
 // → commit pattern: write tmp under staging/, rename into shards/<commit>-<hash>,
 // then commit pebble metadata. A crash between rename and commit can leave an
-// orphan file.
+// orphan file. Object payloads commit the metadata before the PUT instead.
 // Puts for the same commitment but different promises are stored independently
 // without deduplication.
 func (s *Store) Put(ctx context.Context, promise *PaymentPromise, shard *types.BlobShard, pruneAt time.Time) error {
@@ -144,7 +158,8 @@ func (s *Store) Put(ctx context.Context, promise *PaymentPromise, shard *types.B
 	return s.commitAndStore(ctx, promise, promiseHash, shard, marker, pruneAt)
 }
 
-// commitAndStore writes the shard payload, then commits its Pebble metadata.
+// commitAndStore writes the shard payload and commits its Pebble metadata:
+// payload first for local storage, metadata first for object storage.
 func (s *Store) commitAndStore(
 	ctx context.Context,
 	promise *PaymentPromise,
@@ -169,7 +184,31 @@ func (s *Store) commitAndStore(
 		return fmt.Errorf("aborting store commit: %w", err)
 	}
 
-	// The marker routes the write and any commit-failure cleanup to the same backend.
+	// An object PUT that fails or is cancelled can still land in the bucket, so
+	// commit the metadata first and keep it if the PUT fails: the prune index
+	// then deletes whatever landed, and the marker holds its occupancy until
+	// then. A marker without a payload reads as missing, so a retry stores it.
+	// The commit does not sync, so a host crash can still orphan an object.
+	if tag, _, _ := decodeShardMarkerBackend(marker); tag == objectBackendTag {
+		// End the PUT well before pruneAt, so the pruner never deletes the key
+		// while the PUT can still land. A shard that close to its prune time is
+		// not stored at all.
+		ctx, cancel := context.WithDeadline(ctx, pruneAt.Add(-objectPutPruneMargin))
+		defer cancel()
+		if ctx.Err() != nil {
+			return errPruneTooSoon
+		}
+		if err := batch.Commit(pebbledb.NoSync); err != nil {
+			return fmt.Errorf("committing metadata: %w", err)
+		}
+		if err := s.shards.Put(ctx, marker, promise.Commitment, promiseHash, shard); err != nil {
+			return fmt.Errorf("storing shard payload: %w: %w", errIndexedPutFailed, err)
+		}
+		return nil
+	}
+
+	// Local storage writes the payload first, then the metadata, and removes the
+	// payload if the commit fails.
 	err = s.shards.Put(ctx, marker, promise.Commitment, promiseHash, shard)
 	if err != nil {
 		return fmt.Errorf("storing shard payload: %w", err)

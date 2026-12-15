@@ -429,7 +429,7 @@ func TestStoreConfiguredBackendSwitch(t *testing.T) {
 	cfg.ObjectStorage.ChainID = "test-chain"
 	cfg.ObjectStorage.ValidatorAddress = "test-validator"
 	shard := &types.BlobShard{Rows: []*types.BlobRow{{Index: 1, Data: []byte("data")}}}
-	pruneAt := time.Unix(60, 0)
+	pruneAt := time.Now().Add(time.Hour)
 	promise := &PaymentPromise{
 		ChainID: cfg.ObjectStorage.ChainID, SignerKey: secp256k1.GenPrivKey().PubKey().(*secp256k1.PubKey),
 		Commitment: generateCommitment(), CreationTimestamp: pruneAt, Signature: []byte{1},
