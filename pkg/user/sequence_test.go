@@ -386,7 +386,8 @@ func TestSequenceGapTxExecutesOnce(t *testing.T) {
 	resp, err := txClient.ConfirmTx(ctx, respB.TxHash)
 	require.NoError(t, err)
 	require.Equal(t, respB.TxHash, resp.TxHash)
-	require.EqualValues(t, sendAmount, received())
+	// The node reports B as committed before the app commits the state of that block, so wait for the balance.
+	require.Eventually(t, func() bool { return received() == sendAmount }, 10*time.Second, 100*time.Millisecond)
 
 	// The first client continues. The node answers a tx still in its mempool with the error the client expects.
 	require.NoError(t, cctx.WaitForNextBlock())
