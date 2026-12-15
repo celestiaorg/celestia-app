@@ -273,12 +273,8 @@ storage_backend = &quot;local&quot;
 <li>Fetch this server's validator consensus public key from the signer and find it in the validator set.</li>
 <li>Compute <code>validator.Set.Assign(promise.commitment, totalRows, originalRows, minRows, livenessThreshold)</code>.</li>
 <li>Verify the uploaded row indices exactly match this validator's assignment by count, membership, and duplicate checks.</li>
-<li>Validate the shard: all rows must be present and share one nonzero row size, each row must include data and proof, <code>promise.blob_size</code> must equal <code>row_size * originalRows</code>, <code>shard.rlcs</code> must unmarshal, and <code>rsema1d.Verifier.Verify</code> must accept the commitment, row proofs, and RLC vector.
-&lt;&lt;&lt;&lt;&lt;&lt;&lt; HEAD</li>
-<li>Serialize uploads with the same promise hash, honoring cancellation while waiting, and re-check storage. Reserve encoded storage size for a shard not already accounted for by its marker, then store the promise and shard. Reject an over-budget upload with <code>ResourceExhausted</code> and <code>RetryInfo</code>; release a new reservation if storage fails.
-=======</li>
-<li>Serialize uploads with the same promise hash, honoring cancellation while waiting, and re-check storage. Reserve encoded storage size for a shard not already accounted for by its marker, then store the promise and shard. Reject an over-budget upload with <code>ResourceExhausted</code> and <code>RetryInfo</code>. Release a new reservation on any store failure, except an object PUT that fails after its metadata commit, whose reservation stays until the shard is pruned. A local shard write waits up to 3 seconds for write capacity and is otherwise rejected with <code>ResourceExhausted</code> and <code>RetryInfo</code>.
-&gt;&gt;&gt;&gt;&gt;&gt;&gt; 2942b13 (fix(fibre): [medium] index object shards before the PUT so cancelled uploads are pruned (#8922))</li>
+<li>Validate the shard: all rows must be present and share one nonzero row size, each row must include data and proof, <code>promise.blob_size</code> must equal <code>row_size * originalRows</code>, <code>shard.rlcs</code> must unmarshal, and <code>rsema1d.Verifier.Verify</code> must accept the commitment, row proofs, and RLC vector.</li>
+<li>Serialize uploads with the same promise hash, honoring cancellation while waiting, and re-check storage. Reserve encoded storage size for a shard not already accounted for by its marker, then store the promise and shard. Reject an over-budget upload with <code>ResourceExhausted</code> and <code>RetryInfo</code>. Release a new reservation on any store failure, except an object PUT that fails after its metadata commit, whose reservation stays until the shard is pruned.</li>
 <li>Sign the payment promise with the validator signer and return the validator signature.</li>
 </ol>
 <p>The server stores before signing. A successful validator signature means the server accepted and stored the shard.</p>
@@ -311,11 +307,7 @@ staging/&lt;random&gt;                            temporary in-flight write
 <tr><td><code>UploadShard</code></td><td>assignment verification fails</td><td><code>InvalidArgument</code></td></tr>
 <tr><td><code>UploadShard</code></td><td>row, proof, RLC, upload-size, or commitment verification fails</td><td><code>InvalidArgument</code></td></tr>
 <tr><td><code>UploadShard</code></td><td>storage budget exceeded</td><td><code>ResourceExhausted</code>, with <code>RetryInfo</code></td></tr>
-<tr><td>&lt;&lt;&lt;&lt;&lt;&lt;&lt; HEAD</td><td></td><td></td></tr>
-<tr><td>=======</td><td></td><td></td></tr>
-<tr><td><code>UploadShard</code></td><td>shard writes busy (local disk slower than ingress)</td><td><code>ResourceExhausted</code>, with <code>RetryInfo</code> of 1-2 seconds</td></tr>
 <tr><td><code>UploadShard</code></td><td>object storage and the shard's prune time is less than one minute away when the upload starts</td><td><code>FailedPrecondition</code></td></tr>
-<tr><td>&gt;&gt;&gt;&gt;&gt;&gt;&gt; 2942b13 (fix(fibre): [medium] index object shards before the PUT so cancelled uploads are pruned (#8922))</td><td></td><td></td></tr>
 <tr><td><code>UploadShard</code></td><td>store write aborted by caller cancellation or deadline</td><td><code>Canceled</code> or <code>DeadlineExceeded</code></td></tr>
 <tr><td><code>UploadShard</code></td><td>store write or validator signing otherwise fails</td><td><code>Internal</code></td></tr>
 <tr><td><code>DownloadShard</code></td><td>invalid blob ID or unsupported blob version</td><td><code>InvalidArgument</code></td></tr>
