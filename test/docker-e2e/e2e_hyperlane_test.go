@@ -80,6 +80,8 @@ type ForwardingRequest struct {
 }
 
 func (s *HyperlaneTestSuite) SetupSuite() {
+	// Tastora caches keyrings by container name; isolate repeated runs, including -count.
+	s.T().Setenv("TMPDIR", s.T().TempDir())
 	s.logger = zaptest.NewLogger(s.T())
 	s.logger.Info("Setting up Celestia test suite: " + s.T().Name())
 	s.client, s.network = tastoradockertypes.Setup(s.T())
