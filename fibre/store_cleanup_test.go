@@ -7,11 +7,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-<<<<<<< HEAD
-	"github.com/aws/smithy-go"
-	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
-=======
->>>>>>> 2942b13 (fix(fibre): [medium] index object shards before the PUT so cancelled uploads are pruned (#8922))
 	pebbledb "github.com/cockroachdb/pebble/v2"
 	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/cockroachdb/pebble/v2/vfs/errorfs"

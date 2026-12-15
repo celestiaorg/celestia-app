@@ -215,21 +215,12 @@ func (s *Server) storeShard(ctx context.Context, log *slog.Logger, promise *Paym
 			span.SetStatus(codes.Error, "store upload aborted")
 			return status.Error(cancellationCode(ctxErr), "store upload aborted")
 		}
-<<<<<<< HEAD
-=======
-		if errors.Is(err, errShardWritesBusy) {
-			s.metrics.uploadShardRejected.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", "writes_busy")))
-			span.RecordError(err)
-			span.SetStatus(codes.Error, "shard writes busy")
-			return resourceExhausted("fibre shard writes busy", writesBusyRetryHint())
-		}
 		// The client sent the shard too close to its prune time to store it.
 		if errors.Is(err, errPruneTooSoon) {
 			log.WarnContext(ctx, "shard prunes before its upload can finish", "prune_at", pruneAt)
 			span.SetStatus(codes.Error, "shard prunes too soon")
 			return status.Error(grpccodes.FailedPrecondition, "shard prunes before its upload can finish")
 		}
->>>>>>> 2942b13 (fix(fibre): [medium] index object shards before the PUT so cancelled uploads are pruned (#8922))
 		log.ErrorContext(ctx, "failed to store upload data", "error", err)
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "failed to store upload data")

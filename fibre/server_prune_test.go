@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/grpc/codes"
