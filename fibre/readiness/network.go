@@ -57,13 +57,13 @@ type rateResult struct {
 }
 
 type networkResult struct {
-	Reference string     `json:"reference"`
-	RTT       float64    `json:"rtt_seconds"`
-	Download  rateResult `json:"download"`
-	Upload    rateResult `json:"upload"`
+	Reference string      `json:"reference"`
+	RTT       float64     `json:"rtt_seconds"`
+	Download  rateResult  `json:"download"`
+	Upload    *rateResult `json:"upload,omitempty"`
 }
 
-func (n *networkResult) ok() bool { return n.Download.OK && n.Upload.OK }
+func (n *networkResult) ok() bool { return n.Download.OK && n.Upload != nil && n.Upload.OK }
 
 type netBench struct {
 	client *http.Client
@@ -126,8 +126,12 @@ func checkNetwork(ctx context.Context, refURL string, ingress float64, p netPara
 	if res.Download, err = b.measure(ctx, "network download", down, false); err != nil {
 		return nil, err
 	}
-	res.Upload, err = b.measure(ctx, "network upload", up, true)
-	return res, err
+	upload, err := b.measure(ctx, "network upload", up, true)
+	if err != nil {
+		return res, err
+	}
+	res.Upload = &upload
+	return res, nil
 }
 
 // measure moves bytes at the target rate and divides what arrived by the time

@@ -1,7 +1,9 @@
 package readiness
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -156,4 +158,33 @@ func TestNetwork(t *testing.T) {
 	ref.cur.left.Store(0)
 	_, err = checkNetwork(t.Context(), srv.URL, ingress, p, io.Discard)
 	require.ErrorIs(t, err, errBusy)
+}
+
+func TestNetworkUnfinishedUpload(t *testing.T) {
+	ref := &refNode{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/up" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		ref.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	res, err := checkNetwork(t.Context(), srv.URL, newWorkload(0.0102).ingress(), netParams{duration: 200 * time.Millisecond}, io.Discard)
+	require.ErrorContains(t, err, "network upload")
+	require.NotNil(t, res)
+	require.Positive(t, res.Download.Result)
+	require.Nil(t, res.Upload)
+	require.False(t, res.ok())
+
+	report := Report{Network: res}
+	data, err := json.Marshal(report)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"download":`)
+	require.NotContains(t, string(data), `"upload":`)
+	var out bytes.Buffer
+	report.print(&out)
+	require.Contains(t, out.String(), "Network download")
+	require.NotContains(t, out.String(), "Network upload")
 }

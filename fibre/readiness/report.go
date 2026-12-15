@@ -190,8 +190,11 @@ func (r Report) print(out io.Writer) {
 	if n := r.Network; n != nil {
 		for _, d := range []struct {
 			name string
-			r    rateResult
-		}{{"Network download from reference node", n.Download}, {"Network upload to reference node", n.Upload}} {
+			r    *rateResult
+		}{{"Network download from reference node", &n.Download}, {"Network upload to reference node", n.Upload}} {
+			if d.r == nil {
+				continue
+			}
 			detail := ""
 			if d.r.FailedConns > 0 {
 				detail = fmt.Sprintf("%d of %d connections failed, such as: %s", d.r.FailedConns, d.r.Conns, d.r.FirstError)
