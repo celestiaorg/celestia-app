@@ -4,6 +4,7 @@
 
 - 2026-07-21: Initial draft
 - 2026-07-31: Implemented
+- 2026-12-10: A failed object PUT keeps its reservation until prune (PROTOCO-4105)
 
 ## Status
 
@@ -103,9 +104,9 @@ For each `UploadShard` request the server:
 1. Verifies the payment promise, the assignment, and the shard rows (`verifyPromise`, `verifyAssignment`, `verifyShard` in `fibre/server_upload.go`). A failure here returns an error, unchanged from today.
 2. Checks whether the shard is already stored. If it is (a replay), the server returns OK and stops. It does not touch occupancy.
 3. Otherwise checks occupancy: if the current store size plus this shard's bytes would exceed the budget, it rejects with `ResourceExhausted` and a retry-after hint. If there is room, it reserves the space by adding the shard's bytes to the count.
-4. Stores the shard and signs. If the store fails, it releases the reserved bytes and returns the error.
+4. Stores the shard and signs. If the store fails, it releases the reserved bytes and returns the error. An object PUT that fails after its metadata commit is the exception: its marker keeps the bytes reserved until the shard is pruned, because the object may still have landed.
 
-The check sits between the replay check and a successful store. A replay never reaches it, and a failed store releases the reservation, so space that never reaches disk is not held. Reserving at the check, rather than counting only after the store, keeps two concurrent uploads from both passing and overshooting the budget by more than a single shard. The counter is seeded from disk at startup and updated by exact byte deltas thereafter (see below), so it stays aligned with real disk use.
+The check sits between the replay check and a successful store. A replay never reaches it. Reserving at the check, rather than counting only after the store, keeps two concurrent uploads from both passing and overshooting the budget by more than a single shard. The counter is seeded from disk at startup and updated by exact byte deltas thereafter (see below), so it stays aligned with real disk use.
 
 ### Payment on a rejection
 
@@ -120,8 +121,8 @@ Because occupancy is a concrete number, a validator can expose it: a capacity en
 - **Budget.** Derived per node from the `FullStakeStorageBudget` governance parameter and the validator's stake (see Sizing), recomputed when stake changes. There is no operator-set budget; the validator's job is to provision at least this much disk.
 - **Occupancy counter.** An in-memory byte count of stored shards, seeded from the store's actual on-disk size at startup. Each admitted upload adds its stored size; each prune subtracts the exact bytes it freed.
 - **Seed on startup.** Occupancy is read from the store directory at startup, so a restart resumes at the real disk use, never at zero. There is no in-memory state to lose across a restart or crash — the store on disk is the source of truth.
-- **Exact delta accounting.** Rather than periodically resyncing the counter to the store size, it is kept aligned by exact deltas: seeded from disk at startup, moved up by each admission's reserved size and down by the exact bytes each prune frees. A store write that fails after publishing its file removes that file (guarded against a concurrent Put of the same shard), so bytes that never become durable are never left counted or left on disk. Admissions are counted the moment they are reserved, so the counter never sits below true occupancy — the safe direction.
-- **Reserve and release.** A pending upload's bytes are added at the admission check and removed if the store fails, so concurrent uploads cannot jointly exceed the budget by more than one shard.
+- **Exact delta accounting.** Rather than periodically resyncing the counter to the store size, it is kept aligned by exact deltas: seeded from disk at startup, moved up by each admission's reserved size and down by the exact bytes each prune frees. A store write that fails after publishing its file removes that file (guarded against a concurrent Put of the same shard), so bytes that never become durable are never left counted or left on disk. The exception is an object PUT that fails after its metadata commit: it stays counted until it is pruned, because the object may still have landed. Admissions are counted the moment they are reserved, so the counter never sits below true occupancy — the safe direction.
+- **Reserve and release.** A pending upload's bytes are added at the admission check and removed on any store failure, except an object PUT that fails after its metadata commit, whose bytes stay until the pruner deletes the key and releases them. Concurrent uploads therefore cannot jointly exceed the budget by more than one shard.
 - **Presence check.** The admission check is gated on a store-presence lookup so a replay of an accepted shard is not counted twice. `fibre/store.go` today has `Put` and `Get` but no `Has` and no size query, so both the presence lookup and the startup size read are small additions. This relates to ADR-025's promise cache but does not depend on it: if that cache lands, the presence check can read from it; if not, a direct store lookup is enough.
 - **Rejection.** `ResourceExhausted` plus a coarse retry-after (prune interval, or time to the oldest shard's expiry) in a gRPC `RetryInfo` detail.
 - **Metrics.** Add instruments under the existing `fibre.server.upload_shard.` namespace (`fibre/server_metrics.go`): a `rejected` counter (labeled by reason), plus `occupancy_bytes` and `budget_bytes` observable gauges reporting the current store size and the derived per-node budget. Gauges (not an up/down counter) because occupancy is read from the limiter's live counter on collection, so the reported value cannot drift from a missed increment. These are distinct from the existing `fibre.server.upload_shard.bytes`, which sums per-upload stored shard-row bytes (`len(rows) × row size`) on the success path.
