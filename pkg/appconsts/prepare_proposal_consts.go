@@ -12,9 +12,6 @@ const (
 	// MaxSDKMessages is the maximum number of SDK messages, aside from PFBs, that a block can contain.
 	MaxSDKMessages = 300
 
-	// MaxZKProofMessages bounds messages that verify a ZK proof or parse a verifying key in a block.
-	MaxZKProofMessages = 64
-
 	// MaxISMSignatures bounds the signatures that MsgProcessMessage metadata in
 	// a multisig ISM layout carries in a block, about 90 ms of secp256k1
 	// recovery with cgo or 350 ms in pure Go. It does not count recoveries by

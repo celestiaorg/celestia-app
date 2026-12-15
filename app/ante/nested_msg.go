@@ -4,7 +4,6 @@ import (
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/x/authz"
@@ -17,11 +16,10 @@ var _ sdk.AnteDecorator = NestedMsgDecorator{}
 // NestedMsgDecorator rejects messages wrapped in a MsgExec or MsgSubmitProposal
 // that must not skip the ante handler: MsgPayForBlobs, MsgPayForFibre, and the
 // fibre escrow messages (which would otherwise bypass PFF signature verification
-// or the proposal-time settlement replay). ZK proof messages are rejected in
-// governance proposals, including ISM creation's verifying-key pairing work,
-// because their deferred execution would bypass the per-block proof-work budget.
-// Hyperlane MsgProcessMessage is rejected there for the same reason, as is
-// MsgRecvPacket, whose ICA payload could carry one.
+// or the proposal-time settlement replay). Hyperlane MsgProcessMessage is
+// rejected in governance proposals, because its deferred execution would bypass
+// the per-block ISM signature budget, as is MsgRecvPacket, whose ICA payload
+// could carry one.
 // It also rejects a nested MsgExec or MsgSubmitProposal so
 // those can't be smuggled one level deeper.
 type NestedMsgDecorator struct{}
@@ -72,10 +70,6 @@ func rejectWrapped(msgs []sdk.Msg, container string) error {
 			return sdkerrors.ErrNotSupported.Wrapf("MsgExec inside %s is not supported", container)
 		case *govv1.MsgSubmitProposal:
 			return sdkerrors.ErrNotSupported.Wrapf("MsgSubmitProposal inside %s is not supported", container)
-		case *zkismtypes.MsgCreateInterchainSecurityModule, *zkismtypes.MsgUpdateInterchainSecurityModule, *zkismtypes.MsgSubmitMessages, *zkismtypes.MsgUpdateVerifyingKeys:
-			if container == "MsgSubmitProposal" {
-				return sdkerrors.ErrNotSupported.Wrapf("ZK proof verification inside %s is not supported", container)
-			}
 		case *hyperlanetypes.MsgProcessMessage:
 			if container == "MsgSubmitProposal" {
 				return sdkerrors.ErrNotSupported.Wrapf("MsgProcessMessage inside %s is not supported", container)

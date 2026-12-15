@@ -1,0 +1,12 @@
+syntax = "proto3";
+package celestia.pqaccount.v1;
+
+import "celestia/pqaccount/v1/params.proto";
+import "gogoproto/gogo.proto";
+
+option go_package = "github.com/celestiaorg/celestia-app/x/pqaccount/types";
+
+// GenesisState defines the pqaccount module's genesis state.
+message GenesisState {
+  Params params = 1 [(gogoproto.nullable) = false];
+}

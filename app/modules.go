@@ -21,12 +21,12 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/x/minfee"
 	minfeetypes "github.com/celestiaorg/celestia-app/v13/x/minfee/types"
 	minttypes "github.com/celestiaorg/celestia-app/v13/x/mint/types"
+	"github.com/celestiaorg/celestia-app/v13/x/pqaccount"
+	pqaccounttypes "github.com/celestiaorg/celestia-app/v13/x/pqaccount/types"
 	"github.com/celestiaorg/celestia-app/v13/x/signal"
 	signaltypes "github.com/celestiaorg/celestia-app/v13/x/signal/types"
 	"github.com/celestiaorg/celestia-app/v13/x/valaddr"
 	valaddrtypes "github.com/celestiaorg/celestia-app/v13/x/valaddr/types"
-	"github.com/celestiaorg/celestia-app/v13/x/zkism"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
 	"github.com/cosmos/cosmos-sdk/x/auth"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
@@ -90,7 +90,6 @@ var ModuleEncodingRegisters = []module.AppModuleBasic{
 	// hyperlane
 	hyperlanecore.AppModule{},
 	warp.AppModule{},
-	zkism.AppModule{},
 	// celestia
 	blob.AppModule{},
 	forwarding.AppModule{},
@@ -99,6 +98,7 @@ var ModuleEncodingRegisters = []module.AppModuleBasic{
 	signal.AppModule{},
 	fibre.AppModule{},
 	valaddr.AppModule{},
+	pqaccount.AppModule{},
 }
 
 func (app *App) setModuleOrder() {
@@ -127,7 +127,6 @@ func (app *App) setModuleOrder() {
 		minfeetypes.ModuleName,
 		icatypes.ModuleName,
 		packetforwardtypes.ModuleName,
-		zkismtypes.ModuleName,
 		fibretypes.ModuleName,
 		valaddrtypes.ModuleName,
 	}
@@ -198,10 +197,10 @@ func (app *App) setModuleOrder() {
 		circuittypes.ModuleName,
 		hyperlanetypes.ModuleName,
 		warptypes.ModuleName,
-		zkismtypes.ModuleName,
 		forwardingtypes.ModuleName,
 		fibretypes.ModuleName,
 		valaddrtypes.ModuleName,
+		pqaccounttypes.ModuleName,
 	}
 	app.ModuleManager.SetOrderInitGenesis(initGenesis...)
 	app.ModuleManager.SetOrderExportGenesis(initGenesis...)
@@ -233,8 +232,8 @@ func allStoreKeys() []string {
 		circuittypes.StoreKey,     // added in v4
 		hyperlanetypes.ModuleName, // added in v4
 		warptypes.ModuleName,      // added in v4
-		zkismtypes.StoreKey,       // added in v7
 		valaddrtypes.StoreKey,
 		fibretypes.StoreKey,
+		pqaccounttypes.StoreKey, // added in v13
 	}
 }

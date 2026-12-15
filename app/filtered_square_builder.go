@@ -126,7 +126,6 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 
 	var (
 		sdkMessageCount = 0
-		zkProofMsgCount = 0
 		ismSigCount     = 0
 		sdkGas          uint64
 		pfbMessageCount = 0
@@ -159,11 +158,6 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 		execMsgCount := countExecutableMsgs(sdkTx.GetMsgs())
 		if sdkMessageCount+execMsgCount > appconsts.MaxSDKMessages {
 			logger.Debug("skipping tx because the max SDK message count was reached", "tx", lazyTxHash(tx))
-			continue
-		}
-		zkProofCount := countZKProofMsgs(sdkTx.GetMsgs())
-		if zkProofMsgCount+zkProofCount > appconsts.MaxZKProofMessages {
-			logger.Debug("skipping tx because the max ZK proof message count was reached", "tx", tmbytes.HexBytes(coretypes.Tx(tx).Hash()))
 			continue
 		}
 		txISMSigCount := countISMSignatures(sdkTx.GetMsgs())
@@ -222,7 +216,6 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 		}
 
 		sdkMessageCount += execMsgCount
-		zkProofMsgCount += zkProofCount
 		ismSigCount += txISMSigCount
 		sdkGas += txGas
 		normalTxs[n] = tx

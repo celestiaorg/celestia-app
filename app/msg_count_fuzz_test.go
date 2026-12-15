@@ -6,7 +6,6 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/app/encoding"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v13/test/util/fuzzutil"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -50,19 +49,6 @@ func (b *fuzzMsgBuilder) next() (kind, size byte, ok bool) {
 	return r.Byte(), r.Byte(), true
 }
 
-func (b *fuzzMsgBuilder) zkMsg(op byte) sdk.Msg {
-	switch op % 4 {
-	case 0:
-		return &zkismtypes.MsgCreateInterchainSecurityModule{}
-	case 1:
-		return &zkismtypes.MsgUpdateInterchainSecurityModule{}
-	case 2:
-		return &zkismtypes.MsgSubmitMessages{}
-	default:
-		return &zkismtypes.MsgUpdateVerifyingKeys{}
-	}
-}
-
 func (b *fuzzMsgBuilder) icaPacket(kind byte, payload []byte) sdk.Msg {
 	data := icatypes.InterchainAccountPacketData{Type: icatypes.EXECUTE_TX, Data: payload}
 	port := icatypes.HostPortID
@@ -81,7 +67,7 @@ func (b *fuzzMsgBuilder) msg(depth int) (sdk.Msg, bool) {
 	}
 	size := int(sizeByte)
 	switch kind & 7 {
-	case 0, 7:
+	case 0, 4, 7:
 		return &banktypes.MsgSend{}, true
 	case 1:
 		if depth >= 2 {
@@ -106,17 +92,11 @@ func (b *fuzzMsgBuilder) msg(depth int) (sdk.Msg, bool) {
 	case 3:
 		msgs := make([]proto.Message, size%5)
 		for i := range msgs {
-			if (size+i)%2 == 0 {
-				msgs[i] = &banktypes.MsgSend{}
-			} else {
-				msgs[i] = b.zkMsg(byte(i))
-			}
+			msgs[i] = &banktypes.MsgSend{}
 		}
 		payload, err := icatypes.SerializeCosmosTx(b.cdc, msgs, icaEncodings[size%2])
 		require.NoError(b.t, err)
 		return b.icaPacket(kind, payload), true
-	case 4:
-		return b.zkMsg(sizeByte), true
 	case 5:
 		n := min(size*8, len(b.payload))
 		payload := b.payload[:n]
@@ -127,61 +107,52 @@ func (b *fuzzMsgBuilder) msg(depth int) (sdk.Msg, bool) {
 	}
 }
 
-// dispatched returns how many messages execution would run for msg, and how
-// many of them perform ZK proof work, under the channel encoding enc. ok is
-// false when the ante handler rejects the tx before execution.
-func dispatched(cdc codec.Codec, enc string, msg sdk.Msg, nested bool) (msgs, zk int, ok bool) {
+// dispatched returns how many messages execution would run for msg under the
+// channel encoding enc. ok is false when the ante handler rejects the tx
+// before execution.
+func dispatched(cdc codec.Codec, enc string, msg sdk.Msg, nested bool) (msgs int, ok bool) {
 	switch msg := msg.(type) {
 	case *authz.MsgExec:
 		if nested {
-			return 0, 0, false
+			return 0, false
 		}
 		inner, err := msg.GetMessages()
 		if err != nil {
-			return 0, 0, false
+			return 0, false
 		}
 		msgs = 1
 		for _, m := range inner {
-			n, z, ok := dispatched(cdc, enc, m, true)
+			n, ok := dispatched(cdc, enc, m, true)
 			if !ok {
-				return 0, 0, false
+				return 0, false
 			}
 			msgs += n
-			zk += z
 		}
-		return msgs, zk, true
+		return msgs, true
 	case *icahosttypes.MsgModuleQuerySafe:
-		return 1 + len(msg.Requests), 0, true
+		return 1 + len(msg.Requests), true
 	case *channeltypes.MsgRecvPacket:
 		if msg.Packet.DestinationPort != icatypes.HostPortID {
-			return 1, 0, true
+			return 1, true
 		}
 		var data icatypes.InterchainAccountPacketData
 		if err := data.UnmarshalJSON(msg.Packet.Data); err != nil || data.Type != icatypes.EXECUTE_TX {
-			return 1, 0, true
+			return 1, true
 		}
 		hosted, err := icatypes.DeserializeCosmosTx(cdc, data.Data, enc)
 		if err != nil {
-			return 1, 0, true
+			return 1, true
 		}
-		for _, m := range hosted {
-			if isZKProofTypeURL(sdk.MsgTypeURL(m)) {
-				zk++
-			}
-		}
-		return 1 + len(hosted), zk, true
+		return 1 + len(hosted), true
 	}
-	if isZKProofTypeURL(sdk.MsgTypeURL(msg)) {
-		return 1, 1, true
-	}
-	return 1, 0, true
+	return 1, true
 }
 
 // FuzzCountTxMsgs builds txs that mix sends, MsgExec wrappers, ICA query and
-// packet messages and ZK messages, round-trips them through the app's tx
+// packet messages, round-trips them through the app's tx
 // decoder and checks the proposal message counters against what execution
 // would dispatch. Counting more is safe; counting fewer lets a block execute
-// messages and proofs its per-block limits never accounted for.
+// messages its per-block limits never accounted for.
 func FuzzCountTxMsgs(f *testing.F) {
 	f.Add(msgScript(0, 0, 1, 3, 0, 0, 4, 0, 2, 5), []byte{}, false)
 	f.Add(msgScript(3, 4, 3, 7, 1, 2, 3, 3, 4, 0), []byte{}, true)
@@ -229,21 +200,17 @@ func fuzzCountTxMsgs(t *testing.T, config encoding.Config, script, payload []byt
 	}
 	msgs := tx.GetMsgs()
 
-	wantMsgs, wantZK := 0, 0
+	wantMsgs := 0
 	for _, m := range msgs {
-		n, z, ok := dispatched(cdc, enc, m, false)
+		n, ok := dispatched(cdc, enc, m, false)
 		if !ok {
 			return -1
 		}
 		wantMsgs += n
-		wantZK += z
 	}
 
 	if got := countExecutableMsgs(msgs); got <= appconsts.MaxSDKMessages {
 		require.GreaterOrEqual(t, got, wantMsgs, "message count undercounts execution")
-	}
-	if got := countZKProofMsgs(msgs); got <= appconsts.MaxZKProofMessages {
-		require.GreaterOrEqual(t, got, wantZK, "ZK proof count undercounts execution")
 	}
 	return wantMsgs
 }
@@ -253,7 +220,7 @@ func fuzzCountTxMsgs(t *testing.T, config encoding.Config, script, payload []byt
 // wrapped fan-out rather than rejected txs.
 func TestCountTxMsgsSeeds(t *testing.T) {
 	config := encoding.MakeConfig(ModuleEncodingRegisters...)
-	// A send, a MsgExec of a send and a ZK message, and a query with five requests.
+	// A send, a MsgExec of two sends, and a query with five requests.
 	require.Equal(t, 1+3+6, fuzzCountTxMsgs(t, config, msgScript(0, 0, 1, 2, 0, 0, 4, 0, 2, 5), nil, false))
 	// An ICA packet of four messages under each channel encoding.
 	require.Equal(t, 5, fuzzCountTxMsgs(t, config, msgScript(3, 4), nil, false))

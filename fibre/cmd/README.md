@@ -292,7 +292,7 @@ Startup fails if the saved record is corrupt, or if retained object shards have 
 
 ### Request memory and connection caps
 
-`max_request_memory` (default 16 GiB) bounds the bytes of request messages buffered in memory: every request is admitted against this budget before it is read, and rejected (retryably) when it is full. It is not an RSS bound — decode and verification allocate on top — so leave host headroom. See ADR-031.
+`max_request_memory` (default 16 GiB) bounds the bytes of request messages buffered in memory: every request is admitted against this budget before it is read, and rejected (retryably) when it is full. It is not an RSS bound — decode and verification allocate on top — so leave host headroom. See ADR-031. Keep it well above 2 × the max shard size (~260 MiB): uploads blocked on slow local shard writes can hold up to that much of it, and uploads queued for write capacity (up to 3 s) hold their request memory too.
 
 Connections are capped only for safety and fairness, and over-cap connections are closed at once rather than parked:
 
@@ -527,7 +527,7 @@ Resource attributes exported with every trace: `service.name=fibre`, `service.ve
 | `fibre.server.upload_shard.in_flight` | UpDownCounter | — | Concurrent UploadShard RPCs |
 | `fibre.server.upload_shard.duration` | Histogram (s) | `success`, `upload_size` | UploadShard RPC latency |
 | `fibre.server.upload_shard.bytes` | Counter (By) | — | Total shard row bytes stored |
-| `fibre.server.upload_shard.rejected` | Counter | `reason` | UploadShard RPCs rejected by the storage limiter |
+| `fibre.server.upload_shard.rejected` | Counter | `reason` | UploadShard RPCs rejected by the storage limiter (`budget_exceeded`) or busy local shard writes (`writes_busy`) |
 | `fibre.server.request.rejected` | Counter | `method`, `reason` | gRPC requests rejected by memory admission (`per_ip`, `memory_timeout`, `memory_overflow`) |
 | `fibre.server.request.reserved_bytes` | Gauge (By) | — | Request bytes reserved against `max_request_memory` |
 | `fibre.server.request.admission.waiting` | Gauge | — | Requests waiting for memory budget |

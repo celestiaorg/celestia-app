@@ -23,9 +23,9 @@ const (
 
 // ProcessMessageSignatures bounds the keys a multisig ISM recovers for a
 // MsgProcessMessage from its hex metadata length alone, for the per-block
-// MaxISMSignatures count. Metadata that fits neither multisig layout, such as a
-// ZK ISM merkle proof or aggregation ISM metadata, weighs zero. Execution gas,
-// charged by hyperlane-cosmos before every recovery, bounds those.
+// MaxISMSignatures count. Metadata that fits neither multisig layout, such as
+// aggregation ISM metadata, weighs zero. Execution gas, charged by
+// hyperlane-cosmos before every recovery, bounds those.
 func ProcessMessageSignatures(metadata string) int {
 	hexLen := len(strings.TrimPrefix(metadata, "0x"))
 	if hexLen%2 != 0 {
