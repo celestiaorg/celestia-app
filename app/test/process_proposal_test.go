@@ -8,11 +8,8 @@ import (
 	"testing"
 	"time"
 
-<<<<<<< HEAD
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
-=======
 	ismtypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/types"
->>>>>>> f26453a (fix(ante)!: [high] move ISM signature recovery gas to hyperlane-cosmos (#8952))
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v12/app"
 	"github.com/celestiaorg/celestia-app/v12/app/ante"

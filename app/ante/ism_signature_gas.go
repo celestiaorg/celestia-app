@@ -6,10 +6,6 @@ import (
 	storetypes "cosmossdk.io/store/types"
 	ismtypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/types"
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
-<<<<<<< HEAD
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
-=======
->>>>>>> f26453a (fix(ante)!: [high] move ISM signature recovery gas to hyperlane-cosmos (#8952))
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/x/authz"
@@ -26,15 +22,10 @@ const (
 )
 
 // ProcessMessageSignatures bounds the keys a multisig ISM recovers for a
-<<<<<<< HEAD
-// MsgProcessMessage from its hex metadata length alone. Metadata that fits
-// neither multisig layout, such as a ZK ISM merkle proof, weighs zero.
-=======
 // MsgProcessMessage from its hex metadata length alone, for the per-block
-// MaxISMSignatures count. Metadata that fits neither multisig layout, such as
-// aggregation ISM metadata, weighs zero. Execution gas, charged by
-// hyperlane-cosmos before every recovery, bounds those.
->>>>>>> f26453a (fix(ante)!: [high] move ISM signature recovery gas to hyperlane-cosmos (#8952))
+// MaxISMSignatures count. Metadata that fits neither multisig layout, such as a
+// ZK ISM merkle proof or aggregation ISM metadata, weighs zero. Execution gas,
+// charged by hyperlane-cosmos before every recovery, bounds those.
 func ProcessMessageSignatures(metadata string) int {
 	hexLen := len(strings.TrimPrefix(metadata, "0x"))
 	if hexLen%2 != 0 {
