@@ -19,6 +19,16 @@ import (
 	ethcommon "github.com/ethereum/go-ethereum/common"
 )
 
+// TestHyperlaneRequiredHooks exercises composed required hooks with the Hyperlane
+// relayer and validator. It checks:
+//   - Bidirectional transfers before installing the hooks.
+//   - Required aggregation of Merkle-tree, paid IGP, rate-limit, and pausable hooks.
+//   - EVM delivery verified by real 1-of-1 validator signatures.
+//   - Rate-limit rejection, time-based refill, and pause/unpause recovery.
+//   - Custom noop hooks cannot bypass required controls.
+//   - Rejected transfers preserve mailbox, Merkle tree, stored rate limit, IGP fees,
+//     token state, and escrow balance without emitting dispatch events.
+//   - Return transfers still release collateral after the hooks have run.
 func (s *HyperlaneTestSuite) TestHyperlaneRequiredHooks() {
 	if testing.Short() {
 		s.T().Skip("skipping Hyperlane hook relaying test in short mode")
