@@ -110,7 +110,9 @@ func (k *Keeper) Verify(ctx context.Context, ismId util.HexAddress, metadata []b
 		return false, errorsmod.Wrap(types.ErrIsmNotFound, err.Error())
 	}
 
-	k.Logger(ctx).Info("processing message", "id", message.Id().String(), "ism", ism.Id.String())
+	// Hash the message once: an aggregation ISM charges each sub-ISM for one pass.
+	messageId := message.Id()
+	k.Logger(ctx).Info("processing message", "id", messageId.String(), "ism", ism.Id.String())
 
 	proof, err := types.ParseMerkleProofMetadata(metadata)
 	if err != nil {
@@ -118,7 +120,7 @@ func (k *Keeper) Verify(ctx context.Context, ismId util.HexAddress, metadata []b
 	}
 
 	// The leaf is computed from the message, so only a message in the proven tree can match the root.
-	root := util.BranchRoot(message.Id(), proof.Branch, proof.Index)
+	root := util.BranchRoot(messageId, proof.Branch, proof.Index)
 
 	treeState, err := k.treeStates.Get(ctx, ism.Id.GetInternalId())
 	if err != nil && !errors.Is(err, collections.ErrNotFound) {
