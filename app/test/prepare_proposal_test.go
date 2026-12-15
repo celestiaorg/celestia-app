@@ -475,6 +475,15 @@ func TestPrepareProposalCappingNumberOfMessages(t *testing.T) {
 	}}, user.SetGasLimit(ismGasLimit(appconsts.MaxISMSignatures+1)), user.SetFee(10000))
 	require.NoError(t, err)
 	accountIndex++
+	// Claims the whole ISM signature budget with a gas limit that pays for the
+	// tx bytes but not for the signatures.
+	ismSigLowGasTx, _, err := signer.CreateTx([]sdk.Msg{&hyperlanetypes.MsgProcessMessage{
+		Relayer:  addrs[accountIndex].String(),
+		Metadata: ismMetadataHex(appconsts.MaxISMSignatures),
+		Message:  "0x",
+	}}, user.SetGasLimit(ismGasLimit(0)), user.SetFee(10000))
+	require.NoError(t, err)
+	accountIndex++
 
 	// Each declares half of MaxSDKGas, so only two fit a block.
 	halfGasTxs := make([][]byte, 0, 3)
@@ -527,6 +536,11 @@ func TestPrepareProposalCappingNumberOfMessages(t *testing.T) {
 		{
 			name:                 "dropping a transaction over the ISM signature budget on its own",
 			inputTransactions:    [][]byte{ismSigOverTx, ismSigTxs[0]},
+			expectedTransactions: ismSigTxs[:1],
+		},
+		{
+			name:                 "dropping a transaction whose gas limit does not cover its ISM signatures",
+			inputTransactions:    [][]byte{ismSigLowGasTx, ismSigTxs[0]},
 			expectedTransactions: ismSigTxs[:1],
 		},
 		{
