@@ -33,153 +33,89 @@ func (s *HyperlaneTestSuite) TestHyperlaneRequiredHooks() {
 	if testing.Short() {
 		s.T().Skip("skipping Hyperlane hook relaying test in short mode")
 	}
+
 	ctx := context.Background()
 	h := s.setupHyperlaneExportWith(ctx, hypValidatorKey)
-	signer := h.chain.GetFaucetWallet()
-	owner := signer.GetFormattedAddress()
+	owner := h.chain.GetFaucetWallet().GetFormattedAddress()
 	recipient := ethcommon.HexToAddress("0xaF9053bB6c4346381C77C2FeD279B17ABAfCDf4d")
 
 	// Establish both directions before installing the required hook composition.
 	s.sendToEVMViaMerkleTree(ctx, h, recipient, 1000)
 	s.AssertERC20Balance(ctx, h.reth, h.tokenRouter, recipient, big.NewInt(1000))
+
 	wallet, err := h.chain.CreateWallet(ctx, "hook-return-recipient")
 	s.Require().NoError(err)
+
 	returnRecipient, err := bech32ToBytes(wallet.FormattedAddress)
 	s.Require().NoError(err)
+
 	s.SendTransferRemoteTxEvm(ctx, h.reth, h.tokenRouter, h.celestiaDomain, returnRecipient, sdkmath.NewInt(500))
 	s.AssertBankBalance(ctx, h.chain, wallet.FormattedAddress, h.chain.Config.Denom, sdkmath.NewInt(500))
 
-	broadcaster := cosmos.NewBroadcaster(h.chain)
-	// Submit failures on-chain, so assertions exercise DeliverTx rollback rather than simulation.
-	broadcaster.ConfigureFactoryOptions(func(f sdktx.Factory) sdktx.Factory {
-		return f.WithGas(1_000_000).WithSimulateAndExecute(false)
+	rateID := s.createRequiredHook(ctx, h.chain, &pdtypes.MsgCreateRateLimitedHook{
+		Owner:     owner,
+		MailboxId: h.cfg.MailboxID,
 	})
-	broadcast := func(msg sdk.Msg) sdk.TxResponse {
-		s.T().Helper()
-		resp, err := broadcaster.BroadcastMessages(ctx, signer, msg)
-		s.Require().NoError(err)
-		return resp
-	}
-	succeed := func(msg sdk.Msg) sdk.TxResponse {
-		s.T().Helper()
-		resp := broadcast(msg)
-		s.Require().Equalf(uint32(0), resp.Code, "transaction failed: %s", resp.RawLog)
-		return resp
-	}
-	createHook := func(msg sdk.Msg) hyputil.HexAddress {
-		s.T().Helper()
-		resp := succeed(msg)
-		for _, event := range resp.Events {
-			switch event.Type {
-			case "hyperlane.core.post_dispatch.v1.EventCreateRateLimitedHook",
-				"hyperlane.core.post_dispatch.v1.EventCreatePausableHook",
-				"hyperlane.core.post_dispatch.v1.EventCreateAggregationHook":
-				typed, err := sdk.ParseTypedEvent(event)
-				s.Require().NoError(err)
-				switch e := typed.(type) {
-				case *pdtypes.EventCreateRateLimitedHook:
-					return e.RateLimitedHookId
-				case *pdtypes.EventCreatePausableHook:
-					return e.PausableHookId
-				case *pdtypes.EventCreateAggregationHook:
-					return e.AggregationHookId
-				}
-			}
-		}
-		s.T().Fatal("hook creation event missing")
-		return hyputil.HexAddress{}
-	}
-
-	rateID := createHook(&pdtypes.MsgCreateRateLimitedHook{Owner: owner, MailboxId: h.cfg.MailboxID})
-	pauseID := createHook(&pdtypes.MsgCreatePausableHook{Owner: owner, MailboxId: h.cfg.MailboxID})
+	pauseID := s.createRequiredHook(ctx, h.chain, &pdtypes.MsgCreatePausableHook{
+		Owner:     owner,
+		MailboxId: h.cfg.MailboxID,
+	})
 	igpID := s.createCustomIGP(ctx, h.chain, h.rethDomain)
+
 	capacity := pdtypes.RateLimitDuration // One raw token unit refills per second.
-	succeed(&pdtypes.MsgSetRateLimit{Owner: owner, HookId: rateID, TokenId: h.cfg.TokenID, MaxCapacity: capacity})
+	s.requireHookMessage(ctx, h.chain, &pdtypes.MsgSetRateLimit{
+		Owner:       owner,
+		HookId:      rateID,
+		TokenId:     h.cfg.TokenID,
+		MaxCapacity: capacity,
+	})
+
 	// Put the failing controls last to exercise rollback of earlier hook writes and fees.
-	aggregationID := createHook(&pdtypes.MsgCreateAggregationHook{
+	aggregationID := s.createRequiredHook(ctx, h.chain, &pdtypes.MsgCreateAggregationHook{
 		Owner: owner,
 		Hooks: []hyputil.HexAddress{h.cfg.MerkleTreeHookID, igpID, rateID, pauseID},
 	})
-	succeed(&coretypes.MsgSetMailbox{Owner: owner, MailboxId: h.cfg.MailboxID, RequiredHook: &aggregationID})
+	s.requireHookMessage(ctx, h.chain, &coretypes.MsgSetMailbox{
+		Owner:        owner,
+		MailboxId:    h.cfg.MailboxID,
+		RequiredHook: &aggregationID,
+	})
 
-	pd := pdtypes.NewQueryClient(h.chain.GetNode().GrpcConn)
-	core := coretypes.NewQueryClient(h.chain.GetNode().GrpcConn)
-	warp := warptypes.NewQueryClient(h.chain.GetNode().GrpcConn)
-	limitRequest := &pdtypes.QueryTokenRateLimitRequest{HookId: rateID.String(), TokenId: h.cfg.TokenID.String()}
-	limit := func() pdtypes.EffectiveTokenRateLimit {
-		s.T().Helper()
-		res, err := pd.TokenRateLimit(ctx, limitRequest)
-		s.Require().NoError(err)
-		return res.EffectiveTokenRateLimit
-	}
-	type hookState struct {
-		mailbox    coretypes.Mailbox
-		merkle     *pdtypes.QueryMerkleTreeHookResponse
-		token      *warptypes.QueryTokenResponse
-		limit      pdtypes.TokenRateLimit
-		fees       sdk.Coins
-		collateral sdkmath.Int
-	}
-	state := func() hookState {
-		s.T().Helper()
-		mailbox, err := core.Mailbox(ctx, &coretypes.QueryMailboxRequest{Id: h.cfg.MailboxID.String()})
-		s.Require().NoError(err)
-		merkle, err := pd.MerkleTreeHook(ctx, &pdtypes.QueryMerkleTreeHookRequest{Id: h.cfg.MerkleTreeHookID.String()})
-		s.Require().NoError(err)
-		token, err := warp.Token(ctx, &warptypes.QueryTokenRequest{Id: h.cfg.TokenID.String()})
-		s.Require().NoError(err)
-		return hookState{
-			mailbox: mailbox.Mailbox, merkle: merkle, token: token,
-			// CurrentLevel changes with block time; persisted bucket state must not change on failure.
-			limit: limit().TokenRateLimit,
-			fees:  s.queryIgpClaimable(ctx, h.chain, igpID),
-			collateral: *s.QueryBankBalance(ctx, h.chain,
-				authtypes.NewModuleAddress(warptypes.ModuleName).String(), h.chain.Config.Denom),
-		}
-	}
-	transfer := func(amount sdkmath.Int, customHook *hyputil.HexAddress) *warptypes.MsgRemoteTransfer {
-		return &warptypes.MsgRemoteTransfer{
-			Sender: owner, TokenId: h.cfg.TokenID, DestinationDomain: h.rethDomain,
-			Recipient: evm.PadAddress(recipient), Amount: amount, CustomHookId: customHook,
-			GasLimit: sdkmath.NewInt(1), MaxFee: sdk.NewInt64Coin(h.chain.Config.Denom, 200001),
-		}
-	}
-	reject := func(msg sdk.Msg, reason string) {
-		s.T().Helper()
-		before := state()
-		resp := broadcast(msg)
-		s.Require().NotZero(resp.Code, "expected hook rejection")
-		s.Require().Contains(resp.RawLog, reason)
-		s.Require().Equal(before, state(), "failed dispatch changed hook, mailbox, or collateral state")
-		for _, event := range resp.Events {
-			s.Require().NotEqual("hyperlane.core.v1.EventDispatch", event.Type, "failed dispatch leaked an event")
-		}
-	}
+	s.requireHookMessage(ctx, h.chain, newHookTransfer(h, recipient, capacity, nil))
 
-	succeed(transfer(capacity, nil))
 	expected := capacity.AddRaw(500)
 	s.AssertERC20Balance(ctx, h.reth, h.tokenRouter, recipient, expected.BigInt())
-	s.Require().True(limit().TokenRateLimit.FilledLevel.IsZero(), "transfer did not consume the full bucket")
+	s.Require().True(s.queryTokenRateLimit(ctx, h, rateID).TokenRateLimit.FilledLevel.IsZero(),
+		"transfer did not consume the full bucket")
 	s.Require().Equal("200001"+h.chain.Config.Denom, s.queryIgpClaimable(ctx, h.chain, igpID).String())
 	s.waitForCheckpoint(ctx, h.deployer, 1)
 
 	// The entire daily capacity cannot refill during this test, even if delivery takes time.
-	reject(transfer(capacity, nil), "rate limit exceeded")
-	reject(transfer(capacity, &h.cfg.HooksID), "rate limit exceeded")
+	s.assertHookTransferRejected(ctx, h, rateID, igpID,
+		newHookTransfer(h, recipient, capacity, nil), "rate limit exceeded")
+	s.assertHookTransferRejected(ctx, h, rateID, igpID,
+		newHookTransfer(h, recipient, capacity, &h.cfg.HooksID), "rate limit exceeded")
 
-	s.Require().Eventually(func() bool {
-		ctx, cancel := context.WithTimeout(ctx, time.Second)
-		defer cancel()
-		res, err := pd.TokenRateLimit(ctx, limitRequest)
-		return err == nil && res.EffectiveTokenRateLimit.CurrentLevel.GTE(sdkmath.NewInt(1))
-	}, time.Minute, time.Second, "bucket did not refill")
+	s.waitForHookRefill(ctx, h, rateID)
 
-	succeed(&pdtypes.MsgSetPausableHookPaused{Owner: owner, HookId: pauseID, Paused: true})
-	reject(transfer(sdkmath.NewInt(1), nil), "pausable hook paused")
-	reject(transfer(sdkmath.NewInt(1), &h.cfg.HooksID), "pausable hook paused")
-	succeed(&pdtypes.MsgSetPausableHookPaused{Owner: owner, HookId: pauseID, Paused: false})
+	s.requireHookMessage(ctx, h.chain, &pdtypes.MsgSetPausableHookPaused{
+		Owner:  owner,
+		HookId: pauseID,
+		Paused: true,
+	})
 
-	succeed(transfer(sdkmath.NewInt(1), &h.cfg.HooksID))
+	s.assertHookTransferRejected(ctx, h, rateID, igpID,
+		newHookTransfer(h, recipient, sdkmath.NewInt(1), nil), "pausable hook paused")
+	s.assertHookTransferRejected(ctx, h, rateID, igpID,
+		newHookTransfer(h, recipient, sdkmath.NewInt(1), &h.cfg.HooksID), "pausable hook paused")
+
+	s.requireHookMessage(ctx, h.chain, &pdtypes.MsgSetPausableHookPaused{
+		Owner:  owner,
+		HookId: pauseID,
+		Paused: false,
+	})
+	s.requireHookMessage(ctx, h.chain, newHookTransfer(h, recipient, sdkmath.NewInt(1), &h.cfg.HooksID))
+
 	expected = expected.AddRaw(1)
 	s.AssertERC20Balance(ctx, h.reth, h.tokenRouter, recipient, expected.BigInt())
 	s.waitForCheckpoint(ctx, h.deployer, 2)
@@ -188,4 +124,150 @@ func (s *HyperlaneTestSuite) TestHyperlaneRequiredHooks() {
 	// A return transfer still releases collateral after the composed hooks have run.
 	s.SendTransferRemoteTxEvm(ctx, h.reth, h.tokenRouter, h.celestiaDomain, returnRecipient, sdkmath.NewInt(1))
 	s.AssertBankBalance(ctx, h.chain, wallet.FormattedAddress, h.chain.Config.Denom, sdkmath.NewInt(501))
+}
+
+func (s *HyperlaneTestSuite) broadcastHookMessage(ctx context.Context, chain *cosmos.Chain, msg sdk.Msg) sdk.TxResponse {
+	s.T().Helper()
+
+	broadcaster := cosmos.NewBroadcaster(chain)
+	// Submit failures on-chain, so assertions exercise DeliverTx rollback rather than simulation.
+	broadcaster.ConfigureFactoryOptions(func(f sdktx.Factory) sdktx.Factory {
+		return f.WithGas(1_000_000).WithSimulateAndExecute(false)
+	})
+
+	resp, err := broadcaster.BroadcastMessages(ctx, chain.GetFaucetWallet(), msg)
+	s.Require().NoError(err)
+	return resp
+}
+
+func (s *HyperlaneTestSuite) requireHookMessage(ctx context.Context, chain *cosmos.Chain, msg sdk.Msg) sdk.TxResponse {
+	s.T().Helper()
+
+	resp := s.broadcastHookMessage(ctx, chain, msg)
+	s.Require().Equalf(uint32(0), resp.Code, "transaction failed: %s", resp.RawLog)
+	return resp
+}
+
+func (s *HyperlaneTestSuite) createRequiredHook(ctx context.Context, chain *cosmos.Chain, msg sdk.Msg) hyputil.HexAddress {
+	s.T().Helper()
+
+	resp := s.requireHookMessage(ctx, chain, msg)
+	for _, event := range resp.Events {
+		switch event.Type {
+		case "hyperlane.core.post_dispatch.v1.EventCreateRateLimitedHook",
+			"hyperlane.core.post_dispatch.v1.EventCreatePausableHook",
+			"hyperlane.core.post_dispatch.v1.EventCreateAggregationHook":
+			typed, err := sdk.ParseTypedEvent(event)
+			s.Require().NoError(err)
+
+			switch e := typed.(type) {
+			case *pdtypes.EventCreateRateLimitedHook:
+				return e.RateLimitedHookId
+			case *pdtypes.EventCreatePausableHook:
+				return e.PausableHookId
+			case *pdtypes.EventCreateAggregationHook:
+				return e.AggregationHookId
+			}
+		}
+	}
+
+	s.T().Fatal("hook creation event missing")
+	return hyputil.HexAddress{}
+}
+
+func newHookTransfer(h *hyperlaneExportSetup, recipient ethcommon.Address, amount sdkmath.Int, customHook *hyputil.HexAddress) *warptypes.MsgRemoteTransfer {
+	return &warptypes.MsgRemoteTransfer{
+		Sender:            h.chain.GetFaucetWallet().GetFormattedAddress(),
+		TokenId:           h.cfg.TokenID,
+		DestinationDomain: h.rethDomain,
+		Recipient:         evm.PadAddress(recipient),
+		Amount:            amount,
+		CustomHookId:      customHook,
+		GasLimit:          sdkmath.NewInt(1),
+		MaxFee:            sdk.NewInt64Coin(h.chain.Config.Denom, 200001),
+	}
+}
+
+func (s *HyperlaneTestSuite) queryTokenRateLimit(ctx context.Context, h *hyperlaneExportSetup, rateID hyputil.HexAddress) pdtypes.EffectiveTokenRateLimit {
+	s.T().Helper()
+
+	pd := pdtypes.NewQueryClient(h.chain.GetNode().GrpcConn)
+	res, err := pd.TokenRateLimit(ctx, &pdtypes.QueryTokenRateLimitRequest{
+		HookId:  rateID.String(),
+		TokenId: h.cfg.TokenID.String(),
+	})
+	s.Require().NoError(err)
+	return res.EffectiveTokenRateLimit
+}
+
+func (s *HyperlaneTestSuite) waitForHookRefill(ctx context.Context, h *hyperlaneExportSetup, rateID hyputil.HexAddress) {
+	s.T().Helper()
+
+	pd := pdtypes.NewQueryClient(h.chain.GetNode().GrpcConn)
+	request := &pdtypes.QueryTokenRateLimitRequest{
+		HookId:  rateID.String(),
+		TokenId: h.cfg.TokenID.String(),
+	}
+
+	s.Require().Eventually(func() bool {
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+
+		res, err := pd.TokenRateLimit(ctx, request)
+		return err == nil && res.EffectiveTokenRateLimit.CurrentLevel.GTE(sdkmath.NewInt(1))
+	}, time.Minute, time.Second, "bucket did not refill")
+}
+
+type hookState struct {
+	mailbox    coretypes.Mailbox
+	merkle     *pdtypes.QueryMerkleTreeHookResponse
+	token      *warptypes.QueryTokenResponse
+	limit      pdtypes.TokenRateLimit
+	fees       sdk.Coins
+	collateral sdkmath.Int
+}
+
+func (s *HyperlaneTestSuite) queryHookState(ctx context.Context, h *hyperlaneExportSetup, rateID, igpID hyputil.HexAddress) hookState {
+	s.T().Helper()
+
+	conn := h.chain.GetNode().GrpcConn
+	core := coretypes.NewQueryClient(conn)
+	pd := pdtypes.NewQueryClient(conn)
+	warp := warptypes.NewQueryClient(conn)
+
+	mailbox, err := core.Mailbox(ctx, &coretypes.QueryMailboxRequest{Id: h.cfg.MailboxID.String()})
+	s.Require().NoError(err)
+
+	merkle, err := pd.MerkleTreeHook(ctx, &pdtypes.QueryMerkleTreeHookRequest{Id: h.cfg.MerkleTreeHookID.String()})
+	s.Require().NoError(err)
+
+	token, err := warp.Token(ctx, &warptypes.QueryTokenRequest{Id: h.cfg.TokenID.String()})
+	s.Require().NoError(err)
+
+	return hookState{
+		mailbox: mailbox.Mailbox,
+		merkle:  merkle,
+		token:   token,
+		// CurrentLevel changes with block time; persisted bucket state must not change on failure.
+		limit: s.queryTokenRateLimit(ctx, h, rateID).TokenRateLimit,
+		fees:  s.queryIgpClaimable(ctx, h.chain, igpID),
+		collateral: *s.QueryBankBalance(ctx, h.chain,
+			authtypes.NewModuleAddress(warptypes.ModuleName).String(), h.chain.Config.Denom),
+	}
+}
+
+func (s *HyperlaneTestSuite) assertHookTransferRejected(ctx context.Context, h *hyperlaneExportSetup, rateID, igpID hyputil.HexAddress, msg *warptypes.MsgRemoteTransfer, reason string) {
+	s.T().Helper()
+
+	before := s.queryHookState(ctx, h, rateID, igpID)
+	resp := s.broadcastHookMessage(ctx, h.chain, msg)
+
+	s.Require().NotZero(resp.Code, "expected hook rejection")
+	s.Require().Contains(resp.RawLog, reason)
+	s.Require().Equal(before, s.queryHookState(ctx, h, rateID, igpID),
+		"failed dispatch changed hook, mailbox, or collateral state")
+
+	for _, event := range resp.Events {
+		s.Require().NotEqual("hyperlane.core.v1.EventDispatch", event.Type, "failed dispatch leaked an event")
+	}
 }
