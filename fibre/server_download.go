@@ -6,12 +6,8 @@ import (
 	"fmt"
 	"time"
 
-<<<<<<< HEAD
+	fibregrpc "github.com/celestiaorg/celestia-app/v12/fibre/internal/grpc"
 	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
-=======
-	fibregrpc "github.com/celestiaorg/celestia-app/v13/fibre/internal/grpc"
-	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
->>>>>>> 8804ca7 (fix(fibre): [high] size download admission reservations by the stored shard (#8927))
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
