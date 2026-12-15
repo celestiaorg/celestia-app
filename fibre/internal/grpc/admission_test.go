@@ -168,6 +168,26 @@ func TestAdmissionReceivedAndRelease(t *testing.T) {
 	require.Zero(t, a.reserved.Load())
 }
 
+// TestShrinkReservation: ShrinkReservation lowers the reservation in ctx, never
+// grows it, and is a no-op without one.
+func TestShrinkReservation(t *testing.T) {
+	a := newTestAdmission(t, testMsg, nil)
+	r, err := a.admit(t.Context(), "m", "")
+	require.NoError(t, err)
+	ctx := context.WithValue(t.Context(), reservationKey{}, r)
+
+	require.Equal(t, testMsg, a.reserved.Load())
+	ShrinkReservation(ctx, 10)
+	require.EqualValues(t, 10, a.reserved.Load())
+	ShrinkReservation(ctx, testMsg)
+	require.EqualValues(t, 10, a.reserved.Load(), "never grows")
+	ShrinkReservation(t.Context(), 0)
+	require.EqualValues(t, 10, a.reserved.Load(), "no reservation in ctx")
+
+	r.release()
+	require.Zero(t, a.reserved.Load())
+}
+
 func TestKeyedCounter(t *testing.T) {
 	c := newKeyedCounter(2)
 	require.True(t, c.tryAcquire("a"))
