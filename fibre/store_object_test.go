@@ -334,3 +334,54 @@ func (s *s3ObjectClientStub) DeleteObject(ctx context.Context, input *s3.DeleteO
 func (s *s3ObjectClientStub) DeleteObjects(ctx context.Context, input *s3.DeleteObjectsInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectsOutput, error) {
 	return s.deleteObjects(ctx, input, optFns...)
 }
+
+// TestObjectBackendGetSlots: with every GET slot taken, a GET waits and gives
+// up with its context without reaching storage, while uploads are not gated.
+func TestObjectBackendGetSlots(t *testing.T) {
+	backend := newObjectBackend(&s3ObjectClientStub{
+		getObject: func(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+			t.Error("GET reached storage without a slot")
+			return nil, errors.New("unexpected GET")
+		},
+		putObject: func(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+			return &s3.PutObjectOutput{}, nil
+		},
+	}, objectNamespace{Bucket: "bucket"})
+	for range maxObjectGets {
+		backend.gets <- struct{}{}
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err := backend.Get(ctx, Commitment{}, []byte{1})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NoError(t, backend.Put(t.Context(), Commitment{}, []byte{1}, packedTestShard(1)))
+}
+
+// TestObjectBackendGetReleasesSlot: every GET returns its slot, whether it
+// succeeds, finds nothing, or fails to decode.
+func TestObjectBackendGetReleasesSlot(t *testing.T) {
+	var encoded bytes.Buffer
+	require.NoError(t, writeShardBinary(&encoded, packedTestShard(1)))
+	responses := []func() (*s3.GetObjectOutput, error){
+		func() (*s3.GetObjectOutput, error) {
+			return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(encoded.Bytes()))}, nil
+		},
+		func() (*s3.GetObjectOutput, error) { return nil, &s3types.NoSuchKey{} },
+		func() (*s3.GetObjectOutput, error) {
+			return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader([]byte("corrupt")))}, nil
+		},
+	}
+	var calls int
+	backend := newObjectBackend(&s3ObjectClientStub{
+		getObject: func(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+			calls++
+			return responses[calls%len(responses)]()
+		},
+	}, objectNamespace{Bucket: "bucket"})
+	for range maxObjectGets + len(responses) {
+		_, _ = backend.Get(t.Context(), Commitment{}, []byte{1})
+	}
+	require.Equal(t, maxObjectGets+len(responses), calls, "every GET reached storage")
+	require.Empty(t, backend.gets)
+}
