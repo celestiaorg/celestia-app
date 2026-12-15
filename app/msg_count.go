@@ -7,7 +7,6 @@ import (
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v13/app/ante"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	txtypes "github.com/cosmos/cosmos-sdk/types/tx"
@@ -44,10 +43,9 @@ func countExecutableMsgs(msgs []sdk.Msg) int {
 // SDK txs. The mempool applies the same limits when it reaps.
 func blockLimits() abci.BlockLimits {
 	return abci.BlockLimits{
-		MaxSdkGas:          appconsts.MaxSDKGas,
-		MaxSdkMessages:     appconsts.MaxSDKMessages,
-		MaxZkProofMessages: appconsts.MaxZKProofMessages,
-		MaxIsmSignatures:   appconsts.MaxISMSignatures,
+		MaxSdkGas:        appconsts.MaxSDKGas,
+		MaxSdkMessages:   appconsts.MaxSDKMessages,
+		MaxIsmSignatures: appconsts.MaxISMSignatures,
 	}
 }
 
@@ -69,32 +67,6 @@ func txGasLimit(tx sdk.Tx) uint64 {
 // adding keeps an attacker chosen txGas from overflowing the sum.
 func fitsSDKGas(used, txGas uint64) bool {
 	return txGas <= appconsts.MaxSDKGas-used
-}
-
-// countZKProofMsgs counts messages that perform ZK proof verification or
-// verifying-key pairing work, including messages dispatched by authz and ICA wrappers.
-func countZKProofMsgs(msgs []sdk.Msg) int {
-	count := 0
-	for _, msg := range msgs {
-		count += zkProofMsgWeight(msg)
-		if count > appconsts.MaxZKProofMessages {
-			return count
-		}
-	}
-	return count
-}
-
-func zkProofMsgWeight(msg sdk.Msg) int {
-	switch msg := msg.(type) {
-	case *zkismtypes.MsgCreateInterchainSecurityModule, *zkismtypes.MsgUpdateInterchainSecurityModule, *zkismtypes.MsgSubmitMessages, *zkismtypes.MsgUpdateVerifyingKeys:
-		return 1
-	case *authz.MsgExec:
-		return execWeight(msg, zkProofMsgWeight)
-	case *channeltypes.MsgRecvPacket:
-		return countICAPacketZKProofMsgs(msg.Packet)
-	default:
-		return 0
-	}
 }
 
 // countISMSignatures counts the signatures Hyperlane MsgProcessMessage metadata
@@ -214,13 +186,6 @@ func countICAPacketMsgs(packet channeltypes.Packet) int {
 	return count
 }
 
-// countICAPacketZKProofMsgs returns how many ZK proof messages the ICA host
-// could dispatch. Malformed host payloads count over the limit because ante
-// validation occurs after proposal counting.
-func countICAPacketZKProofMsgs(packet channeltypes.Packet) int {
-	return countICAPacketWeighted(packet, zkProofTypeURLWeight, appconsts.MaxZKProofMessages+1)
-}
-
 // countICAPacketISMSignatures fails closed on a MsgProcessMessage in an ICA
 // payload: the wire-level walk sees type URLs, not metadata lengths.
 func countICAPacketISMSignatures(packet channeltypes.Packet) int {
@@ -240,13 +205,6 @@ func countICAPacketWeighted(packet channeltypes.Packet, weigh func(typeURL strin
 		return over
 	}
 	return count
-}
-
-func zkProofTypeURLWeight(typeURL string) int {
-	if isZKProofTypeURL(typeURL) {
-		return 1
-	}
-	return 0
 }
 
 // ismTypeURLWeight counts a MsgProcessMessage as over budget; see above.
@@ -298,28 +256,19 @@ func protoAnyTypeURL(bz []byte) (string, bool) {
 
 // isFanOutTypeURL reports whether a message dispatches further messages, which
 // the wire-level ICA counter cannot see into. None are on the default ICA allow
-// list, so fail closed if governance allows one rather than letting inner proof
-// work bypass the counter. See TestIcaAllowMessagesExcludeFanOutMsgs.
+// list, so fail closed if governance allows one rather than letting inner work
+// bypass the counter. See TestIcaAllowMessagesExcludeFanOutMsgs.
 func isFanOutTypeURL(typeURL string) bool {
 	return typeURL == execTypeURL || typeURL == submitProposalTypeURL || typeURL == recvPacketTypeURL
-}
-
-func isZKProofTypeURL(typeURL string) bool {
-	return typeURL == createZKISMTypeURL || typeURL == updateZKISMTypeURL ||
-		typeURL == submitZKMessagesTypeURL || typeURL == updateVerifyingKeysTypeURL
 }
 
 // Type URLs the ICA payload walks compare each entry against, computed once
 // because sdk.MsgTypeURL allocates.
 var (
-	execTypeURL                = sdk.MsgTypeURL(&authz.MsgExec{})
-	submitProposalTypeURL      = sdk.MsgTypeURL(&govv1.MsgSubmitProposal{})
-	recvPacketTypeURL          = sdk.MsgTypeURL(&channeltypes.MsgRecvPacket{})
-	createZKISMTypeURL         = sdk.MsgTypeURL(&zkismtypes.MsgCreateInterchainSecurityModule{})
-	updateZKISMTypeURL         = sdk.MsgTypeURL(&zkismtypes.MsgUpdateInterchainSecurityModule{})
-	submitZKMessagesTypeURL    = sdk.MsgTypeURL(&zkismtypes.MsgSubmitMessages{})
-	updateVerifyingKeysTypeURL = sdk.MsgTypeURL(&zkismtypes.MsgUpdateVerifyingKeys{})
-	processMessageTypeURL      = sdk.MsgTypeURL(&hyperlanetypes.MsgProcessMessage{})
+	execTypeURL           = sdk.MsgTypeURL(&authz.MsgExec{})
+	submitProposalTypeURL = sdk.MsgTypeURL(&govv1.MsgSubmitProposal{})
+	recvPacketTypeURL     = sdk.MsgTypeURL(&channeltypes.MsgRecvPacket{})
+	processMessageTypeURL = sdk.MsgTypeURL(&hyperlanetypes.MsgProcessMessage{})
 )
 
 // countProtoMsgs counts the entries of a proto3 encoded CosmosTx, or -1 if the

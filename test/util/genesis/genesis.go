@@ -280,9 +280,9 @@ func (g *Genesis) ExportBytes() ([]byte, error) {
 		mods := g.genOps
 		if g.appVersion < 12 {
 			// The embedded binaries (v3-v11) parse this genesis and reject fields
-			// their zkism, mint, distribution and ibc modules do not know. Apply
-			// the strips last so they also cover state set by earlier modifiers.
-			mods = append(append([]Modifier{}, mods...), StripZkismV11Fields(), StripMintGenesisFields(), StripForkGenesisFields())
+			// their mint, distribution and ibc modules do not know. Apply the
+			// strips last so they also cover state set by earlier modifiers.
+			mods = append(append([]Modifier{}, mods...), StripMintGenesisFields(), StripForkGenesisFields())
 		}
 		return DocumentBytes(
 			tempApp.DefaultGenesis(),

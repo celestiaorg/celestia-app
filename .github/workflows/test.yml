@@ -15,7 +15,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ${{ github.event_name != 'pull_request' && vars.TRUSTED_CI_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
 
       - uses: ./.github/actions/setup-go
 
@@ -36,7 +36,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ${{ github.event_name != 'pull_request' && vars.TRUSTED_CI_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
       - uses: ./.github/actions/setup-go
         with:
           module-directory: test/docker-e2e
@@ -79,7 +79,7 @@ jobs:
           - package: "github.com/celestiaorg/celestia-app/v13/fibre/..."
           - package: "github.com/celestiaorg/celestia-app/v13/tools/chainbuilder"
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
 
       - uses: ./.github/actions/setup-go
 
@@ -105,7 +105,7 @@ jobs:
     if: github.event_name == 'merge_group'
     runs-on: ${{ github.event_name != 'pull_request' && vars.TRUSTED_CI_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
       - uses: ./.github/actions/setup-go
       - run: go test -timeout 30m ./test/util/...
 
@@ -114,7 +114,7 @@ jobs:
     # other job is x86 and only builds the portable code.
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
 
       - uses: ./.github/actions/setup-go
         with:
@@ -145,7 +145,7 @@ jobs:
     needs: [go-test, test-util, test-scripts, test-e2e-compile, test-multiplexer, build-e2e-artifacts, test-docker-e2e, test-arm64]
     if: always()
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
       - name: Check test results
         env:
           CI_EVENT_NAME: ${{ github.event_name }}
@@ -158,7 +158,7 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ${{ github.event_name != 'pull_request' && vars.TRUSTED_CI_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
 
       - uses: ./.github/actions/setup-go
 
@@ -172,7 +172,7 @@ jobs:
     runs-on: ${{ github.event_name != 'pull_request' && vars.TRUSTED_CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
 
       - name: Generate image tag
         id: tag
@@ -287,10 +287,6 @@ jobs:
               gcr.io/abacus-labs-dev/hyperlane-agent:agents-v1.7.0
               ghcr.io/evstack/ev-reth:v0.2.2 ghcr.io/evstack/ev-node-evm:v1.0.0-rc.4
               ghcr.io/celestiaorg/celestia-node:v0.34.1-corto ghcr.io/celestiaorg/forwarding-relayer:sha-5c65d4f
-          - testcase: TestHyperlaneZKIsmStateTransition
-            entrypoint: TestHyperlaneTestSuite
-          - testcase: TestHyperlaneZKIsmStateMembership
-            entrypoint: TestHyperlaneTestSuite
 
     steps:
       - name: Start pulling images

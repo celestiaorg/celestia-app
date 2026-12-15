@@ -22,6 +22,9 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
+// haltedAfter is how long the client may go without a successful broadcast: txs behind an expired tx wait for their timeout heights.
+const haltedAfter = time.Minute
+
 type Config struct {
 	MochaEndpoint   string
 	BlobSizeKB      int
@@ -78,7 +81,7 @@ func RunLoadTest(cfg Config) error {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-ticker.C:
-				if time.Since(time.Unix(0, lastSuccess.Load())) > 10*time.Second {
+				if time.Since(time.Unix(0, lastSuccess.Load())) > haltedAfter {
 					return fmt.Errorf("TxClient appears halted: no successful submission recently")
 				}
 

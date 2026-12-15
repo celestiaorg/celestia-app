@@ -9,7 +9,6 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/app/encoding"
 	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
-	zkismtypes "github.com/celestiaorg/celestia-app/v13/x/zkism/types"
 	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
@@ -34,10 +33,6 @@ func TestNestedMsgDecorator(t *testing.T) {
 	proposalWithNestedProposal := newMsgSubmitProposal(t, newMsgSubmitProposal(t, &banktypes.MsgSend{}))
 	proposalWithPayForBlobs := newMsgSubmitProposal(t, &blobtypes.MsgPayForBlobs{})
 	proposalWithPayForFibre := newMsgSubmitProposal(t, &fibretypes.MsgPayForFibre{})
-	proposalWithZKProof := newMsgSubmitProposal(t, &zkismtypes.MsgUpdateInterchainSecurityModule{})
-	proposalWithISMCreation := newMsgSubmitProposal(t, &zkismtypes.MsgCreateInterchainSecurityModule{})
-	proposalWithVerifyingKeyUpdate := newMsgSubmitProposal(t, &zkismtypes.MsgUpdateVerifyingKeys{})
-	msgExecWithISMCreation := authz.NewMsgExec(sdk.AccAddress{}, []sdk.Msg{&zkismtypes.MsgCreateInterchainSecurityModule{}})
 	proposalWithProcessMessage := newMsgSubmitProposal(t, &hyperlanetypes.MsgProcessMessage{})
 	msgExecWithProcessMessage := authz.NewMsgExec(sdk.AccAddress{}, []sdk.Msg{&hyperlanetypes.MsgProcessMessage{}})
 	proposalWithRecvPacket := newMsgSubmitProposal(t, &channeltypes.MsgRecvPacket{})
@@ -108,25 +103,6 @@ func TestNestedMsgDecorator(t *testing.T) {
 			name:    "Reject proposal with MsgPayForFibre",
 			msg:     proposalWithPayForFibre,
 			wantErr: sdkerrors.ErrNotSupported,
-		},
-		{
-			name:    "Reject proposal with ZK proof",
-			msg:     proposalWithZKProof,
-			wantErr: sdkerrors.ErrNotSupported,
-		},
-		{
-			name:    "Reject proposal with verifying-key pairing work",
-			msg:     proposalWithISMCreation,
-			wantErr: sdkerrors.ErrNotSupported,
-		},
-		{
-			name:    "Reject proposal with verifying-key rotation pairing work",
-			msg:     proposalWithVerifyingKeyUpdate,
-			wantErr: sdkerrors.ErrNotSupported,
-		},
-		{
-			name: "Accept authz with budgeted verifying-key pairing work",
-			msg:  &msgExecWithISMCreation,
 		},
 		{
 			name:    "Reject proposal with Hyperlane MsgProcessMessage",

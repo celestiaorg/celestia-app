@@ -92,6 +92,10 @@ func (app App) RegisterUpgradeHandlers() {
 					return nil, fmt.Errorf("failed to ensure blob params: %w", err)
 				}
 			}
+			// x/zkism is removed in v13. The store loader deletes its store;
+			// drop its entry from the module version map too, so queries stop
+			// reporting it.
+			app.deleteModuleVersion(sdkCtx, zkismStoreKey)
 			versionMap, err := app.ModuleManager.RunMigrations(ctx, app.configurator, fromVM)
 			if err != nil {
 				return nil, err
@@ -123,31 +127,48 @@ func (app App) RegisterUpgradeHandlers() {
 	}
 }
 
-// v13StoreLoader adds the x/pqaccount store, new in v13, when the next block
-// runs the v13 upgrade and the last commit does not have the store yet. The
-// store can already exist: on a chain whose app version 12 blocks ran on this
-// binary, and at later upgrades, because upgradeName follows appconsts.Version.
-// Adding an existing store fails to load, so the loader skips it then.
-// RunMigrations then runs InitGenesis with the default params, so ML-DSA-65
-// keys stay disabled.
+// zkismStoreKey is the store and module name of x/zkism, removed in v13.
+const zkismStoreKey = "zkism"
+
+// v13StoreLoader applies the v13 store changes when the next block runs the
+// v13 upgrade. It adds the x/pqaccount store unless the last commit already has
+// it: on a chain whose app version 12 blocks ran on this binary, and at later
+// upgrades, because upgradeName follows appconsts.Version. Adding an existing
+// store fails to load. It deletes the x/zkism store if the last commit still
+// has it; the store only deletes a mounted store, so the loader mounts the
+// zkism key for this load and the next commit drops it. RunMigrations then runs
+// InitGenesis for x/pqaccount with the default params, so ML-DSA-65 keys stay
+// disabled.
 func v13StoreLoader(upgradeHeight int64) baseapp.StoreLoader {
 	return func(ms storetypes.CommitMultiStore) error {
 		last := ms.LastCommitID().Version
 		if upgradeHeight != last+1 {
 			return ms.LoadLatestVersion()
 		}
-		has, err := hasStore(ms, last, pqaccounttypes.StoreKey)
+		hasPqAccount, err := hasStore(ms, last, pqaccounttypes.StoreKey)
 		if err != nil {
 			return err
 		}
-		if has {
+		hasZkism, err := hasStore(ms, last, zkismStoreKey)
+		if err != nil {
+			return err
+		}
+		upgrades := &storetypes.StoreUpgrades{}
+		if !hasPqAccount {
+			upgrades.Added = []string{pqaccounttypes.StoreKey}
+		}
+		if hasZkism {
+			ms.MountStoreWithDB(storetypes.NewKVStoreKey(zkismStoreKey), storetypes.StoreTypeIAVL, nil)
+			upgrades.Deleted = []string{zkismStoreKey}
+		}
+		if len(upgrades.Added) == 0 && len(upgrades.Deleted) == 0 {
 			return ms.LoadLatestVersion()
 		}
-		return ms.LoadLatestVersionAndUpgrade(&storetypes.StoreUpgrades{Added: []string{pqaccounttypes.StoreKey}})
+		return ms.LoadLatestVersionAndUpgrade(upgrades)
 	}
 }
 
-// hasStore reports whether the commit at version holds the store name.
+// hasStore reports whether the commit at version has a store named name.
 func hasStore(ms storetypes.CommitMultiStore, version int64, name string) (bool, error) {
 	rs, ok := ms.(interface {
 		GetCommitInfo(int64) (*storetypes.CommitInfo, error)
@@ -165,6 +186,12 @@ func hasStore(ms storetypes.CommitMultiStore, version int64, name string) (bool,
 		}
 	}
 	return false, nil
+}
+
+// deleteModuleVersion removes name from the x/upgrade module version map.
+func (app App) deleteModuleVersion(ctx sdk.Context, name string) {
+	store := ctx.KVStore(app.keys[upgradetypes.StoreKey])
+	store.Delete(append([]byte{upgradetypes.VersionMapByte}, name...))
 }
 
 // rescaleForBlockInterval sets the parameters whose meaning depends on the
