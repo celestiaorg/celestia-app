@@ -13,6 +13,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/stretchr/testify/require"
@@ -21,6 +22,41 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
+
+func TestObjectGetSlotWait(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
+	backend := newObjectBackend(&s3ObjectClientStub{getObject: func(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+		return nil, ErrStoreNotFound
+	}}, objectNamespace{Bucket: "bucket"})
+	metrics, err := newServerMetrics(provider.Meter("test"), newOccupancy(0))
+	require.NoError(t, err)
+	backend.metrics = metrics
+	backend.gets = make(chan struct{}, 1)
+	backend.gets <- struct{}{}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = backend.Get(ctx, Commitment{}, []byte{1})
+	require.ErrorIs(t, err, context.Canceled)
+	<-backend.gets
+	_, err = backend.Get(t.Context(), Commitment{}, []byte{1})
+	require.ErrorIs(t, err, ErrStoreNotFound)
+
+	var collected metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &collected))
+	for _, scope := range collected.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name == "fibre.server.backend.get.slot_wait" {
+				points := m.Data.(metricdata.Histogram[float64]).DataPoints
+				require.Len(t, points, 1)
+				require.Equal(t, uint64(1), points[0].Count)
+				return
+			}
+		}
+	}
+	t.Fatal("missing GET slot wait histogram")
+}
 
 func TestBackendGetMetrics(t *testing.T) {
 	reader := sdkmetric.NewManualReader()

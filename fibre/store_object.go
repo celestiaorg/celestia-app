@@ -20,8 +20,16 @@ import (
 
 const maxObjectDeleteBatchSize = 1000
 
-// objectReadBufferSize is the read buffer of each shard object GET.
+// objectReadBufferSize caps the read buffer of each shard object GET.
 const objectReadBufferSize = 1 << 20
+
+// Direct backend reads without a marker keep the full buffer.
+func objectReadBuffer(size int64) int64 {
+	if size <= 0 {
+		return objectReadBufferSize
+	}
+	return min(size, objectReadBufferSize)
+}
 
 type s3ObjectClient interface {
 	PutObject(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error)
@@ -92,16 +100,20 @@ func objectPutOptions(options *s3.Options) {
 }
 
 func (b *objectBackend) Get(ctx context.Context, commitment Commitment, promiseHash []byte) (*types.BlobShard, error) {
-	return b.getShard(ctx, b.objectKey(commitment, promiseHash), nil)
+	return b.getShard(ctx, b.objectKey(commitment, promiseHash), nil, 0)
 }
 
 // getShard reads the shard stored at key, or in byte range rng of it when set.
-func (b *objectBackend) getShard(ctx context.Context, key string, rng *string) (_ *types.BlobShard, err error) {
+func (b *objectBackend) getShard(ctx context.Context, key string, rng *string, size int64) (_ *types.BlobShard, err error) {
 	ctx, cancel := context.WithTimeout(ctx, b.requestTimeout)
 	defer cancel()
+	start := time.Now()
 	select {
 	case b.gets <- struct{}{}:
 		defer func() { <-b.gets }()
+		if b.metrics != nil {
+			b.metrics.backendGetSlotWait.Record(ctx, time.Since(start).Seconds())
+		}
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -124,7 +136,7 @@ func (b *objectBackend) getShard(ctx context.Context, key string, rng *string) (
 	}
 	defer output.Body.Close()
 
-	reader := bufio.NewReaderSize(b.metrics.backendReader(ctx, storageBackendObject, output.Body), objectReadBufferSize)
+	reader := bufio.NewReaderSize(b.metrics.backendReader(ctx, storageBackendObject, output.Body), int(objectReadBuffer(size)))
 	shard, err := readShardBinary(reader)
 	if err != nil {
 		return nil, fmt.Errorf("decoding shard object: %w", err)

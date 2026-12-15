@@ -112,5 +112,5 @@ func (s *Server) DownloadShard(ctx context.Context, req *types.DownloadShardRequ
 // and the buffers of the connection it holds. Near the max message size the
 // bound exceeds the max reservation, so the shrink is a no-op there.
 func downloadReservation(size int64) int64 {
-	return 3*size + objectReadBufferSize + objectConnMemory
+	return 3*size + objectReadBuffer(size) + objectConnMemory
 }
