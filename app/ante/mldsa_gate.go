@@ -41,8 +41,17 @@ func NewMlDsaGateDecorator(accountKeeper ante.AccountKeeper, params MlDsaParams,
 
 func (d MlDsaGateDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
 	// Read state without charging gas, so the gate does not change the gas
-	// of any tx. The work is one params read and one account read per
-	// authorizing address, which the tx size gas already bounds.
+	// of any tx. The work is one params read and, while ML-DSA-65 keys are
+	// disabled, one account read per authorizing address. Protocol limits
+	// bound this work:
+	//   - MaxSDKMessages bounds the number of addresses: the signers, the
+	//     fee granter, and the signers of top-level MsgExec inner messages.
+	//   - The stored keys are small. An account stores a key only through
+	//     SetPubKeyDecorator, and ValidateSigCountDecorator runs later in the
+	//     same ante pass, so a stored multisig has at most TxSigLimit leaf
+	//     keys. The Any unpacker limits multisig nesting depth. While this
+	//     gate is active it rejects ML-DSA-65 members, so the leaves are
+	//     classical keys.
 	unmetered := ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
 	if d.params.IsMlDsa65Enabled(unmetered) {
 		return next(ctx, tx, simulate)
