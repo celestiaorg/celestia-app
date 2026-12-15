@@ -18,6 +18,8 @@ On startup, a v12 binary raises `ttl-num-blocks` below 117 to 117 (was 36) and `
 
 **Throughput**: `MaxBytes` (32 MiB) and the square size are unchanged, so the maximum data rate rises with the block rate, up to ~40 MiB/s at 0.8s blocks (~12 MiB/s at 2.6s). The per-block message caps become 300 SDK messages (was 600) and 500 PayForFibre messages (was 200); with 200 PFBs the count caps sum to celestia-core's 1,000-tx block limit. CheckTx rejects a tx with more than 300 SDK messages, counting those inside MsgExec and ICA packets. Each SDK message a tx counts beyond the first costs 20,000 extra gas (v11 has no such charge): clients that set gas without simulating must add it, so a batched MsgSend needs ~42–56k gas.
 
+**Hyperlane**: hyperlane-cosmos v1.4.1 charges gas while `MsgProcessMessage` executes: 36,000 before every signature a multisig ISM recovers, and 1 per message byte for each sub-ISM of an aggregation ISM. A tx is rejected before inclusion unless its gas limit covers 36,000 for each signature its `MsgProcessMessage` metadata carries. A `MsgProcessMessage` that passes this check but still runs out of gas is included in a block and fails, and its fee is still paid. Relayers that set gas without simulating must cover these charges.
+
 **`x/signal`**:
 
 - The 5/6 upgrade threshold is computed exactly as `ceil(total_power * 5 / 6)`. The previous 18-digit decimal 5/6 could round the threshold one or more below the exact ceiling once total voting power reached 5e17; at current voting power the threshold is unchanged.

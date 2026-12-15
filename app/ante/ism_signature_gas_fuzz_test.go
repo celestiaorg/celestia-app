@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	storetypes "cosmossdk.io/store/types"
 	"github.com/bcp-innovations/hyperlane-cosmos/util"
 	ismtypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/types"
+<<<<<<< HEAD
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v12/app"
 	"github.com/celestiaorg/celestia-app/v12/app/ante"
@@ -15,6 +15,9 @@ import (
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"
+=======
+	"github.com/celestiaorg/celestia-app/v13/app/ante"
+>>>>>>> f26453a (fix(ante)!: [high] move ISM signature recovery gas to hyperlane-cosmos (#8952))
 	"github.com/stretchr/testify/require"
 )
 
@@ -73,15 +76,12 @@ func ismFuzzMetadata(layout uint8, sigs uint16, extra []byte) string {
 	}
 }
 
-// FuzzISMSignatureWeight checks that the ante charge for multisig ISM
-// signatures never undercounts what hyperlane verifies. The per-signature
-// charge and the per-block MaxISMSignatures budget rely on
-// ProcessMessageSignatures being an upper bound on the signatures the mailbox
-// passes to signature recovery. Structured metadata covers both multisig
-// layouts, partial signatures, prefixes and letter case; arbitrary strings
-// cover everything else. The decorator must charge at least the recovered
-// count for direct and one-level authz-wrapped MsgProcessMessage after a
-// codec round trip.
+// FuzzISMSignatureWeight checks that ProcessMessageSignatures never undercounts
+// the signatures a flat multisig ISM recovers. The per-block MaxISMSignatures
+// budget relies on it being an upper bound on the signatures the mailbox passes
+// to signature recovery. Structured metadata covers both multisig layouts,
+// partial signatures, prefixes and letter case; arbitrary strings cover
+// everything else.
 func FuzzISMSignatureWeight(f *testing.F) {
 	for layout := range uint8(40) {
 		for _, sigs := range []uint16{0, 1, 2, 7} {
@@ -94,40 +94,14 @@ func FuzzISMSignatureWeight(f *testing.F) {
 	f.Add("0xzz", uint8(0), uint16(0), []byte{})
 	f.Add("0x", uint8(0), uint16(0), []byte{})
 
-	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
-	decorator := ante.NewISMSignatureGasDecorator()
 	f.Fuzz(func(t *testing.T, arbitrary string, layout uint8, sigs uint16, extra []byte) {
 		if len(arbitrary) > 1<<17 || len(extra) > 1<<12 {
 			return
 		}
-		structured := ismFuzzMetadata(layout, sigs, extra)
-		total := 0
-		for _, metadata := range []string{arbitrary, structured} {
+		for _, metadata := range []string{arbitrary, ismFuzzMetadata(layout, sigs, extra)} {
 			counted := ante.ProcessMessageSignatures(metadata)
 			recovered := recoveredISMSignatures(metadata)
 			require.GreaterOrEqualf(t, counted, recovered, "ante counts fewer signatures than hyperlane recovers (metadata length %d)", len(metadata))
-			require.GreaterOrEqual(t, counted, 0)
-			total += recovered
 		}
-
-		// One direct and one authz-wrapped message, decoded from tx bytes.
-		exec := authz.NewMsgExec(sdk.AccAddress(make([]byte, 20)), []sdk.Msg{&hyperlanetypes.MsgProcessMessage{Metadata: structured}})
-		builder := enc.TxConfig.NewTxBuilder()
-		require.NoError(t, builder.SetMsgs(&hyperlanetypes.MsgProcessMessage{Metadata: arbitrary}, &exec))
-		txBytes, err := enc.TxConfig.TxEncoder()(builder.GetTx())
-		require.NoError(t, err)
-		decoded, err := enc.TxConfig.TxDecoder()(txBytes)
-		if err != nil {
-			// Arbitrary strings that are not valid UTF-8 do not survive decoding;
-			// the mailbox never sees them.
-			return
-		}
-		ctx := sdk.Context{}.WithGasMeter(storetypes.NewInfiniteGasMeter())
-		gotCtx, err := decorator.AnteHandle(ctx, decoded, false, func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) {
-			return ctx, nil
-		})
-		require.NoError(t, err)
-		require.GreaterOrEqualf(t, gotCtx.GasMeter().GasConsumed(), uint64(total)*appconsts.GasPerISMSignature,
-			"decorator charges less than %d recovered signatures", total)
 	})
 }

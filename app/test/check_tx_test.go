@@ -7,6 +7,7 @@ import (
 	"time"
 
 	sdkmath "cosmossdk.io/math"
+	ismtypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/01_interchain_security/types"
 	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v12/app"
 	"github.com/celestiaorg/celestia-app/v12/app/encoding"
@@ -1302,4 +1303,31 @@ func TestCheckTxDecoderPanic(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A multisig ISM recovers only its threshold of the signatures a
+// MsgProcessMessage carries, so simulating one can use less gas than the ante
+// handler requires of its gas limit. The simulation must still report enough.
+func TestSimulateReportsISMSignatureGas(t *testing.T) {
+	const sigs = 20
+	required := uint64(sigs) * ismtypes.GasPerSignatureRecovery
+
+	accounts := testfactory.GenerateAccounts(1)
+	testApp, kr := testutil.SetupTestAppWithGenesisValSet(app.DefaultConsensusParams(), accounts...)
+	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
+	addr := testfactory.GetAddress(kr, accounts[0])
+	acc := testutil.DirectQueryAccount(testApp, addr)
+	signer, err := user.NewSigner(kr, enc.TxConfig, testutil.ChainID, user.NewAccount(accounts[0], acc.GetAccountNumber(), acc.GetSequence()))
+	require.NoError(t, err)
+
+	// The message names no mailbox, so it fails before any signature is recovered.
+	msg := &hyperlanetypes.MsgProcessMessage{Relayer: addr.String(), Metadata: ismMetadataHex(sigs), Message: "0x"}
+	rawTx, _, err := signer.CreateTx([]sdk.Msg{msg}, user.SetGasLimit(1), user.SetFee(10000))
+	require.NoError(t, err)
+
+	gasInfo, _, err := testApp.Simulate(rawTx)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, sdkerrors.ErrOutOfGas)
+	require.GreaterOrEqual(t, gasInfo.GasUsed, required)
+	require.Less(t, gasInfo.GasUsed, required+uint64(ismtypes.GasPerSignatureRecovery))
 }
