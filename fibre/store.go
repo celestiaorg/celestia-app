@@ -222,6 +222,13 @@ func marshalPromise(promise *PaymentPromise) ([]byte, error) {
 // A marker with a missing payload remains until pruning so its recorded size
 // can be released from occupancy.
 func (s *Store) Get(ctx context.Context, commitment Commitment) (*types.BlobShard, error) {
+	return s.get(ctx, commitment, nil)
+}
+
+// get is [Store.Get]. If sized is set, it is called before any payload is read
+// with the largest shard size recorded for the commitment, unless no size can
+// be determined (see [maxRecordedShardSize]).
+func (s *Store) get(ctx context.Context, commitment Commitment, sized func(int64)) (*types.BlobShard, error) {
 	prefix := fmt.Appendf(nil, "%s%s/", shardKeyPrefix, commitment.String())
 	iter, err := s.db.NewIter(&pebbledb.IterOptions{
 		LowerBound: prefix,
@@ -231,6 +238,13 @@ func (s *Store) Get(ctx context.Context, commitment Commitment) (*types.BlobShar
 		return nil, fmt.Errorf("creating iterator: %w", err)
 	}
 	defer iter.Close()
+
+	// Both passes run on one iterator, so they see the same markers.
+	if sized != nil {
+		if size := maxRecordedShardSize(iter); size > 0 {
+			sized(size)
+		}
+	}
 
 	var rerr error
 	for valid := iter.First(); valid; valid = iter.Next() {
@@ -258,6 +272,24 @@ func (s *Store) Get(ctx context.Context, commitment Commitment) (*types.BlobShar
 		return nil, rerr
 	}
 	return nil, ErrStoreNotFound
+}
+
+// maxRecordedShardSize returns the largest shard size recorded in iter's
+// markers, or 0 if there are none, a marker is invalid or records no size
+// (legacy), or iteration fails.
+func maxRecordedShardSize(iter *pebbledb.Iterator) int64 {
+	var size int64
+	for valid := iter.First(); valid; valid = iter.Next() {
+		_, n, err := decodeShardMarkerBackend(iter.Value())
+		if err != nil || n == 0 {
+			return 0
+		}
+		size = max(size, n)
+	}
+	if iter.Error() != nil {
+		return 0
+	}
+	return size
 }
 
 // Has verifies that shard exists without reading the whole file

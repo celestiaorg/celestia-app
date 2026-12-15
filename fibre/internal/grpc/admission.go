@@ -133,8 +133,28 @@ func (r *reservation) received(size int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.releaseIP()
+	r.shrinkLocked(size)
+}
+
+// shrinkLocked lowers the reservation to size; it never grows it.
+func (r *reservation) shrinkLocked(size int64) {
 	if size >= 0 && size < r.held {
 		r.free(r.held - size)
+	}
+}
+
+type reservationKey struct{}
+
+// ShrinkReservation lowers the admission reservation of the DownloadShard
+// request served with ctx to size bytes, once the handler knows the most the
+// request can hold. The reservation never grows back, so size should bound what
+// the handler and its response still hold. It is a no-op without a reservation
+// in ctx.
+func ShrinkReservation(ctx context.Context, size int64) {
+	if r, ok := ctx.Value(reservationKey{}).(*reservation); ok {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.shrinkLocked(size)
 	}
 }
 

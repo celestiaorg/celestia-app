@@ -19,6 +19,22 @@ import (
 const defaultObjectRequestTimeout = 30 * time.Second
 
 const (
+	// maxIdleObjectConns is the idle connection pool to object storage.
+	maxIdleObjectConns = 512
+	// maxObjectGets caps concurrent shard GETs, so a flood of small downloads
+	// waits for a slot instead of opening unbounded sockets. It matches the idle
+	// pool, so the GETs it admits can reuse pooled connections. Uploads are not
+	// gated by it.
+	maxObjectGets = maxIdleObjectConns
+	// objectConnBufferSize is the read and the write buffer of each connection
+	// to object storage.
+	objectConnBufferSize = 256 << 10
+	// objectConnMemory bounds the memory of one connection to object storage:
+	// its read and write buffers plus an allowance for TLS record buffers.
+	objectConnMemory = 2*objectConnBufferSize + 64<<10
+)
+
+const (
 	// defaultShardsPerObject keeps one shard per S3 object, which is the plain
 	// object path with no packing.
 	defaultShardsPerObject = 1
@@ -184,10 +200,10 @@ func newS3Client(ctx context.Context, cfg ObjectStorageConfig) (*s3.Client, aws.
 		tr.ForceAttemptHTTP2 = false
 		tr.TLSClientConfig.NextProtos = []string{"http/1.1"}
 		tr.TLSClientConfig.ClientSessionCache = tls.NewLRUClientSessionCache(512)
-		tr.MaxIdleConns, tr.MaxIdleConnsPerHost = 512, 512
+		tr.MaxIdleConns, tr.MaxIdleConnsPerHost = maxIdleObjectConns, maxIdleObjectConns
 		tr.IdleConnTimeout = 15 * time.Second
 		tr.ResponseHeaderTimeout = cfg.RequestTimeout
-		tr.WriteBufferSize, tr.ReadBufferSize = 256<<10, 256<<10
+		tr.WriteBufferSize, tr.ReadBufferSize = objectConnBufferSize, objectConnBufferSize
 	})
 	awsConfig, err := config.LoadDefaultConfig(ctx, config.WithRegion(cfg.Region), config.WithHTTPClient(httpClient))
 	if err != nil {

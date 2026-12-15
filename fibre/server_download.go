@@ -6,7 +6,12 @@ import (
 	"fmt"
 	"time"
 
+<<<<<<< HEAD
 	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+=======
+	fibregrpc "github.com/celestiaorg/celestia-app/v13/fibre/internal/grpc"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
+>>>>>>> 8804ca7 (fix(fibre): [high] size download admission reservations by the stored shard (#8927))
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -43,7 +48,11 @@ func (s *Server) DownloadShard(ctx context.Context, req *types.DownloadShardRequ
 
 	// retrieve blob shard from storage using commitment
 	storeGetStart := time.Now()
-	blobShard, err := s.store.Get(ctx, id.Commitment())
+	// Admission reserved a max message for this request; lower it to what this
+	// shard can hold before the payload is read.
+	blobShard, err := s.store.get(ctx, id.Commitment(), func(size int64) {
+		fibregrpc.ShrinkReservation(ctx, downloadReservation(size))
+	})
 	s.metrics.observeStoreOp(ctx, s.metrics.storeGetDuration, storeGetStart, err == nil)
 	if err != nil {
 		if errors.Is(err, ErrStoreNotFound) {
@@ -81,4 +90,17 @@ func (s *Server) DownloadShard(ctx context.Context, req *types.DownloadShardRequ
 	return &types.DownloadShardResponse{
 		Shard: blobShard,
 	}, nil
+}
+
+// downloadReservation bounds the memory a download of a shard stored in size
+// bytes holds until its response is queued: the shard's bytes as read, its Go
+// row headers, and the response framing copied beside the zero-copy row data
+// (tags and proof segments). Together they stay under three times size because
+// every row carries [ProtocolParams.MerkleProofDepth] proof segments, which
+// outweigh its fixed overhead (row struct, pointers, scatter views); see
+// TestDownloadReservationBoundsWorstShard. An object GET adds its read buffer
+// and the buffers of the connection it holds. Near the max message size the
+// bound exceeds the max reservation, so the shrink is a no-op there.
+func downloadReservation(size int64) int64 {
+	return 3*size + objectReadBufferSize + objectConnMemory
 }
