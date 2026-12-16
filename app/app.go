@@ -313,6 +313,7 @@ func newApp(
 
 	app := &App{
 		BaseApp:                 baseApp,
+		encodingConfig:          encodingConfig,
 		keys:                    keys,
 		tkeys:                   tkeys,
 		memKeys:                 memKeys,
@@ -634,7 +635,6 @@ func newApp(
 		}
 	}
 
-	app.encodingConfig = encodingConfig
 	if !loadLatest {
 		return app
 	}
@@ -846,6 +846,8 @@ func (app *App) newAnteHandler(signModeHandler *txsigning.HandlerMap) sdk.AnteHa
 		&app.CircuitKeeper,
 		app.GovParamFilters(),
 		fibreKeeper,
+		app.PqAccountKeeper,
+		app.AppCodec(),
 		app.sigCache,
 		app.CountSDKMessages,
 		app.pendingNextSequence,

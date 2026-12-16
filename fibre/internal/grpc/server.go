@@ -11,6 +11,7 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/encoding"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
@@ -150,11 +151,14 @@ func admitServiceDesc(sd *grpc.ServiceDesc, adm *admission, releaseDecoded func(
 
 // admitHandler serves a unary method as a stream handler so the request is
 // admitted before it is read; the generated handler's dec reads it. With
-// reserveMaxSpace the max reservation is kept until the handler returns, covering
-// a response the handler builds (DownloadShard). Unary interceptors set as server
-// options do not run here, so panics are recovered inline. releaseDecoded, if set,
-// runs on the message dec was asked to decode when the stream handler returns,
-// including when RecvMsg failed after the codec had already decoded it.
+// reserveMaxSpace the max reservation is kept after decode, covering a response
+// the handler builds (DownloadShard); the handler may lower it with
+// [ShrinkReservation], and what remains is held until the response is queued.
+// That response is sent uncompressed, as a compressed copy would not be
+// counted. Unary interceptors set as server options do not run here, so panics
+// are recovered inline. releaseDecoded, if set, runs on the message dec was
+// asked to decode when the stream handler returns, including when RecvMsg
+// failed after the codec had already decoded it.
 func admitHandler(m grpc.MethodDesc, adm *admission, reserveMaxSpace bool, releaseDecoded func(any)) grpc.StreamHandler {
 	return func(srv any, ss grpc.ServerStream) (err error) {
 		defer func() {
@@ -193,6 +197,14 @@ func admitHandler(m grpc.MethodDesc, adm *admission, reserveMaxSpace bool, relea
 			}
 			res.received(size)
 			return nil
+		}
+		if reserveMaxSpace {
+			// Without this grpc compresses the response with the request's
+			// compressor. Identity is always accepted.
+			if err := grpc.SetSendCompressor(ctx, encoding.Identity); err != nil {
+				return status.Errorf(codes.Internal, "disabling response compression: %v", err)
+			}
+			ctx = context.WithValue(ctx, reservationKey{}, res)
 		}
 		resp, err := m.Handler(srv, ctx, dec, nil)
 		if err != nil {
