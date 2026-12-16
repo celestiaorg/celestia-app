@@ -14,7 +14,7 @@ import (
 // with nil entries for validators that did not sign.
 type SignatureSet struct {
 	// requiredBytesSigned is the message each validator's signature is verified
-	// against, under ZIP-215.
+	// against, using its own consensus key type.
 	requiredBytesSigned    []byte
 	minRequiredVotingPower int64
 	validators             []*core.Validator
@@ -65,7 +65,7 @@ func QuorumPrefix(validators []*core.Validator, signatures [][]byte, minRequired
 // Returns an error if the signature is invalid.
 // Returns true if enough signatures have been collected to meet both thresholds.
 //
-// Verification applies ZIP-215, which accepts strictly more signatures than
+// Ed25519 verification applies ZIP-215, which accepts strictly more signatures than
 // crypto/ed25519 did. See fibre/validator/zip215_test.go.
 func (ss *SignatureSet) Add(val *core.Validator, signature []byte) (bool, error) {
 	// verify signature

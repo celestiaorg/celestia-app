@@ -16,7 +16,7 @@ import (
 
 // Shard traffic runs over plaintext HTTP/2 when both sides support it. Shard
 // data is public and integrity is enforced above the transport — receipts are
-// ed25519 signatures checked against the validator set and downloaded rows are
+// consensus key signatures checked against the validator set and downloaded rows are
 // checked against the commitment — so plaintext trades away only transport
 // confidentiality and server authentication, not integrity. Servers accept both
 // TLS and plaintext on one port; clients fall back to TLS for servers that only

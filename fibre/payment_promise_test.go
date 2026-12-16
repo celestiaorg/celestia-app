@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"github.com/celestiaorg/celestia-app/v13/fibre"
+	"github.com/celestiaorg/celestia-app/v13/fibre/validator"
 	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	core "github.com/cometbft/cometbft/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/stretchr/testify/require"
@@ -231,4 +233,42 @@ func TestValidatorSignPaymentPromise(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, valSignature, ed25519.SignatureSize)
 	require.True(t, privVal.PrivKey.PubKey().VerifySignature(signBytes, valSignature))
+}
+
+type wrongLengthPV struct {
+	core.MockPV
+	size int
+}
+
+func (pv wrongLengthPV) SignRawBytes(string, string, []byte) ([]byte, error) {
+	return make([]byte, pv.size), nil
+}
+
+func TestMixedValidatorSignatures(t *testing.T) {
+	promise := makePaymentPromise(t, secp256k1.GenPrivKey())
+	msg, err := promise.SignBytes()
+	require.NoError(t, err)
+	key, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	ed, pq := core.NewMockPV(), core.NewMockPVWithParams(key, false, false)
+	set := validator.Set{ValidatorSet: core.NewValidatorSet([]*core.Validator{ed.ExtractIntoValidator(10), pq.ExtractIntoValidator(10)})}
+	sigs := set.NewSignatureSet(fibre.DefaultProtocolParams.SafetyThreshold, msg)
+	for _, pv := range []core.MockPV{ed, pq} {
+		sig, err := fibre.SignPaymentPromiseValidator(promise, pv)
+		require.NoError(t, err)
+		val := pv.ExtractIntoValidator(10)
+		_, err = sigs.Add(val, sig[:len(sig)-1])
+		require.Error(t, err)
+		_, err = sigs.Add(val, sig)
+		require.NoError(t, err)
+	}
+	ordered, err := sigs.Signatures()
+	require.NoError(t, err)
+	for i, val := range set.Validators {
+		require.True(t, val.PubKey.VerifySignature(msg, ordered[i]))
+	}
+	for _, pv := range []wrongLengthPV{{ed, mldsa65.SignatureSize}, {pq, ed25519.SignatureSize}} {
+		_, err := fibre.SignPaymentPromiseValidator(promise, pv)
+		require.ErrorContains(t, err, "invalid signature length")
+	}
 }

@@ -306,6 +306,14 @@ Existing config files keep their written values: unless edited, they keep `max_c
 
 Fibre signs payment promises by connecting to the consensus node's `PrivValidatorAPI` gRPC endpoint. The node handles its own key management (local key, tmkms, etc.) — fibre just delegates signing to it.
 
+Fibre accepts Ed25519 and ML-DSA-65 consensus keys for validator receipts. The payer still signs the payment promise with secp256k1. Restart Fibre when changing the consensus key so the server refreshes its TLS endorsement, signer health check, and expected receipt size.
+
+If the store retains object shards, the consensus address also forms part of the object path. When rotating the consensus key within the same bucket, keep the bucket and migrate the retained objects as follows.
+
+1. Stop Fibre and copy the contents of `<prefix>/<chain-id>/<old-validator-address>/` to `<prefix>/<chain-id>/<new-validator-address>/` in the same bucket. Preserve the layout below that directory and update any path-scoped permissions.
+2. Verify the copy and confirm the new signer address. A [namespace override](#migrating-to-another-bucket-or-prefix) alone cannot move retained shards.
+3. Start Fibre once with `--override-object-namespace`, remove the flag, then restart normally. Confirm that you can download retained shards through Fibre before removing any objects under the old address.
+
 Fresh v10 `celestia-appd init` configurations enable the privval gRPC endpoint on `127.0.0.1:26669`. Existing configurations keep their saved value, which may be `127.0.0.1:26659`, a custom address, or empty (disabled). Replacing the binary does not rewrite that value. The new default avoids a port clash with TMKMS.
 
 With celestia-app v10.2.0 or later, sync the node's configuration first to add missing fields and their documentation:
@@ -384,7 +392,7 @@ celestia-appd query valaddr provider <celestiavalcons-address>
 
 ## Transport security (TLS)
 
-Shards move over plaintext HTTP/2 by default, falling back to TLS automatically. Shard data is public and integrity comes from the payment-promise receipts (ed25519 signatures checked against the validator set) and from row proofs against the commitment, so plaintext keeps integrity while trading away transport confidentiality and server authentication for the TLS CPU cost. Operators who need to close that gap set `force_tls` (see below). TLS stays fully automatic: there are no certificates to obtain, configure, or renew.
+Shards move over plaintext HTTP/2 by default, falling back to TLS automatically. Shard data is public and integrity comes from the payment-promise receipts (consensus key signatures checked against the validator set) and from row proofs against the commitment, so plaintext keeps integrity while trading away transport confidentiality and server authentication for the TLS CPU cost. Operators who need to close that gap set `force_tls` (see below). TLS stays fully automatic: there are no certificates to obtain, configure, or renew.
 
 - Servers accept both plaintext and TLS on the same port, chosen by the first bytes of each connection. Clients try plaintext per validator and fall back to TLS for servers that only speak TLS, re-probing after 10 minutes. Old and new nodes interoperate with no configuration.
 - On startup the server generates its own certificate and has it endorsed once by your validator's consensus key (through the signer). Clients verify that endorsement against the validator set on the TLS path, so the connection proves it belongs to your validator — no certificate authority involved.

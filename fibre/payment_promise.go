@@ -11,7 +11,6 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/pkg/secpverify"
 	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/celestiaorg/go-square/v4/share"
-	"github.com/cometbft/cometbft/crypto/ed25519"
 	core "github.com/cometbft/cometbft/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	gogoproto "github.com/cosmos/gogoproto/proto"
@@ -291,6 +290,19 @@ func (p *PaymentPromise) Hash() ([]byte, error) {
 
 // SignPaymentPromiseValidator signs the [PaymentPromise] using validator's private key behind [core.PrivValidator].
 func SignPaymentPromiseValidator(promise *PaymentPromise, privVal core.PrivValidator) ([]byte, error) {
+	pub, err := privVal.GetPubKey()
+	if err != nil {
+		return nil, fmt.Errorf("getting validator public key: %w", err)
+	}
+	return signPaymentPromiseValidator(promise, privVal, types.ValidatorSignatureSize(pub))
+}
+
+// Servers use the key pinned at startup for TLS and health, avoiding an extra
+// privval round trip for every upload.
+func signPaymentPromiseValidator(promise *PaymentPromise, privVal core.PrivValidator, expectedSize int) ([]byte, error) {
+	if expectedSize == 0 {
+		return nil, errors.New("unsupported validator key")
+	}
 	stripped, err := promise.strippedSignBytes()
 	if err != nil {
 		return nil, fmt.Errorf("getting stripped sign bytes: %w", err)
@@ -301,8 +313,9 @@ func SignPaymentPromiseValidator(promise *PaymentPromise, privVal core.PrivValid
 		return nil, fmt.Errorf("signing payment promise: %w", err)
 	}
 
-	if len(signature) != ed25519.SignatureSize {
-		return nil, fmt.Errorf("invalid signature length: expected %d, got %d", ed25519.SignatureSize, len(signature))
+	// PQ-TEST: accept ML-DSA-65 only for an ML-DSA-65 signer.
+	if len(signature) != expectedSize {
+		return nil, fmt.Errorf("invalid signature length: expected %d, got %d", expectedSize, len(signature))
 	}
 
 	return signature, nil
