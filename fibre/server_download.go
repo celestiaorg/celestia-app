@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
+	fibregrpc "github.com/celestiaorg/celestia-app/v12/fibre/internal/grpc"
 	"github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -43,13 +45,30 @@ func (s *Server) DownloadShard(ctx context.Context, req *types.DownloadShardRequ
 
 	// retrieve blob shard from storage using commitment
 	storeGetStart := time.Now()
-	blobShard, err := s.store.Get(ctx, id.Commitment())
+	// Admission reserved a max message for this request; lower it to what this
+	// shard can hold before the payload is read.
+	blobShard, err := s.store.get(ctx, id.Commitment(), func(size int64) {
+		fibregrpc.ShrinkReservation(ctx, downloadReservation(size))
+	})
 	s.metrics.observeStoreOp(ctx, s.metrics.storeGetDuration, storeGetStart, err == nil)
 	if err != nil {
 		if errors.Is(err, ErrStoreNotFound) {
 			s.log.DebugContext(ctx, "no blob shard found for commitment", "blob_commitment", id.Commitment().String())
 			span.SetStatus(codes.Error, "no blob shard found")
 			return nil, status.Error(grpccodes.NotFound, fmt.Sprintf("no blob shard found for commitment %s", id.Commitment().String()))
+		}
+		// The request context ended the read. A client cancel is routine (clients
+		// drop remaining requests once they have enough shards); a deadline is not.
+		if ctxErr := context.Cause(ctx); ctxErr != nil {
+			code := cancellationCode(ctxErr)
+			level := slog.LevelWarn
+			if code == grpccodes.Canceled {
+				level = slog.LevelDebug
+			}
+			s.log.Log(ctx, level, "blob shard read aborted", "blob_commitment", id.Commitment().String(), "cause", ctxErr, "error", err)
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "blob shard read aborted")
+			return nil, status.Error(code, "blob shard read aborted")
 		}
 		s.log.ErrorContext(ctx, "failed to retrieve blob shard", "blob_commitment", id.Commitment().String(), "error", err)
 		span.RecordError(err)
@@ -81,4 +100,17 @@ func (s *Server) DownloadShard(ctx context.Context, req *types.DownloadShardRequ
 	return &types.DownloadShardResponse{
 		Shard: blobShard,
 	}, nil
+}
+
+// downloadReservation bounds the memory a download of a shard stored in size
+// bytes holds until its response is queued: the shard's bytes as read, its Go
+// row headers, and the response framing copied beside the zero-copy row data
+// (tags and proof segments). Together they stay under three times size because
+// every row carries [ProtocolParams.MerkleProofDepth] proof segments, which
+// outweigh its fixed overhead (row struct, pointers, scatter views); see
+// TestDownloadReservationBoundsWorstShard. An object GET adds its read buffer
+// and the buffers of the connection it holds. Near the max message size the
+// bound exceeds the max reservation, so the shrink is a no-op there.
+func downloadReservation(size int64) int64 {
+	return 3*size + objectReadBufferSize + objectConnMemory
 }

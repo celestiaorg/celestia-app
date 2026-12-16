@@ -20,6 +20,9 @@ import (
 
 const maxObjectDeleteBatchSize = 1000
 
+// objectReadBufferSize is the read buffer of each shard object GET.
+const objectReadBufferSize = 1 << 20
+
 type s3ObjectClient interface {
 	PutObject(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error)
 	GetObject(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error)
@@ -39,6 +42,7 @@ type objectBackend struct {
 	namespace      objectNamespace
 	metrics        *serverMetrics
 	requestTimeout time.Duration
+	gets           chan struct{} // one slot per GET in flight, up to maxObjectGets
 }
 
 var _ shardBackend = (*objectBackend)(nil)
@@ -48,7 +52,7 @@ func (*objectBackend) backendTag() shardBackendTag {
 }
 
 func newObjectBackend(client s3ObjectClient, namespace objectNamespace) *objectBackend {
-	return &objectBackend{client: client, namespace: namespace.canonical(), requestTimeout: defaultObjectRequestTimeout}
+	return &objectBackend{client: client, namespace: namespace.canonical(), requestTimeout: defaultObjectRequestTimeout, gets: make(chan struct{}, maxObjectGets)}
 }
 
 func (b *objectBackend) Put(ctx context.Context, commitment Commitment, promiseHash []byte, shard *types.BlobShard) error {
@@ -95,6 +99,12 @@ func (b *objectBackend) Get(ctx context.Context, commitment Commitment, promiseH
 func (b *objectBackend) getShard(ctx context.Context, key string, rng *string) (_ *types.BlobShard, err error) {
 	ctx, cancel := context.WithTimeout(ctx, b.requestTimeout)
 	defer cancel()
+	select {
+	case b.gets <- struct{}{}:
+		defer func() { <-b.gets }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	done := b.metrics.observeBackendGet(ctx, storageBackendObject)
 	defer func() { done(err) }()
 	if err := ctx.Err(); err != nil {
@@ -114,7 +124,7 @@ func (b *objectBackend) getShard(ctx context.Context, key string, rng *string) (
 	}
 	defer output.Body.Close()
 
-	reader := bufio.NewReaderSize(b.metrics.backendReader(ctx, storageBackendObject, output.Body), 1<<20)
+	reader := bufio.NewReaderSize(b.metrics.backendReader(ctx, storageBackendObject, output.Body), objectReadBufferSize)
 	shard, err := readShardBinary(reader)
 	if err != nil {
 		return nil, fmt.Errorf("decoding shard object: %w", err)
