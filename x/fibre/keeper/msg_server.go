@@ -395,7 +395,7 @@ func (k Keeper) validateValidatorSignatures(ctx sdk.Context, signBytes []byte, h
 	if err != nil {
 		return err
 	}
-	if err := checkSignatureCount(converted, signatures); err != nil {
+	if err := checkSignatureSlots(ctx, converted, signatures); err != nil {
 		return err
 	}
 	cmtValidators := converted.validators

@@ -2,9 +2,15 @@ package keeper
 
 import (
 	errorsmod "cosmossdk.io/errors"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
+	"github.com/cometbft/cometbft/crypto"
 	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	cmtmath "github.com/cometbft/cometbft/libs/math"
 	core "github.com/cometbft/cometbft/types"
+	sdked25519 "github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
+	sdkmldsa65 "github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
+	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
@@ -47,11 +53,22 @@ func (k Keeper) certificateValidatorSet(ctx sdk.Context, promiseHeight int64) (*
 	return k.validatorSetAtHeight(height, historicalInfo.Valset)
 }
 
-// checkSignatureCount rejects a positional list longer than the validator set, which also
-// keeps every index in range so a quorum short-circuit cannot skip a trailing entry.
-func checkSignatureCount(converted *convertedValidatorSet, signatures [][]byte) error {
+// checkSignatureSlots checks all positions before a quorum short-circuit can
+// skip a trailing entry. Empty slots are abstentions.
+func checkSignatureSlots(ctx sdk.Context, converted *convertedValidatorSet, signatures [][]byte) error {
+	if converted.hasMLDSA && ctx.ConsensusParams().Version.GetApp() < 13 {
+		return errorsmod.Wrap(sdkerrors.ErrInvalidRequest, "ML-DSA certificates require app version 13")
+	}
 	if len(signatures) > len(converted.validators) {
 		return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "signature count %d exceeds validator count %d", len(signatures), len(converted.validators))
+	}
+	for i, sig := range signatures {
+		if len(sig) == 0 {
+			continue
+		}
+		if want := types.ValidatorSignatureSize(converted.validators[i].PubKey); len(sig) != want {
+			return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "invalid signature at index %d: expected %d bytes, got %d", i, want, len(sig))
+		}
 	}
 	return nil
 }
@@ -61,6 +78,53 @@ func checkSignatureCount(converted *convertedValidatorSet, signatures [][]byte) 
 // x3.25, scaled with the payment promise height window for 0.8s blocks.
 const validatorSetCacheSize = 1664
 
+// A parsed ML-DSA-65 key retains about 39 KiB. Share immutable keys across
+// heights, but also cap the heights retaining them in case every key rotates.
+// At 100 validators, 16 heights and 256 cached keys retain at most ~71 MiB
+// of parsed keys even if the two caches have no keys in common.
+const (
+	mlDSAHeightCacheSize = 16
+	mlDSAKeyCacheSize    = 256
+)
+
+type validatorSetCache struct {
+	*lru.Cache[int64, *convertedValidatorSet]
+	keys *lru.Cache[string, mldsa65.PubKey]
+}
+
+// consensusKey shares only the parsed key. The validator's position and voting
+// power always come from the historical set at the requested height.
+func (c *validatorSetCache) consensusKey(key cryptotypes.PubKey) (crypto.PubKey, error) {
+	if ed, ok := key.(*sdked25519.PubKey); ok {
+		if len(ed.Key) != ed25519.PubKeySize {
+			return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "invalid Ed25519 public key size %d", len(ed.Key))
+		}
+		return ed25519.PubKey(ed.Key), nil
+	}
+	ml, ok := key.(*sdkmldsa65.PubKey)
+	if !ok {
+		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "unsupported consensus key type %T", key)
+	}
+	if c == nil {
+		return mldsa65.NewPubKeyFromBytes(ml.Key)
+	}
+	if len(ml.Key) != mldsa65.PubKeySize {
+		return nil, mldsa65.ErrInvalidPubKeySize
+	}
+	packed := string(ml.Key)
+	if cached, ok := c.keys.Get(packed); ok {
+		return cached, nil
+	}
+	parsed, err := mldsa65.NewPubKeyFromBytes(ml.Key)
+	if err != nil {
+		return nil, err
+	}
+	if cached, ok, _ := c.keys.PeekOrAdd(packed, parsed); ok {
+		return cached, nil
+	}
+	return parsed, nil
+}
+
 // convertedValidatorSet is a validator set built from staking historical info.
 // It is immutable once cached, so concurrent readers are safe.
 type convertedValidatorSet struct {
@@ -68,6 +132,7 @@ type convertedValidatorSet struct {
 	// positional over this slice.
 	validators []*core.Validator
 	set        *core.ValidatorSet
+	hasMLDSA   bool
 }
 
 // validatorSetAtHeight converts valset for use in signature verification,
@@ -83,22 +148,24 @@ func (k Keeper) validatorSetAtHeight(height int64, valset []stakingtypes.Validat
 	}
 
 	validators := make([]*core.Validator, len(valset))
+	hasMLDSA := false
 	for i, val := range valset {
 		consPubKey, err := val.ConsPubKey()
 		if err != nil {
 			return nil, errorsmod.Wrapf(err, "failed to get consensus public key for validator %s", val.GetOperator())
 		}
 
-		// Create CometBFT ed25519 public key from bytes
-		pubKeyBytes := consPubKey.Bytes()
-		if len(pubKeyBytes) != ed25519.PubKeySize {
-			return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "invalid ed25519 public key size for validator %s", val.GetOperator())
+		// PQ-TEST: preserve the historical key type instead of requiring Ed25519.
+		pubKey, err := k.valSetCache.consensusKey(consPubKey)
+		if err != nil {
+			return nil, errorsmod.Wrapf(err, "invalid consensus public key for validator %s", val.GetOperator())
 		}
-
-		validators[i] = core.NewValidator(ed25519.PubKey(pubKeyBytes), val.Tokens.Int64())
+		hasMLDSA = hasMLDSA || pubKey.Type() == mldsa65.KeyType
+		validators[i] = core.NewValidator(pubKey, val.Tokens.Int64())
 	}
 
 	converted := &convertedValidatorSet{
+		hasMLDSA:   hasMLDSA,
 		validators: validators,
 		set:        core.NewValidatorSet(validators),
 	}
@@ -107,16 +174,25 @@ func (k Keeper) validatorSetAtHeight(height int64, valset []stakingtypes.Validat
 	converted.set.TotalVotingPower()
 
 	if k.valSetCache != nil {
+		if hasMLDSA {
+			// Resize is synchronized. Once an ML-DSA set is seen the cache
+			// stays small, even when older Ed25519 heights are requested.
+			k.valSetCache.Resize(mlDSAHeightCacheSize)
+		}
 		k.valSetCache.Add(height, converted)
 	}
 	return converted, nil
 }
 
 // newValidatorSetCache returns the per-height validator set cache.
-func newValidatorSetCache() *lru.Cache[int64, *convertedValidatorSet] {
+func newValidatorSetCache() *validatorSetCache {
 	cache, err := lru.New[int64, *convertedValidatorSet](validatorSetCacheSize)
 	if err != nil {
 		panic(err)
 	}
-	return cache
+	keys, err := lru.New[string, mldsa65.PubKey](mlDSAKeyCacheSize)
+	if err != nil {
+		panic(err)
+	}
+	return &validatorSetCache{Cache: cache, keys: keys}
 }

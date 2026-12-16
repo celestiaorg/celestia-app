@@ -95,8 +95,8 @@ func certificateSplitSize(prefix, procs int) int {
 }
 
 // verification is one independent unit of work: either a payment promise's
-// stateless validation, which carries its secp256k1 check, or a batch of
-// validator ed25519 signatures over the same message.
+// stateless validation, which carries its secp256k1 check, one ML-DSA signature,
+// or a batch of validator Ed25519 signatures over the same message.
 type verification struct {
 	promise    *fibre.PaymentPromise
 	message    []byte
@@ -262,7 +262,7 @@ func (k Keeper) collectVerifications(ctx sdk.Context, decoded []*types.DecodedPa
 	return work
 }
 
-// appendCertificateItems queues one ed25519 check per signature in the quorum
+// appendCertificateItems queues one check per signature in the quorum
 // prefix and reports whether the certificate can be cached if they all pass. It
 // returns false whenever the sequential verifier would reject the message, so
 // the error stays that verifier's to report.
@@ -283,7 +283,7 @@ func (k Keeper) appendCertificateItems(
 		}
 		valSets[height] = converted
 	}
-	if checkSignatureCount(converted, msg.ValidatorSignatures) != nil {
+	if checkSignatureSlots(ctx, converted, msg.ValidatorSignatures) != nil {
 		return false
 	}
 
@@ -303,17 +303,29 @@ func (k Keeper) appendCertificateItems(
 		n := min(remaining, size)
 		return verification{message: signBytes, pubKeys: make([]crypto.PubKey, 0, n), signatures: make([][]byte, 0, n)}
 	}
-	batch := newBatch(prefix)
+	var batch verification
 	for i := range prefix {
 		signature := msg.ValidatorSignatures[i]
 		if len(signature) == 0 {
 			continue
 		}
-		batch.pubKeys = append(batch.pubKeys, converted.validators[i].PubKey)
+		pubKey := converted.validators[i].PubKey
+		if pubKey.Type() != ed25519.KeyType {
+			// ML-DSA has no batch verifier. Distribute individual signatures
+			// across the same workers, even for a single certificate.
+			work.items = append(work.items, verification{
+				message: signBytes, pubKeys: []crypto.PubKey{pubKey}, signatures: msg.ValidatorSignatures[i : i+1],
+			})
+			continue
+		}
+		if batch.pubKeys == nil {
+			batch = newBatch(prefix - i)
+		}
+		batch.pubKeys = append(batch.pubKeys, pubKey)
 		batch.signatures = append(batch.signatures, signature)
 		if len(batch.pubKeys) == size {
 			work.items = append(work.items, batch)
-			batch = newBatch(prefix - i - 1)
+			batch = verification{}
 		}
 	}
 	if len(batch.pubKeys) > 0 {
@@ -385,6 +397,12 @@ func verificationChunkSize(items, procs int) int {
 	return min(maxChunkSize, max(1, (items+procs-1)/procs))
 }
 
+// Only Ed25519 items participate in a combined batch. Its success must
+// never overwrite a failed individual verification in the same chunk.
+func (v verification) batchable() bool {
+	return len(v.pubKeys) > 0 && v.pubKeys[0].Type() == ed25519.KeyType
+}
+
 // runVerificationChunk combines a few certificate batches; a failed combined batch
 // leaves their entries unset for the ordered path, which still decides.
 func runVerificationChunk(items []verification, results []atomic.Bool, start, end int, batch *ed25519.BatchVerifier) bool {
@@ -394,7 +412,7 @@ func runVerificationChunk(items []verification, results []atomic.Bool, start, en
 	certificates := 0
 	for i := start; i < end; i++ {
 		item := items[i]
-		if item.promise != nil {
+		if !item.batchable() {
 			if item.run() {
 				results[i].Store(true)
 			} else {
@@ -411,7 +429,7 @@ func runVerificationChunk(items []verification, results []atomic.Bool, start, en
 	if batchReady {
 		if verifyBatchOnly(batch) {
 			for i := start; i < end; i++ {
-				if items[i].promise == nil {
+				if items[i].batchable() {
 					results[i].Store(true)
 				}
 			}

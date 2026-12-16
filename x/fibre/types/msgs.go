@@ -4,7 +4,9 @@ import (
 	errorsmod "cosmossdk.io/errors"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/celestiaorg/go-square/v4/share"
+	"github.com/cometbft/cometbft/crypto"
 	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
@@ -123,6 +125,19 @@ func (msg *PaymentPromise) ValidateBasic() error {
 	return nil
 }
 
+// ValidatorSignatureSize returns the signature size for a supported consensus
+// key, or zero for an unsupported key.
+func ValidatorSignatureSize(pubKey crypto.PubKey) int {
+	switch pubKey.(type) {
+	case ed25519.PubKey:
+		return ed25519.SignatureSize
+	case mldsa65.PubKey:
+		return mldsa65.SignatureSize
+	default:
+		return 0
+	}
+}
+
 // ValidateBasic performs stateless validation for MsgPayForFibre
 func (msg *MsgPayForFibre) ValidateBasic() error {
 	if _, err := sdk.AccAddressFromBech32(msg.Signer); err != nil {
@@ -141,9 +156,10 @@ func (msg *MsgPayForFibre) ValidateBasic() error {
 		return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "too many validator signatures: %d exceeds maximum %d", len(msg.ValidatorSignatures), appconsts.MaxFibreValidatorSignatures)
 	}
 
+	// PQ-TEST: allow both sizes here. The historical set determines the exact size per slot.
 	for i, sig := range msg.ValidatorSignatures {
-		if l := len(sig); l != 0 && l != ed25519.SignatureSize {
-			return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "validator signature %d must be empty or %d bytes, got %d", i, ed25519.SignatureSize, l)
+		if l := len(sig); l != 0 && l != ed25519.SignatureSize && l != mldsa65.SignatureSize {
+			return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "validator signature %d must be empty, %d or %d bytes, got %d", i, ed25519.SignatureSize, mldsa65.SignatureSize, l)
 		}
 	}
 
