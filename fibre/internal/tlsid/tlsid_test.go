@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/celestiaorg/celestia-app/v13/fibre/internal/tlsid"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	core "github.com/cometbft/cometbft/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -285,4 +286,13 @@ func tamperIdentityExtension(t *testing.T, src *x509.Certificate) []byte {
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
 	require.NoError(t, err)
 	return der
+}
+
+func TestMLDSAIdentity(t *testing.T) {
+	key, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	cert, err := tlsid.BuildServerCert(core.NewMockPVWithParams(key, false, false), testChainID)
+	require.NoError(t, err)
+	require.NoError(t, tlsid.VerifyPeer(key.PubKey(), testChainID)(cert.Certificate, nil))
+	require.Error(t, tlsid.VerifyPeer(core.NewMockPV().PrivKey.PubKey(), testChainID)(cert.Certificate, nil))
 }

@@ -196,7 +196,7 @@ func newCoordinatedUploadTest(t *testing.T) (*Server, func(int) *types.UploadSha
 	occ := newOccupancy(0)
 	metrics, err := newServerMetrics(noop.NewMeterProvider().Meter("upload-test"), occ)
 	require.NoError(t, err)
-	server := &Server{Config: cfg, state: &uploadTestState{set: set}, signer: signer, store: newMarkerTestStore(t), occ: occ, metrics: metrics, log: slog.Default(), tracer: tracenoop.NewTracerProvider().Tracer("upload-test"), verifiers: newVerifierPool(2)}
+	server := &Server{Config: cfg, state: &uploadTestState{set: set}, signer: signer, signatureSize: types.ValidatorSignatureSize(pub), store: newMarkerTestStore(t), occ: occ, metrics: metrics, log: slog.Default(), tracer: tracenoop.NewTracerProvider().Tracer("upload-test"), verifiers: newVerifierPool(2)}
 	blob, err := NewBlob([]byte("upload coordination"), DefaultBlobConfigV0())
 	require.NoError(t, err)
 	t.Cleanup(blob.Free)
