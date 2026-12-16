@@ -24,6 +24,7 @@ import (
 //   - Bidirectional transfers before installing the hooks.
 //   - Required aggregation of Merkle-tree, paid IGP, rate-limit, and pausable hooks.
 //   - EVM delivery verified by real 1-of-1 validator signatures.
+//   - Unlimited transfers before setting a limit and after removing it.
 //   - Rate-limit rejection, time-based refill, and pause/unpause recovery.
 //   - Custom noop hooks cannot bypass required controls.
 //   - Rejected transfers preserve mailbox, Merkle tree, stored rate limit, IGP fees,
@@ -62,14 +63,6 @@ func (s *HyperlaneTestSuite) TestHyperlaneRequiredHooks() {
 	})
 	igpID := s.createCustomIGP(ctx, h.chain, h.rethDomain)
 
-	capacity := pdtypes.RateLimitDuration // One raw token unit refills per second.
-	s.requireHookMessage(ctx, h.chain, &pdtypes.MsgSetRateLimit{
-		Owner:       owner,
-		HookId:      rateID,
-		TokenId:     h.cfg.TokenID,
-		MaxCapacity: capacity,
-	})
-
 	// Put the failing controls last to exercise rollback of earlier hook writes and fees.
 	aggregationID := s.createRequiredHook(ctx, h.chain, &pdtypes.MsgCreateAggregationHook{
 		Owner: owner,
@@ -81,14 +74,31 @@ func (s *HyperlaneTestSuite) TestHyperlaneRequiredHooks() {
 		RequiredHook: &aggregationID,
 	})
 
-	s.requireHookMessage(ctx, h.chain, newHookTransfer(h, recipient, capacity, nil))
+	expected := sdkmath.NewInt(500) // Remaining EVM balance after the return transfer.
+	fees := sdk.NewCoins()
+	send := func(amount sdkmath.Int, customHook *hyputil.HexAddress, checkpoint uint32) {
+		s.T().Helper()
+		msg := newHookTransfer(h, recipient, amount, customHook)
+		s.requireHookMessage(ctx, h.chain, msg)
+		expected = expected.Add(amount)
+		s.AssertERC20Balance(ctx, h.reth, h.tokenRouter, recipient, expected.BigInt())
+		s.waitForCheckpoint(ctx, h.deployer, checkpoint)
+		fees = fees.Add(msg.MaxFee) // The transfer pays the exact IGP quote.
+		s.Require().Equal(fees, s.queryIgpClaimable(ctx, h.chain, igpID))
+	}
 
-	expected := capacity.AddRaw(500)
-	s.AssertERC20Balance(ctx, h.reth, h.tokenRouter, recipient, expected.BigInt())
+	capacity := pdtypes.RateLimitDuration // One raw token unit refills per second.
+	send(capacity.AddRaw(1), nil, 1)
+
+	s.requireHookMessage(ctx, h.chain, &pdtypes.MsgSetRateLimit{
+		Owner:       owner,
+		HookId:      rateID,
+		TokenId:     h.cfg.TokenID,
+		MaxCapacity: capacity,
+	})
+	send(capacity, nil, 2)
 	s.Require().True(s.queryTokenRateLimit(ctx, h, rateID).TokenRateLimit.FilledLevel.IsZero(),
 		"transfer did not consume the full bucket")
-	s.Require().Equal("200001"+h.chain.Config.Denom, s.queryIgpClaimable(ctx, h.chain, igpID).String())
-	s.waitForCheckpoint(ctx, h.deployer, 1)
 
 	// The entire daily capacity cannot refill during this test, even if delivery takes time.
 	s.assertHookTransferRejected(ctx, h, rateID, igpID,
@@ -114,12 +124,14 @@ func (s *HyperlaneTestSuite) TestHyperlaneRequiredHooks() {
 		HookId: pauseID,
 		Paused: false,
 	})
-	s.requireHookMessage(ctx, h.chain, newHookTransfer(h, recipient, sdkmath.NewInt(1), &h.cfg.HooksID))
+	send(sdkmath.NewInt(1), &h.cfg.HooksID, 3)
 
-	expected = expected.AddRaw(1)
-	s.AssertERC20Balance(ctx, h.reth, h.tokenRouter, recipient, expected.BigInt())
-	s.waitForCheckpoint(ctx, h.deployer, 2)
-	s.Require().Equal("400002"+h.chain.Config.Denom, s.queryIgpClaimable(ctx, h.chain, igpID).String())
+	s.requireHookMessage(ctx, h.chain, &pdtypes.MsgRemoveRateLimit{
+		Owner:   owner,
+		HookId:  rateID,
+		TokenId: h.cfg.TokenID,
+	})
+	send(capacity.AddRaw(1), nil, 4)
 
 	// A return transfer still releases collateral after the composed hooks have run.
 	s.SendTransferRemoteTxEvm(ctx, h.reth, h.tokenRouter, h.celestiaDomain, returnRecipient, sdkmath.NewInt(1))
