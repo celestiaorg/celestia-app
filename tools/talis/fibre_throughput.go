@@ -42,13 +42,14 @@ type blockTrace struct {
 // pffGasTrace records the gas accounting of a single PFF transaction, taken
 // from the block results at its tx index.
 type pffGasTrace struct {
-	Height    int64  `json:"height"`
-	TxIndex   int    `json:"tx_index"`
-	NumSigs   int    `json:"num_sigs"`
-	BlobSize  uint32 `json:"blob_size"`
-	Code      uint32 `json:"code"`
-	GasWanted int64  `json:"gas_wanted"`
-	GasUsed   int64  `json:"gas_used"`
+	Height     int64  `json:"height"`
+	TxIndex    int    `json:"tx_index"`
+	NumSigs    int    `json:"num_sigs"`    // Positional slots billed by the ante handler.
+	NumSigners int    `json:"num_signers"` // Non-empty slots, including in failed transactions.
+	BlobSize   uint32 `json:"blob_size"`
+	Code       uint32 `json:"code"`
+	GasWanted  int64  `json:"gas_wanted"`
+	GasUsed    int64  `json:"gas_used"`
 }
 
 // blockResult holds the decoded per-block tallies produced concurrently by a
@@ -461,14 +462,21 @@ func fetchAndDecodeBlock(ctx context.Context, clients []*http.HTTP, startIdx int
 						}
 						if withGas && hasResult {
 							txRes := txsResults[txIdx]
+							var signers int
+							for _, sig := range pff.ValidatorSignatures {
+								if len(sig) != 0 {
+									signers++
+								}
+							}
 							res.pffGas = append(res.pffGas, pffGasTrace{
-								Height:    height,
-								TxIndex:   txIdx,
-								NumSigs:   len(pff.ValidatorSignatures),
-								BlobSize:  pff.PaymentPromise.BlobSize,
-								Code:      txRes.Code,
-								GasWanted: txRes.GasWanted,
-								GasUsed:   txRes.GasUsed,
+								Height:     height,
+								TxIndex:    txIdx,
+								NumSigs:    len(pff.ValidatorSignatures),
+								NumSigners: signers,
+								BlobSize:   pff.PaymentPromise.BlobSize,
+								Code:       txRes.Code,
+								GasWanted:  txRes.GasWanted,
+								GasUsed:    txRes.GasUsed,
 							})
 						}
 						if !successfulOnly || txsResults[txIdx].Code == abci.CodeTypeOK {
@@ -517,7 +525,7 @@ func pffGasStats(records []pffGasTrace) (minGas, medianGas, meanGas, maxGas int6
 }
 
 // printPFFGasSummary prints run-wide gas_used stats grouped by validator
-// signature count. Failed txs (code != 0) abort execution early, so their gas
+// signature slot count. Failed txs (code != 0) abort execution early, so their gas
 // doesn't reflect the full PFF cost; they are counted but excluded from stats.
 func printPFFGasSummary(all []pffGasTrace) {
 	fmt.Printf("\n--- PFF gas summary ---\n")
@@ -552,7 +560,7 @@ func printPFFGasSummary(all []pffGasTrace) {
 
 	for _, n := range sigCounts {
 		minGas, medianGas, meanGas, maxGas := pffGasStats(bySigs[n])
-		fmt.Printf("sigs=%-3d n=%-6d min=%-8d median=%-8d mean=%-8d max=%-8d\n",
+		fmt.Printf("signature_slots=%-3d n=%-6d min=%-8d median=%-8d mean=%-8d max=%-8d\n",
 			n, len(bySigs[n]), minGas, medianGas, meanGas, maxGas)
 	}
 	minGas, medianGas, meanGas, maxGas := pffGasStats(ok)

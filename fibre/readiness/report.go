@@ -14,8 +14,10 @@ import (
 	"strings"
 
 	"github.com/celestiaorg/celestia-app/v13/fibre"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/cockroachdb/pebble/v2/vfs"
+	"github.com/cometbft/cometbft/crypto/ed25519"
 	"github.com/dustin/go-humanize"
 	"golang.org/x/sync/errgroup"
 )
@@ -31,6 +33,8 @@ type diskResult struct {
 // Report is the content of readiness-report.json. A check that is absent or
 // has no_verdict set was not measured to the end.
 type Report struct {
+	ConsensusKeyType string       `json:"consensus_key_type"`
+	PFFsPerBlock     int          `json:"pffs_per_block"`
 	ThresholdVersion string       `json:"threshold_version"`
 	ToolCommit       string       `json:"tool_commit"`
 	Stake            float64      `json:"stake"`
@@ -47,9 +51,26 @@ type Report struct {
 // of the load, with full PayForFibre blocks executing alongside. On an error
 // the report keeps what was measured.
 func Run(ctx context.Context, cfg fibre.ServerConfig, stake float64, out io.Writer) (Report, error) {
-	w, err := newWorkload(stake), cfg.StoreConfig.Validate()
-	r := Report{ThresholdVersion: thresholdVersion, ToolCommit: toolCommit(), Stake: stake, Rows: w.rows, StorageBackend: cfg.StorageBackend}
+	return RunWithConsensusKey(ctx, cfg, stake, out, ed25519.KeyType)
+}
+
+// RunWithConsensusKey runs both the store and consensus workloads with the
+// requested validator key type. The payment account still uses secp256k1.
+func RunWithConsensusKey(ctx context.Context, cfg fibre.ServerConfig, stake float64, out io.Writer, keyType string) (Report, error) {
+	w, err := newWorkload(stake, keyType)
+	r := Report{
+		ConsensusKeyType: keyType,
+		PFFsPerBlock:     w.pffsPerBlock,
+		ThresholdVersion: thresholdVersion,
+		ToolCommit:       toolCommit(),
+		Stake:            stake,
+		Rows:             w.rows,
+		StorageBackend:   cfg.StorageBackend,
+	}
 	if err != nil {
+		return r, err
+	}
+	if err := cfg.StoreConfig.Validate(); err != nil {
 		return r, err
 	}
 	object := cfg.StorageBackend == objectBackend
@@ -64,6 +85,10 @@ func Run(ctx context.Context, cfg fibre.ServerConfig, stake float64, out io.Writ
 	}
 
 	fmt.Fprintf(out, "Stake %.6g%%  ->  %d/%d rows\n", stake*100, w.rows, fibre.DefaultProtocolParams.Rows)
+	fmt.Fprintf(out, "Consensus workload: %s, %d of %d PFFs per block (%d signatures each)\n", keyType, w.pffsPerBlock, appconsts.MaxPayForFibreMessages, benchQuorum)
+	if w.pffsPerBlock < appconsts.MaxPayForFibreMessages {
+		fmt.Fprintln(out, "The block or square byte budget limits the PFF count. The target storage byte rate stays the same.")
+	}
 	fmt.Fprintf(out, "WARNING: this puts full Fibre load on this host for about %.0f min.\n", w.duration.Minutes())
 	if object {
 		fmt.Fprintf(out, "WARNING: this writes about %s to bucket %s under %s and deletes it; you pay for those requests.\n"+
@@ -152,7 +177,7 @@ func runStore(ctx context.Context, cfg fibre.ServerConfig, w workload, out io.Wr
 
 	blocks := int(w.duration / blockInterval())
 	fmt.Fprintf(out, "Preparing %d blocks of signed PayForFibre transactions...\n\n", blocks)
-	consensus, err := newConsensusBench(ctx, blocks)
+	consensus, err := newConsensusBench(ctx, blocks, w)
 	if err != nil {
 		return nil, nil, fmt.Errorf("preparing consensus blocks: %w", err)
 	}
