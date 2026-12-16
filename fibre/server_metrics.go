@@ -30,9 +30,8 @@ const (
 // histograms that enclose a shard store operation: the UploadShard and
 // DownloadShard RPCs, the store Put/Get wrappers and the backend GET. In
 // object mode each backend call is bounded by object_storage.request_timeout
-// (30s default) and a failed Put may issue a cleanup Delete under a second
-// timeout, so the buckets reach 60s instead of collapsing slow requests into
-// the overflow bucket.
+// (30s default). The buckets reach past that timeout to 60s so requests that
+// time out do not collapse into the overflow bucket.
 var storeDurationBuckets = []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
 
 // serverMetrics holds OTel metric instruments for the Fibre [Server].
