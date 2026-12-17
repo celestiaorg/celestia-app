@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v12/test/util/genesis"
 	minttypes "github.com/celestiaorg/celestia-app/v12/x/mint/types"
@@ -16,9 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestExportBytesV11Fields checks that the newer zkism, mint, distribution and
-// ibc channel genesis fields are only exported for app version 12 and above,
-// since the embedded v3-v11 binaries reject them as unknown.
+// TestExportBytesV11Fields checks that newer genesis fields are only exported
+// for app version 12 and above, since the embedded v3-v11 binaries reject them.
 func TestExportBytesV11Fields(t *testing.T) {
 	tests := []struct {
 		appVersion    uint64
@@ -95,6 +95,16 @@ func TestExportBytesV11Fields(t *testing.T) {
 			require.Equal(t, tc.wantV11Fields, has, "app version %d, ibc channel field %s", tc.appVersion, field)
 		}
 		require.Contains(t, ibcState.ChannelGenesis, "channels", "app version %d", tc.appVersion)
+
+		var hyperlaneState struct {
+			PostDispatch map[string]json.RawMessage `json:"post_dispatch_genesis"`
+		}
+		require.NoError(t, json.Unmarshal(appState[hyperlanetypes.ModuleName], &hyperlaneState))
+		for _, field := range []string{"aggregation_hooks", "rate_limited_hooks", "token_rate_limits", "pausable_hooks"} {
+			_, has := hyperlaneState.PostDispatch[field]
+			require.Equal(t, tc.wantV11Fields, has, "app version %d, Hyperlane field %s", tc.appVersion, field)
+		}
+		require.Contains(t, hyperlaneState.PostDispatch, "merkle_tree_hooks", "app version %d", tc.appVersion)
 	}
 }
 
