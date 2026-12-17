@@ -8,6 +8,9 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/app"
 	"github.com/celestiaorg/celestia-app/v13/app/encoding"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
+	"github.com/cometbft/cometbft/privval"
 	"github.com/cometbft/cometbft/types"
 	svrcmd "github.com/cosmos/cosmos-sdk/server/cmd"
 	genutiltypes "github.com/cosmos/cosmos-sdk/x/genutil/types"
@@ -59,6 +62,38 @@ func TestInitCortoV12Genesis(t *testing.T) {
 			} else {
 				require.Equal(t, getConsensusParams("").Evidence, evidence)
 			}
+		})
+	}
+}
+
+func TestInitConsensusKeyType(t *testing.T) {
+	rootCmdMu.Lock()
+	defer rootCmdMu.Unlock()
+	testCases := []struct {
+		name    string
+		args    []string
+		keyType string
+		wantErr string
+	}{
+		{name: "default", keyType: ed25519.KeyType},
+		{name: "ed25519", args: []string{"--consensus-key-type", "ed25519"}, keyType: ed25519.KeyType},
+		{name: "ml_dsa_65", args: []string{"--consensus-key-type", "ml_dsa_65"}, keyType: mldsa65.KeyType},
+		{name: "unknown", args: []string{"--consensus-key-type", "secp256k1"}, wantErr: "unsupported consensus key type"},
+		{name: "ml_dsa_65 with recover", args: []string{"--consensus-key-type", "ml_dsa_65", "--recover"}, wantErr: "--recover"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			root := NewRootCmd()
+			root.SetArgs(append([]string{"init", "validator", "--chain-id", "test", "--home", home}, tc.args...))
+			err := svrcmd.Execute(root, app.EnvPrefix, home)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			pv := privval.LoadFilePV(filepath.Join(home, "config", "priv_validator_key.json"), filepath.Join(home, "data", "priv_validator_state.json"))
+			require.Equal(t, tc.keyType, pv.Key.PubKey.Type())
 		})
 	}
 }
