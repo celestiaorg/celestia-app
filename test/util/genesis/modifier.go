@@ -6,21 +6,13 @@ import (
 	"time"
 
 	"cosmossdk.io/math"
-<<<<<<< HEAD
+	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v12/app/params"
 	blobtypes "github.com/celestiaorg/celestia-app/v12/x/blob/types"
 	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	minfeetypes "github.com/celestiaorg/celestia-app/v12/x/minfee/types"
 	minttypes "github.com/celestiaorg/celestia-app/v12/x/mint/types"
 	zkismtypes "github.com/celestiaorg/celestia-app/v12/x/zkism/types"
-=======
-	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
-	"github.com/celestiaorg/celestia-app/v13/app/params"
-	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
-	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
-	minfeetypes "github.com/celestiaorg/celestia-app/v13/x/minfee/types"
-	minttypes "github.com/celestiaorg/celestia-app/v13/x/mint/types"
->>>>>>> 53008b0 (test(hyperlane): [high] integrate and exercise composed hooks (#8956))
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"

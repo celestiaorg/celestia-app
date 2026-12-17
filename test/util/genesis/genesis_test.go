@@ -4,17 +4,11 @@ import (
 	"encoding/json"
 	"testing"
 
-<<<<<<< HEAD
+	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v12/test/util/genesis"
 	minttypes "github.com/celestiaorg/celestia-app/v12/x/mint/types"
 	zkismtypes "github.com/celestiaorg/celestia-app/v12/x/zkism/types"
-=======
-	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
-	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v13/test/util/genesis"
-	minttypes "github.com/celestiaorg/celestia-app/v13/x/mint/types"
->>>>>>> 53008b0 (test(hyperlane): [high] integrate and exercise composed hooks (#8956))
 	cmtjson "github.com/cometbft/cometbft/libs/json"
 	coretypes "github.com/cometbft/cometbft/types"
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
@@ -23,14 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-<<<<<<< HEAD
-// TestExportBytesV11Fields checks that the newer zkism, mint, distribution and
-// ibc channel genesis fields are only exported for app version 12 and above,
-// since the embedded v3-v11 binaries reject them as unknown.
-=======
 // TestExportBytesV11Fields checks that newer genesis fields are only exported
 // for app version 12 and above, since the embedded v3-v11 binaries reject them.
->>>>>>> 53008b0 (test(hyperlane): [high] integrate and exercise composed hooks (#8956))
 func TestExportBytesV11Fields(t *testing.T) {
 	tests := []struct {
 		appVersion    uint64
@@ -39,7 +27,6 @@ func TestExportBytesV11Fields(t *testing.T) {
 		{appVersion: 10, wantV11Fields: false},
 		// The embedded v11.0.0 binary is built on v10 and rejects these fields too.
 		{appVersion: 11, wantV11Fields: false},
-		{appVersion: 12, wantV11Fields: true},
 		{appVersion: appconsts.Version, wantV11Fields: true},
 	}
 
