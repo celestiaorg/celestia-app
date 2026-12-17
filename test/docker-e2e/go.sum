@@ -187,8 +187,8 @@ github.com/celestiaorg/go-square/v3 v3.0.2 h1:eSQOgNII8inK9IhiBZ+6GADQeWbRq4HYY7
 github.com/celestiaorg/go-square/v3 v3.0.2/go.mod h1:oFReMLsSDMRs82ICFEeFQFCqNvwdsbIM1BzCcb0f7dM=
 github.com/celestiaorg/go-square/v4 v4.3.2 h1:qKWWUxvTkSYQJAztz2ngMUq/0UgxCUPBNp4ZmIYqvDg=
 github.com/celestiaorg/go-square/v4 v4.3.2/go.mod h1:dDGhn7MtKnfJApAqaUsANJtSsEZNmMkyRSOIY3LI5mQ=
-github.com/celestiaorg/hyperlane-cosmos v1.4.1 h1:AZ0E6MgM08cnsWJmA1tWGo1woNDbUu68f6DcbwLqvYY=
-github.com/celestiaorg/hyperlane-cosmos v1.4.1/go.mod h1:NP59yKAk2qFaT7+FSCh7kkoKKLlTxXNdIlxMstAJ5no=
+github.com/celestiaorg/hyperlane-cosmos v1.5.0 h1:MbyhKtmLN2AOJOoINBd2qB/7qo2l25z9nQl5wKZxmFE=
+github.com/celestiaorg/hyperlane-cosmos v1.5.0/go.mod h1:BsmpBU5/w1ek35Arz8KwjG9i2AYM3OuOJDNwfmH4xaQ=
 github.com/celestiaorg/ibc-apps/middleware/packet-forward-middleware/v8 v8.2.1-celestia h1:zyBvSN2gcyKvEnpD/p9oN0fDxjzw3/YZgPwYt6f3N+o=
 github.com/celestiaorg/ibc-apps/middleware/packet-forward-middleware/v8 v8.2.1-celestia/go.mod h1:iQr34QYdwkJ7IUIaGTZFElQZOqnOqL1gXhYyYgF0FnA=
 github.com/celestiaorg/ibc-go/modules/capability v1.0.2 h1:7tT6aSuUzL/vJ/EKCT1wdfwG2VT5H+PcmSBOWPHkiQc=

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"cosmossdk.io/math"
+	hyperlanetypes "github.com/bcp-innovations/hyperlane-cosmos/x/core/types"
 	"github.com/celestiaorg/celestia-app/v13/app/params"
 	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
@@ -148,9 +149,8 @@ func StripMintGenesisFields() Modifier {
 	}
 }
 
-// StripForkGenesisFields removes the staking, distribution and ibc channel
-// genesis fields added by the cosmos-sdk and ibc-go forks, which binaries for
-// app versions below 12 reject as unknown.
+// StripForkGenesisFields removes fields added by dependency forks that
+// binaries for app versions below 12 reject as unknown.
 func StripForkGenesisFields() Modifier {
 	return func(state map[string]json.RawMessage) map[string]json.RawMessage {
 		stripFields(state, stakingtypes.ModuleName, nil, "last_unbonding_id", "unbonding_ids",
@@ -159,6 +159,8 @@ func StripForkGenesisFields() Modifier {
 		stripFields(state, distrtypes.ModuleName, nil, "user_outstanding_rewards")
 		stripFields(state, ibcexported.ModuleName, []string{"channel_genesis"},
 			"upgrades", "counterparty_upgrades", "error_receipts", "pruning_sequence_starts", "recv_start_sequences")
+		stripFields(state, hyperlanetypes.ModuleName, []string{"post_dispatch_genesis"},
+			"aggregation_hooks", "rate_limited_hooks", "token_rate_limits", "pausable_hooks")
 		return state
 	}
 }
