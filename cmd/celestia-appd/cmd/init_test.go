@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -94,6 +95,56 @@ func TestInitConsensusKeyType(t *testing.T) {
 			require.NoError(t, err)
 			pv := privval.LoadFilePV(filepath.Join(home, "config", "priv_validator_key.json"), filepath.Join(home, "data", "priv_validator_state.json"))
 			require.Equal(t, tc.keyType, pv.Key.PubKey.Type())
+		})
+	}
+}
+
+// TestInitConsensusKeyTypeKeepsExistingKey checks that a second init never
+// replaces the private validator key or its signing state.
+func TestInitConsensusKeyTypeKeepsExistingKey(t *testing.T) {
+	rootCmdMu.Lock()
+	defer rootCmdMu.Unlock()
+	testCases := []struct {
+		name     string
+		firstKey string
+		args     []string
+		wantErr  string
+	}{
+		{name: "ed25519 then ed25519", firstKey: ed25519.KeyType, args: []string{"--consensus-key-type", "ed25519"}},
+		{name: "ml_dsa_65 then ml_dsa_65", firstKey: mldsa65.KeyType, args: []string{"--consensus-key-type", "ml_dsa_65"}},
+		{name: "ed25519 then ml_dsa_65", firstKey: ed25519.KeyType, args: []string{"--consensus-key-type", "ml_dsa_65"}, wantErr: "already holds a ed25519 key"},
+		{name: "ml_dsa_65 then default", firstKey: mldsa65.KeyType, wantErr: "already holds a ml_dsa_65 key"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			keyFile := filepath.Join(home, "config", "priv_validator_key.json")
+			stateFile := filepath.Join(home, "data", "priv_validator_state.json")
+			initArgs := []string{"init", "validator", "--chain-id", "test", "--home", home}
+
+			root := NewRootCmd()
+			root.SetArgs(append(initArgs, "--consensus-key-type", tc.firstKey))
+			require.NoError(t, svrcmd.Execute(root, app.EnvPrefix, home))
+			keyBefore, err := os.ReadFile(keyFile)
+			require.NoError(t, err)
+			stateBefore, err := os.ReadFile(stateFile)
+			require.NoError(t, err)
+
+			root = NewRootCmd()
+			root.SetArgs(append(append(initArgs, "--overwrite"), tc.args...))
+			err = svrcmd.Execute(root, app.EnvPrefix, home)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+
+			keyAfter, err := os.ReadFile(keyFile)
+			require.NoError(t, err)
+			require.Equal(t, keyBefore, keyAfter)
+			stateAfter, err := os.ReadFile(stateFile)
+			require.NoError(t, err)
+			require.Equal(t, stateBefore, stateAfter)
 		})
 	}
 }
