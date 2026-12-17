@@ -13,6 +13,7 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/test/util"
 	pqaccounttypes "github.com/celestiaorg/celestia-app/v13/x/pqaccount/types"
 	tmdb "github.com/cosmos/cosmos-db"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -109,4 +110,26 @@ func TestV13UpgradeKeepsExistingPqAccountStore(t *testing.T) {
 	require.Equal(t, []byte("v"), pq.Get([]byte("k")))
 	commit := v13App.CommitMultiStore().Commit()
 	require.EqualValues(t, 2, commit.Version)
+}
+
+// TestV13UpgradeSetsMlDsa65SigVerifyCost checks that the v13 upgrade runs the
+// x/auth migration to version 6, which sets the ML-DSA-65 signature
+// verification cost that a chain from before v13 does not have.
+func TestV13UpgradeSetsMlDsa65SigVerifyCost(t *testing.T) {
+	testApp, _, _ := util.NewTestAppWithGenesisSet(app.DefaultConsensusParams())
+	ctx := testApp.NewContext(false).WithBlockHeight(1)
+	params := testApp.AccountKeeper.GetParams(ctx)
+	params.SigVerifyCostMlDsa65 = 0
+	require.NoError(t, testApp.AccountKeeper.Params.Set(ctx, params))
+	versions, err := testApp.UpgradeKeeper.GetModuleVersionMap(ctx)
+	require.NoError(t, err)
+	versions[authtypes.ModuleName] = 5
+	require.NoError(t, testApp.UpgradeKeeper.SetModuleVersionMap(ctx, versions))
+
+	require.NoError(t, testApp.UpgradeKeeper.ApplyUpgrade(ctx, upgradetypes.Plan{Name: "v13", Height: ctx.BlockHeight()}))
+
+	versions, err = testApp.UpgradeKeeper.GetModuleVersionMap(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 6, versions[authtypes.ModuleName])
+	require.EqualValues(t, 750, testApp.AccountKeeper.GetParams(ctx).SigVerifyCostMlDsa65)
 }

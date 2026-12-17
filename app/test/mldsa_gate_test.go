@@ -63,10 +63,10 @@ func TestMlDsaGateInAnteChain(t *testing.T) {
 	_, err = testApp.PqAccountKeeper.UpdateParams(ctx, &pqaccounttypes.MsgUpdateParams{Authority: gov, Params: pqaccounttypes.Params{MlDsa65Enabled: true}})
 	require.NoError(t, err)
 
-	// The gate now lets the tx through. The cosmos-sdk version this app pins
-	// has no ML-DSA-65 signature gas cost yet, so a later decorator still
-	// rejects it; the change that pins one makes such a tx succeed.
+	// The gate now lets the tx through, and signature verification rejects
+	// the placeholder signature. TestMlDsa65Activation sends a signed tx.
 	err = runAnte()
+	require.ErrorIs(t, err, sdkerrors.ErrUnauthorized)
 	require.NotContains(t, err.Error(), "ML-DSA-65 keys are disabled")
 }
 

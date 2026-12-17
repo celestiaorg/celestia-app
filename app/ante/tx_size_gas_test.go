@@ -14,6 +14,7 @@ import (
 	testutil "github.com/celestiaorg/celestia-app/v13/test/util"
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/tx"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	kmultisig "github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	"github.com/cosmos/cosmos-sdk/crypto/types/multisig"
@@ -237,6 +238,17 @@ func TestConsumeGasForTxSizeEdgeCases(t *testing.T) {
 	priv2, _, _ := testdata.KeyTestPubAddr()
 	pk1, pk2 := priv1.PubKey(), priv2.PubKey()
 	multisigPk := kmultisig.NewLegacyAminoPubKey(2, []cryptotypes.PubKey{pk1, pk2})
+	mlDsaPriv, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	mlDsaPk := mlDsaPriv.PubKey()
+	hybridPk := kmultisig.NewLegacyAminoPubKey(2, []cryptotypes.PubKey{pk1, mlDsaPk})
+	// An amino StdSignature with an ML-DSA-65 pubkey and a full-size 3,309-byte
+	// ML-DSA-65 signature is 5,273 bytes, plus 6.
+	mlDsaSigGas := paramsGas + appconsts.TxSizeCostPerByte*(5273+6)
+	// An amino StdSignature with a 2-of-2 secp256k1 and ML-DSA-65 multisig
+	// pubkey keeps the 64-byte placeholder and is 2,076 bytes, plus 6, charged
+	// TxSigLimit times: that already covers its ML-DSA-65 member's signature.
+	hybridSigGas := paramsGas + appconsts.TxSizeCostPerByte*(2076+6)*sigLimit
 	complete := &signing.SingleSignatureData{Signature: []byte{1}}
 	empty := &signing.SingleSignatureData{}
 
@@ -254,6 +266,8 @@ func TestConsumeGasForTxSizeEdgeCases(t *testing.T) {
 		{"incomplete nested multisig", []signing.SignatureV2{{PubKey: pk1, Data: &signing.MultiSignatureData{Signatures: []signing.SignatureData{complete, &signing.MultiSignatureData{Signatures: []signing.SignatureData{empty}}}}}}, txSizeGas + singleSigGas},
 		{"complete nested multisig", []signing.SignatureV2{{PubKey: pk1, Data: &signing.MultiSignatureData{Signatures: []signing.SignatureData{complete, &signing.MultiSignatureData{Signatures: []signing.SignatureData{complete}}}}}}, txSizeGas},
 		{"multisig pubkey", []signing.SignatureV2{{PubKey: multisigPk, Data: empty}}, txSizeGas + multiSigGas},
+		{"ML-DSA-65 pubkey", []signing.SignatureV2{{PubKey: mlDsaPk, Data: empty}}, txSizeGas + mlDsaSigGas},
+		{"hybrid multisig pubkey", []signing.SignatureV2{{PubKey: hybridPk, Data: empty}}, txSizeGas + hybridSigGas},
 		{"one of two signers incomplete", []signing.SignatureV2{{PubKey: pk1, Data: complete}, {PubKey: pk2}}, txSizeGas + singleSigGas},
 	}
 

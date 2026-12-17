@@ -7,7 +7,9 @@ import (
 	"cosmossdk.io/errors"
 	storetypes "cosmossdk.io/store/types"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	cmtmldsa65 "github.com/cometbft/cometbft/crypto/mldsa65"
 	"github.com/cosmos/cosmos-sdk/codec/legacy"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
@@ -24,6 +26,7 @@ var (
 	key                = make([]byte, secp256k1.PubKeySize)
 	simSecp256k1Pubkey = &secp256k1.PubKey{Key: key}
 	simSecp256k1Sig    [64]byte
+	simMlDsa65Sig      [cmtmldsa65.SignatureSize]byte
 )
 
 func init() {
@@ -92,7 +95,7 @@ func (cgts ConsumeTxSizeGasDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, sim
 
 			// use stdsignature to mock the size of a full signature
 			simSig := legacytx.StdSignature{ //nolint:staticcheck // this will be removed when proto is ready
-				Signature: simSecp256k1Sig[:],
+				Signature: simSignature(pubkey),
 				PubKey:    pubkey,
 			}
 
@@ -111,6 +114,16 @@ func (cgts ConsumeTxSizeGasDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, sim
 	}
 
 	return next(ctx, tx, simulate)
+}
+
+// simSignature returns a placeholder signature as large as a real signature
+// from pubkey. A multisig keeps the 64-byte placeholder: its pubkey times
+// TxSigLimit already covers ML-DSA-65 member signatures.
+func simSignature(pubkey cryptotypes.PubKey) []byte {
+	if _, ok := pubkey.(*mldsa65.PubKey); ok {
+		return simMlDsa65Sig[:]
+	}
+	return simSecp256k1Sig[:]
 }
 
 // isIncompleteSignature tests whether SignatureData is fully filled in for simulation purposes
