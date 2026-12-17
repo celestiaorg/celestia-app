@@ -238,7 +238,7 @@ lint:
 	@echo "--> Running markdownlint"
 	@markdownlint --config .markdownlint.yaml '**/*.md'
 	@echo "--> Running hadolint"
-	@hadolint docker/multiplexer.Dockerfile docker/e2e.Dockerfile docker/standalone.Dockerfile docker/txsim/Dockerfile docker/tmkms/Dockerfile
+	@hadolint docker/multiplexer.Dockerfile docker/e2e.Dockerfile docker/standalone.Dockerfile docker/txsim/Dockerfile docker/tmkms/Dockerfile docker/fibre-readiness/Dockerfile
 	@echo "--> Running yamllint"
 	@yamllint --no-warnings . -c .yamllint.yml
 .PHONY: lint
@@ -376,6 +376,16 @@ install-fibre-server:
 	@echo "--> Installing fibre server"
 	@go build $(BUILD_FLAGS_FIBRE) -o $(shell go env GOPATH)/bin/fibre ./fibre/cmd
 .PHONY: install-fibre-server
+
+## build-fibre-readiness: Build the fibre-readiness tool into the ./build directory. Needs a C compiler; STATIC=true gives the static Linux build.
+build-fibre-readiness:
+	CGO_ENABLED=1 go build -trimpath $(if $(BUILD_TAGS_STATIC),-tags=$(BUILD_TAGS_STATIC)) -ldflags '$(LDFLAGS_STATIC)' -o build/fibre-readiness ./tools/fibre-readiness
+.PHONY: build-fibre-readiness
+
+## build-fibre-readiness-docker: Build the static fibre-readiness binary for the host architecture in Docker, into ./build. Requires Docker with buildx.
+build-fibre-readiness-docker:
+	$(DOCKER) buildx build --target binary --output type=local,dest=build -f docker/fibre-readiness/Dockerfile .
+.PHONY: build-fibre-readiness-docker
 
 ## txsim-install: Install the tx simulator.
 txsim-install:
