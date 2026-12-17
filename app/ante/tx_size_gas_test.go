@@ -12,8 +12,11 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/app/encoding"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	testutil "github.com/celestiaorg/celestia-app/v13/test/util"
+	cmtmldsa65 "github.com/cometbft/cometbft/crypto/mldsa65"
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/tx"
+	"github.com/cosmos/cosmos-sdk/codec/legacy"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	kmultisig "github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	"github.com/cosmos/cosmos-sdk/crypto/types/multisig"
@@ -21,6 +24,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
+	"github.com/cosmos/cosmos-sdk/x/auth/migrations/legacytx"
 	xauthsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	"github.com/stretchr/testify/require"
@@ -237,6 +241,13 @@ func TestConsumeGasForTxSizeEdgeCases(t *testing.T) {
 	priv2, _, _ := testdata.KeyTestPubAddr()
 	pk1, pk2 := priv1.PubKey(), priv2.PubKey()
 	multisigPk := kmultisig.NewLegacyAminoPubKey(2, []cryptotypes.PubKey{pk1, pk2})
+	mldsaPriv, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	mldsaPk := mldsaPriv.PubKey()
+	// An ML-DSA-65 signature is 3,309 bytes, so the placeholder must be too,
+	// or simulation undercounts the tx size gas of an ML-DSA-65 signer.
+	mldsaSigBz := legacy.Cdc.MustMarshal(legacytx.StdSignature{PubKey: mldsaPk, Signature: make([]byte, cmtmldsa65.SignatureSize)}) //nolint:staticcheck
+	mldsaSigGas := paramsGas + appconsts.TxSizeCostPerByte*uint64(len(mldsaSigBz)+6)
 	complete := &signing.SingleSignatureData{Signature: []byte{1}}
 	empty := &signing.SingleSignatureData{}
 
@@ -254,6 +265,7 @@ func TestConsumeGasForTxSizeEdgeCases(t *testing.T) {
 		{"incomplete nested multisig", []signing.SignatureV2{{PubKey: pk1, Data: &signing.MultiSignatureData{Signatures: []signing.SignatureData{complete, &signing.MultiSignatureData{Signatures: []signing.SignatureData{empty}}}}}}, txSizeGas + singleSigGas},
 		{"complete nested multisig", []signing.SignatureV2{{PubKey: pk1, Data: &signing.MultiSignatureData{Signatures: []signing.SignatureData{complete, &signing.MultiSignatureData{Signatures: []signing.SignatureData{complete}}}}}}, txSizeGas},
 		{"multisig pubkey", []signing.SignatureV2{{PubKey: multisigPk, Data: empty}}, txSizeGas + multiSigGas},
+		{"empty ML-DSA-65 signature", []signing.SignatureV2{{PubKey: mldsaPk, Data: empty}}, txSizeGas + mldsaSigGas},
 		{"one of two signers incomplete", []signing.SignatureV2{{PubKey: pk1, Data: complete}, {PubKey: pk2}}, txSizeGas + singleSigGas},
 	}
 
