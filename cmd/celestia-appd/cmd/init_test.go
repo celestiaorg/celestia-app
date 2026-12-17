@@ -19,10 +19,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Test_getConsensusParams checks that a new genesis has the evidence params
+// the governance param filter accepts. Otherwise no x/consensus
+// MsgUpdateParams proposal can pass on a chain made with `init`, because the
+// message restates the evidence params.
 func Test_getConsensusParams(t *testing.T) {
 	want := types.ConsensusParams{
 		Block:     types.BlockParams{MaxBytes: appconsts.DefaultMaxBytes, MaxGas: -1},
-		Evidence:  types.EvidenceParams{MaxAgeNumBlocks: 100000, MaxAgeDuration: 172800000000000, MaxBytes: 1048576},
+		Evidence:  types.EvidenceParams{MaxAgeNumBlocks: appconsts.MaxAgeNumBlocks, MaxAgeDuration: appconsts.MaxAgeDuration, MaxBytes: app.EvidenceParams().MaxBytes},
 		Validator: types.ValidatorParams{PubKeyTypes: []string{"ed25519"}},
 		Version:   types.VersionParams{App: appconsts.Version},
 		ABCI:      types.ABCIParams{VoteExtensionsEnableHeight: 0},
