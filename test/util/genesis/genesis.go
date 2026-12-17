@@ -279,9 +279,8 @@ func (g *Genesis) ExportBytes() ([]byte, error) {
 		tempApp := app.New(log.NewNopLogger(), dbm.NewMemDB(), nil, 0, 0, simtestutil.EmptyAppOptions{})
 		mods := g.genOps
 		if g.appVersion < 12 {
-			// The embedded binaries (v3-v11) parse this genesis and reject fields
-			// their mint, distribution and ibc modules do not know. Apply the
-			// strips last so they also cover state set by earlier modifiers.
+			// Embedded binaries reject unknown genesis fields. Strip them last
+			// so this also covers state set by earlier modifiers.
 			mods = append(append([]Modifier{}, mods...), StripMintGenesisFields(), StripForkGenesisFields())
 		}
 		return DocumentBytes(
