@@ -198,9 +198,9 @@ func displayInfo(info printInfo) error {
 func getConsensusParams(chainID string) *comettypes.ConsensusParams {
 	params := comettypes.DefaultConsensusParams()
 	params.Version.App = appconsts.Version
-	if appconsts.CortoV12Active(chainID, appconsts.Version) {
-		params.Evidence.MaxAgeDuration, params.Evidence.MaxAgeNumBlocks = appconsts.GetEvidenceAgeLimits(chainID, appconsts.Version)
-	}
+	// consensusParamFilter accepts only these evidence age limits, and every
+	// x/consensus MsgUpdateParams restates them.
+	params.Evidence.MaxAgeDuration, params.Evidence.MaxAgeNumBlocks = appconsts.GetEvidenceAgeLimits(chainID, appconsts.Version)
 	params.Block.MaxBytes = appconsts.DefaultMaxBytes
 	return params
 }
