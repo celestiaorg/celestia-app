@@ -195,11 +195,14 @@ func createTestTx(txBuilder client.TxBuilder, clientCtx client.Context, privs []
 // sigTx is a SigVerifiableTx with fixed signatures or a signature read error.
 type sigTx struct {
 	xauthsigning.SigVerifiableTx
-	sigs []signing.SignatureV2
-	err  error
+	sigs    []signing.SignatureV2
+	signers [][]byte
+	err     error
 }
 
 func (tx sigTx) GetSignaturesV2() ([]signing.SignatureV2, error) { return tx.sigs, tx.err }
+
+func (tx sigTx) GetSigners() ([][]byte, error) { return tx.signers, nil }
 
 // unsupportedTx does not implement SigVerifiableTx.
 type unsupportedTx struct{ sdk.Tx }
@@ -313,4 +316,32 @@ func TestConsumeGasForTxSizeEdgeCases(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, nextCalled)
 	})
+}
+
+// TestConsumeGasForTxSizeUsesStoredPubKey checks that simulation sizes the
+// signature from the account's stored pubkey when the signer info omits it.
+func TestConsumeGasForTxSizeUsesStoredPubKey(t *testing.T) {
+	testApp, _, _, err := setup()
+	require.NoError(t, err)
+
+	priv, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	pk := priv.PubKey()
+	addr := sdk.AccAddress(pk.Address())
+	ctx := testApp.NewContext(false)
+	acc := testApp.AccountKeeper.NewAccountWithAddress(ctx, addr)
+	require.NoError(t, acc.SetPubKey(pk))
+	testApp.AccountKeeper.SetAccount(ctx, acc)
+
+	empty := &signing.SingleSignatureData{}
+	withKey := sigTx{sigs: []signing.SignatureV2{{PubKey: pk, Data: empty}}, signers: [][]byte{addr}}
+	storedKey := sigTx{sigs: []signing.SignatureV2{{Data: empty}}, signers: [][]byte{addr}}
+
+	const gasLimit = 1_000_000
+	gasWithKey, _, err := runTxSizeGas(t, testApp, gasLimit, withKey, true)
+	require.NoError(t, err)
+	gasStoredKey, _, err := runTxSizeGas(t, testApp, gasLimit, storedKey, true)
+	require.NoError(t, err)
+	// The stored pubkey also costs an account read, so it can only charge more.
+	require.GreaterOrEqual(t, gasStoredKey, gasWithKey)
 }
