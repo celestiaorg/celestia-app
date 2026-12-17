@@ -62,20 +62,23 @@ func TestMlDsa65BIP44PathMapsToPQHD(t *testing.T) {
 
 func TestMlDsa65DeriveRejects(t *testing.T) {
 	twelveWords := strings.Join(strings.Fields(abandonArt)[:11], " ") + " about"
+	validPath := hd.CreateHDPath(118, 0, 0).String()
 	testCases := []struct {
-		name, mnemonic, path string
+		name, mnemonic, path, wantErr string
 	}{
-		{"12-word mnemonic", twelveWords, ""},
-		{"invalid checksum", strings.Replace(abandonArt, "art", "abandon", 1), ""},
-		{"BIP44 change path", abandonArt, "m/44'/118'/0'/1/0"},
-		{"other PQHD scheme", abandonArt, "m/83696968'/505153'/118'/202'/0'/0'"},
-		{"unhardened PQHD component", abandonArt, "m/83696968'/505153'/118'/201'/0'/0"},
-		{"other purpose", abandonArt, "m/49'/118'/0'/0/0"},
+		{"12-word mnemonic", twelveWords, validPath, "24-word mnemonic"},
+		// cosmos/go-bip39 reports a bad checksum as a mismatch in byte 32, the
+		// checksum byte of a 24-word mnemonic.
+		{"invalid checksum", strings.Replace(abandonArt, "art", "abandon", 1), validPath, "Invalid byte at position 32"},
+		{"BIP44 change path", abandonArt, "m/44'/118'/0'/1/0", "change path"},
+		{"other PQHD scheme", abandonArt, "m/83696968'/505153'/118'/202'/0'/0'", "PQHD path must be"},
+		{"unhardened PQHD component", abandonArt, "m/83696968'/505153'/118'/201'/0'/0", "must be hardened"},
+		{"other purpose", abandonArt, "m/49'/118'/0'/0/0", "PQHD path or a BIP44 path"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := MlDsa65.Derive()(tc.mnemonic, "", tc.path)
-			require.Error(t, err)
+			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }
