@@ -1,6 +1,6 @@
 # fibre-readiness
 
-A one-shot check, run by hand on the host that will run Fibre: can this host carry your stake's share of the Fibre target load (2.2 GiB/s network-wide)? It prints result, target and OK or NOT OK for each check, and writes `readiness-report.json`. Temporary tooling for the migration period.
+A one-shot check, run by hand on the host that will run Fibre: can this host carry your stake's share of the Fibre target load (2.2 GiB/s network-wide)? It prints result, target and OK or NOT OK for each check, and writes `readiness-report.json`.
 
 ## Before you run it
 
