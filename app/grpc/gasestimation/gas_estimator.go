@@ -7,6 +7,8 @@ import (
 	"math"
 	"sort"
 
+	errorsmod "cosmossdk.io/errors"
+	apperr "github.com/celestiaorg/celestia-app/v13/app/errors"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
 	cmtclient "github.com/cometbft/cometbft/rpc/client"
@@ -75,6 +77,12 @@ func (s *gasEstimatorServer) EstimateGasPrice(ctx context.Context, request *Esti
 // to the minimum gas price set by that node.
 // The gas used is estimated using the state machine simulation.
 func (s *gasEstimatorServer) EstimateGasPriceAndUsage(ctx context.Context, request *EstimateGasPriceAndUsageRequest) (*EstimateGasPriceAndUsageResponse, error) {
+	// Apply the CheckTx size limit to the whole tx, blobs included, before any
+	// work. The simulate function sees only the inner tx of a blob tx.
+	if len(request.TxBytes) > appconsts.MaxTxSize {
+		return nil, errorsmod.Wrapf(apperr.ErrTxExceedsMaxSize, "tx size %d bytes is larger than the application's configured MaxTxSize of %d bytes", len(request.TxBytes), appconsts.MaxTxSize)
+	}
+
 	// estimate the gas price
 	gasPrice, err := s.estimateGasPrice(ctx, request.TxPriority)
 	if err != nil {
