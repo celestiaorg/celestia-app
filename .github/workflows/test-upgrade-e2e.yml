@@ -1,0 +1,144 @@
+name: Upgrade e2e
+
+# Runs the docker e2e upgrade tests on pull requests that can break them.
+# The multiplexer embeds the v2-v12 binaries, and they must still start from
+# the genesis and state this branch writes. Before this workflow, only the
+# nightly ran these tests, so a PR such as #8978 (a new auth param that the
+# older binaries rejected) broke Nightly Tests after it merged.
+#
+# The tests run when the PR changes a path below, or when it has the
+# `run-upgrade-e2e` label. This check is not required.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Decide whether to run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A label other than run-upgrade-e2e changes nothing.
+    if: >-
+      ${{ github.event.action != 'labeled' ||
+          github.event.label.name == 'run-upgrade-e2e' }}
+    permissions:
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Match changed paths
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'run-upgrade-e2e') }}
+        run: |
+          set -euo pipefail
+          if [ "$LABELED" = true ]; then
+            echo "The PR has the run-upgrade-e2e label."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Paths that change what the embedded binaries must accept:
+          # the multiplexer and its image, upgrade handlers, versioned
+          # constants, module params, genesis and init code, dependency
+          # bumps (cosmos-sdk, celestia-core), and the genesis the e2e
+          # tests build.
+          pattern='^(multiplexer/|docker/multiplexer\.Dockerfile$|app/upgrades|app/default_overrides\.go$|app/modules\.go$|pkg/appconsts/|x/[^/]+/.*params|cmd/|go\.mod$|test/docker-e2e/go\.mod$|test/util/genesis/|test/docker-e2e/e2e_upgrade_test\.go$|test/docker-e2e/e2e_recovery_da_test\.go$|\.github/workflows/test-upgrade-e2e\.yml$)'
+          matched=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename' |
+            grep -E "$pattern" || true)
+          if [ -n "$matched" ]; then
+            echo "Changed paths that can break the upgrade tests:"
+            echo "$matched"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No changed path needs the upgrade tests. Add the run-upgrade-e2e label to run them anyway."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-e2e-image:
+    name: Build multiplexer image
+    needs: changes
+    if: ${{ needs.changes.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.tag.outputs.value }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+
+      - name: Generate image tag
+        id: tag
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: echo "value=pr-${PR}-$(echo "$GITHUB_SHA" | cut -c1-8)" >> "$GITHUB_OUTPUT"
+
+      - name: Build Docker image
+        env:
+          TAG: ${{ steps.tag.outputs.value }}
+        run: docker build -t "ghcr.io/celestiaorg/celestia-app:${TAG}" . -f docker/multiplexer.Dockerfile
+
+      - name: Save Docker image as artifact
+        env:
+          TAG: ${{ steps.tag.outputs.value }}
+        run: docker save "ghcr.io/celestiaorg/celestia-app:${TAG}" | gzip > /tmp/e2e-image.tar.gz
+
+      - name: Upload Docker image artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
+        with:
+          name: upgrade-e2e-image
+          path: /tmp/e2e-image.tar.gz
+          retention-days: 1
+
+  test-upgrade-e2e:
+    name: ${{ matrix.test }}
+    needs: build-e2e-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Same retry budget as the nightly: an older-version chain can miss
+          # the startup deadline on a shared runner.
+          - test: TestAllUpgrades
+            max-attempts: 2
+          - test: TestSurgeryDA
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+        with:
+          module-directory: test/docker-e2e
+
+      - name: Download Docker image artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 #v8.0.2
+        with:
+          name: upgrade-e2e-image
+          path: /tmp
+
+      - name: Load Docker image
+        run: docker load < /tmp/e2e-image.tar.gz
+
+      # These tests use no secrets, so they also run on fork PRs.
+      - name: Run ${{ matrix.test }}
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        with:
+          timeout_minutes: 30
+          max_attempts: ${{ matrix.max-attempts || 1 }}
+          command: make test-docker-e2e test=${{ matrix.test }} entrypoint=TestCelestiaTestSuite
+        env:
+          CELESTIA_IMAGE: ghcr.io/celestiaorg/celestia-app
+          CELESTIA_TAG: ${{ needs.build-e2e-image.outputs.tag }}
+          CELESTIA_APP_VERSION: ${{ needs.build-e2e-image.outputs.tag }}
