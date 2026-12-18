@@ -91,7 +91,9 @@ Tip: use a large terminal font. Each script prints the commands it runs.
 
 ### 5. `./05-mldsa-send.sh` (45 s)
 
-- The same `tx bank send` now succeeds, with `--gas auto`.
+- A `tx bank send` of 10 TIA now succeeds, with `--gas auto`. The balance
+  lines show pq down 10.4 TIA (10 TIA sent plus a 0.4 TIA fee) and alice up
+  10 TIA.
 - The committed tx has a 1,952-byte public key and a 3,309-byte signature
   (secp256k1: 33 and 64). This is the main cost of ML-DSA: larger txs, and
   ~530 KB headers once every validator rotates.
