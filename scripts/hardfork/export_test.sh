@@ -18,9 +18,10 @@ export STUB_LOG=$TMP/calls.log STUB_STATE=$TMP/state PATH=$STUBS:$PATH
 # The node answers on the local RPC while STUB_STATE/running exists. Files in
 # STUB_STATE set the app height (app-height), the app hash in base64
 # (app-hash), the exported initial height and chain-id (initial, chain), the
-# halt log lines (halt), a leftover embedded app (orphan), a binary that
-# ignores the signer override (ignore-env), an export refused for an upgrade
-# (upgrade) and the presence of "genesis from-export" (from-export).
+# halt log lines (halt), seconds before the RPC answers (rpc-delay), a
+# leftover embedded app (orphan), a binary that ignores the signer override
+# (ignore-env), an export refused for an upgrade (upgrade) and the presence of
+# "genesis from-export" (from-export).
 cat >"$STUBS/celestia-appd" <<'EOF'
 #!/usr/bin/env bash
 echo "celestia-appd $*" >>"$STUB_LOG"
@@ -46,6 +47,7 @@ case "$1 $2" in
         cat "$STUB_STATE/halt"
         exit 2
     fi
+    if [ -f "$STUB_STATE/rpc-delay" ]; then sleep "$(cat "$STUB_STATE/rpc-delay")"; fi
     touch "$STUB_STATE/running"
     trap 'rm -f "$STUB_STATE/running"; exit 0' TERM
     while :; do sleep 1; done
@@ -224,7 +226,11 @@ for c in running signer app-hash halt-hash initial-height chain-id upgrade timeo
     initial-height) echo 20 >"$STUB_STATE/initial"; want="export.json has initial_height 20, expected 21" ;;
     chain-id) echo other >"$STUB_STATE/chain"; want="export.json has chain_id other, expected test" ;;
     upgrade) touch "$STUB_STATE/upgrade"; want="block 20 changed the validator set: export with --height 19 instead" ;;
-    timeout) echo 19 >"$STUB_STATE/app-height"; args=(--sync-timeout 3); want="did not reach height 20 (app at 19)" ;;
+    timeout)
+        # The RPC answers only after the polls before the deadline.
+        echo 19 >"$STUB_STATE/app-height"
+        echo 2.5 >"$STUB_STATE/rpc-delay"
+        args=(--sync-timeout 3); want="did not reach height 20 (app at 19)" ;;
     orphan) touch "$STUB_STATE/orphan"; want="process for $NODE_HOME runs (pid" ;;
     not-empty) mkdir -p "$OUT"; touch "$OUT/node.log"; want="is not empty" ;;
     esac
