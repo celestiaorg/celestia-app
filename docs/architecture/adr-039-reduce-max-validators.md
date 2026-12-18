@@ -37,16 +37,31 @@ This section lists the effects without a specific size. [Candidate set sizes](#c
 2. **Higher minimum stake to propose.** Proposers are chosen in proportion to voting power. Today a 1 TIA validator is in the set but almost never proposes. With a smaller set, the smallest possible proposer holds the entry stake. For an attacker who wants one proposal per day (about 5,490 TIA at 1 block/s), the cap only matters when the entry stake is higher than that.
 3. **Smaller blocks and less bandwidth.** With ML-DSA-65 consensus keys ([ADR 037](./adr-037-post-quantum-validator-consensus-keys.md)), each validator adds 3,358 bytes of commit to every block, and about 7 KB to every IBC client update. celestia-core reserves commit space for the actual set size, so each removed validator gives that space back to transactions.
 4. **Less consensus work.** Fewer votes to gossip and verify at each height.
-5. **Higher Fibre throughput after ML-DSA-65.** A Fibre message carries validator signatures until 2/3 of the voting power has signed. A smaller set needs fewer signatures in the worst case, when the smallest validators reply first. An internal research note ("Fibre Throughput After ML-DSA", 2026-12-13) simulated the top 50 validators: the median signatures per message fell from 64 to 33, and throughput rose from 140 to 212 messages per second. This was not tested at one-second blocks under full load.
-6. **Better validator economics.** If delegators redelegate, the stake of removed validators moves to the validators that stay. Most of the smallest validators earn very little at a 20% commission, and some are already shutting down.
+5. **Higher Fibre throughput after ML-DSA-65.** See [Effect on Fibre](#effect-on-fibre).
+6. **Less Fibre upload per blob.** See [Effect on Fibre](#effect-on-fibre).
+7. **Better validator economics.** If delegators redelegate, the stake of removed validators moves to the validators that stay. Most of the smallest validators earn very little at a 20% commission, and some are already shutting down.
 
 ### Costs
 
 1. **Fewer independent operators.** Fewer hosting providers, regions, jurisdictions and client setups. Voting power decides safety, but operator count still matters for things not weighted by stake: who runs infrastructure for Celestia, how many parties must cooperate to censor at the social layer, and how many operators can respond in an incident.
-2. **Fibre capacity.** The same research note says that Fibre gives every validator a minimum number of rows, so small validators provide more Fibre storage and bandwidth than their stake shows. Removing them may lower Fibre capacity or redundancy.
+2. **Less Fibre redundancy.** Small validators each store a fixed minimum share of every Fibre blob, so removing them lowers the number of extra copies. The protocol's guarantee does not depend on those copies. See [Effect on Fibre](#effect-on-fibre).
 3. **Displaced stake can concentrate.** Delegators of removed validators stop earning rewards until they redelegate. If they move to the largest validators, the Nakamoto coefficient can fall.
 4. **Harder for new honest operators to join.** A new operator must first attract the entry stake in delegations. Incumbents are more protected from competition.
 5. **Governance and community cost.** Removed validators and their delegators are likely to oppose the proposal. A large cut can read as a step away from decentralization.
+
+### Effect on Fibre
+
+Fibre splits each blob into 4,096 original rows and erasure-codes them into 16,384 rows (`fibre/protocol_params.go`). The client sends every validator in the set its share of rows (`fibre/validator/set.go`, `Assign`):
+
+- A validator gets rows in proportion to its stake: `ceil(4096 × 3 × stake share)`. So any group of validators with 1/3 of the stake holds 4,096 rows, which is enough to rebuild the blob. This is the availability guarantee, and it holds for any set size.
+- Every validator gets at least 148 rows (`MinRowsPerValidator`, set by 100-bit unique decoding security), whatever its stake. 148 rows are 3.6% of the blob, the share of a validator with 1.2% of the stake. Today 73 of the 96 validators are at this floor.
+
+So small validators do much more Fibre work than their stake shows, but the guarantee does not count on that work. Removing them has these effects:
+
+- **Upload and storage per blob fall.** The client uploads, and the network stores, 4.6 times the blob size today. 3 times is the stake-proportional part. The rest comes from the 148-row floor. At 60 this falls to 3.3 times, which is 28% less upload bandwidth for every Fibre client.
+- **Redundancy falls by the same amount.** Fewer extra copies, and fewer validators to download rows from. The rows needed to rebuild a blob are still held by any 1/3 of the stake.
+- **The load on the largest validators does not change.** The largest validator stores 1,464 rows per blob today, 1,470 at 60 and 1,543 at 50, because the removed stake is small. The largest validators receive the most data, so a smaller set does not raise the load that limits them.
+- **Throughput rises.** Each `MsgPayForFibre` carries one ML-DSA-65 signature (about 3.3 KB) for each validator that signed, until 2/3 of the stake has signed. With many signatures, the 32 MiB block fills before the limit of 500 messages per block. Fewer validators means fewer signatures per message, so more messages fit. The table below estimates this from block size alone. The internal research note "Fibre Throughput After ML-DSA" (2026-12-13) measured 157 messages per block at 96 validators, which matches the estimate, and 213 at 50 validators, where another limit (verification or propagation) took over before block size. So the estimates for 60 and 50 are upper bounds.
 
 ### What a smaller set does not change
 
@@ -58,7 +73,7 @@ This section lists the effects without a specific size. [Candidate set sizes](#c
 
 ## Candidate set sizes
 
-From the 2026-12-18 snapshot, at 1 block/s. "Proposals per day" is for a validator with exactly the entry stake. Sizes assume every validator uses ML-DSA-65.
+From the 2026-12-18 snapshot, at 1 block/s. "Proposals per day" is for a validator with exactly the entry stake. Sizes assume every validator uses ML-DSA-65. The median Fibre signature count assumes validators reply in random order; the worst case assumes the smallest reply first.
 
 | `max_validators` | 100 (today) | 90 | 80 | 70 | 60 | 50 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -69,13 +84,15 @@ From the 2026-12-18 snapshot, at 1 block/s. "Proposals per day" is for a validat
 | Proposals per day at the entry stake | ~0 | 0.2 | 1.1 | 3.4 | 93 | 830 |
 | Commit per block | 322 KB | 302 KB | 269 KB | 235 KB | 202 KB | 168 KB |
 | IBC client update | 690 KB | 650 KB | 580 KB | 500 KB | 430 KB | 360 KB |
-| Fibre signatures for 2/3, worst case | 91 | 85 | 75 | 65 | 55 | 45 |
+| Fibre upload and storage per blob | 4.6× | 4.4× | 4.0× | 3.7× | 3.3× | 3.1× |
+| Fibre signatures for 2/3, median / worst case | 64 / 91 | 60 / 85 | 53 / 75 | 47 / 65 | 40 / 55 | 33 / 45 |
+| Fibre messages per block, block-size limit at the median | 158 | 168 | 190 | 215 | 252 | 306 |
 | Validators with 2/3 of the stake | 24 | 24 | 24 | 24 | 24 | 21 |
 
 - **90.** The smallest change. It fills the set, so the entry cost goes from 1 TIA to about 1,200 TIA. The size gains are small.
 - **80.** Removes the 16 validators below about 6,000 TIA. The entry cost is still only a few thousand dollars.
 - **70.** Removes 26 validators that hold 0.03% of the stake. The commit is 27% smaller than today, but the entry cost is still about $4,500.
-- **60.** The first size past the drop between rank 60 and rank 69. The entry cost is 27 times the cost at 70, while the removed stake is still under 0.5%. But 36 operators leave, more than a third of the set.
+- **60.** The first size past the drop between rank 60 and rank 69. The entry cost is 27 times the cost at 70, while the removed stake is still under 0.5%. Fibre upload per blob falls by 28%, and about 60% more Fibre messages fit in a block at the median. But 36 operators leave, more than a third of the set.
 - **50.** The commit is about half of today, and this is the size the Fibre research note tested. But 46 operators leave, 5.1% of the stake must find a new validator, and the validators with 2/3 of the stake fall from 24 to 21.
 
 The entry cost and the number of removed operators do not grow at the same rate. From 100 to 70, the entry cost rises from 1 TIA to about $4,500: this stops 1 TIA attacks but is still cheap. Only the step from 70 to 60 makes the entry cost significant capital. Below 60, each step removes operators that hold real stake.
@@ -93,6 +110,13 @@ Open. The discussion on this ADR chooses the value of `max_validators`, or decid
 ## How to make the change
 
 `max_validators` is a field of the x/staking `Params`, and governance can change it with x/staking `MsgUpdateParams`. The param filter (`stakingParamFilter` in `app/param_filters.go`) only requires `bond_denom` and `unbonding_time` to stay unchanged. From v13 it also requires `block.max_bytes` to hold a commit from `max_validators` validators, which always passes when the value goes down. No upgrade handler writes `max_validators`, so no code change or network upgrade is needed.
+
+Fibre needs no change either:
+
+- Row assignment uses the validator set at the blob's height, so it follows the new set at once.
+- `DefaultProtocolParams.MaxValidatorCount` (100) in `fibre/protocol_params.go` is an upper bound. It sizes the client's connection cache and gives a conservative input to `MinRowsPerValidator`, where the 148-row unique decoding bound is larger anyway. Do not lower it to the new set size. At 60 the formula would give 205 rows, and clients and servers on different releases would compute different row assignments.
+- `MaxFibreValidatorSignatures` (1,000) only needs to stay at or above `max_validators`.
+- x/valaddr keeps a removed validator's Fibre provider record until its unbonding ends plus a grace period, then drops it. Clients upload only to the current set.
 
 When the proposal passes, the x/staking `EndBlocker` in the same block keeps the `max_validators` validators with the most stake. The others start unbonding. They are not jailed or slashed, their delegators can redelegate at once, and they enter the set again if their stake grows past the cutoff.
 
