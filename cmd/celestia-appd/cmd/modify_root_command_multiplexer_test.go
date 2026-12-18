@@ -11,6 +11,7 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/app"
 	"github.com/celestiaorg/celestia-app/v13/internal/embedding"
 	"github.com/celestiaorg/celestia-app/v13/multiplexer/appd"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	svrcmd "github.com/cosmos/cosmos-sdk/server/cmd"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
@@ -42,6 +43,21 @@ func TestUnsupportedFlags(t *testing.T) {
 	}
 }
 
+// App version 12 must run in the embedded v12 binary, not in the native app:
+// the native app's dependencies change consensus behaviour without an app
+// version gate, so a node running app version 12 natively would diverge from
+// nodes running a v12 binary.
+func TestEmbeddedVersionsRouting(t *testing.T) {
+	versions := embeddedVersions()
+	for appVersion := uint64(1); appVersion <= 12; appVersion++ {
+		version, err := versions.GetForAppVersion(appVersion)
+		require.NoError(t, err, "app version %d", appVersion)
+		require.Equal(t, appVersion, version.AppVersion)
+		require.False(t, versions.ShouldUseLatestApp(appVersion), "app version %d", appVersion)
+	}
+	require.True(t, versions.ShouldUseLatestApp(appconsts.Version))
+}
+
 // Check both directions: new native flags must be classified, and flags added
 // to an embedded release must no longer be filtered. Run by make test-multiplexer.
 func TestUnsupportedFlagsMatchEmbeddedBinaries(t *testing.T) {
@@ -58,7 +74,7 @@ func TestUnsupportedFlagsMatchEmbeddedBinaries(t *testing.T) {
 	for i, embedded := range []func() (string, []byte, error){
 		embedding.CelestiaAppV3, embedding.CelestiaAppV4, embedding.CelestiaAppV5,
 		embedding.CelestiaAppV6, embedding.CelestiaAppV7, embedding.CelestiaAppV8, embedding.CelestiaAppV9,
-		embedding.CelestiaAppV10, embedding.CelestiaAppV11,
+		embedding.CelestiaAppV10, embedding.CelestiaAppV11, embedding.CelestiaAppV12,
 	} {
 		version, data, err := embedded()
 		require.NoError(t, err)
