@@ -94,12 +94,19 @@ func (s *routedStorage) Put(ctx context.Context, marker []byte, commitment Commi
 }
 
 func (s *routedStorage) Get(ctx context.Context, marker []byte, commitment Commitment, promiseHash []byte) (*types.BlobShard, error) {
-	if s.isPacked(marker) {
-		return s.packed.get(ctx, marker)
-	}
-	backend, err := s.backendForMarker(marker)
+	tag, size, err := decodeShardMarkerBackend(marker)
 	if err != nil {
 		return nil, err
+	}
+	if tag == packedObjectBackendTag && s.packed != nil {
+		return s.packed.get(ctx, marker)
+	}
+	backend, err := s.backend(tag)
+	if err != nil {
+		return nil, err
+	}
+	if object, ok := backend.(*objectBackend); ok {
+		return object.getShard(ctx, object.objectKey(commitment, promiseHash), nil, size)
 	}
 	return backend.Get(ctx, commitment, promiseHash)
 }

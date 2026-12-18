@@ -445,7 +445,7 @@ func (b *packedBackend) get(ctx context.Context, marker []byte) (*types.BlobShar
 		return nil, err
 	}
 	rng := fmt.Sprintf("bytes=%d-%d", offset, offset+size-1)
-	return b.object.getShard(ctx, b.packObjectKey(packID), &rng)
+	return b.object.getShard(ctx, b.packObjectKey(packID), &rng, size)
 }
 
 // delete removes the shard from its object's member set and deletes the object
