@@ -12,8 +12,13 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 
+# A label other than run-upgrade-e2e gets a group of its own, so it does not
+# cancel upgrade tests that are already running for the PR.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number }}${{
+    (github.event.action == 'labeled' && github.event.label.name != 'run-upgrade-e2e')
+    && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -53,8 +58,10 @@ jobs:
           # bumps (cosmos-sdk, celestia-core), and the genesis the e2e
           # tests build.
           pattern='^(multiplexer/|docker/multiplexer\.Dockerfile$|app/upgrades|app/default_overrides\.go$|app/modules\.go$|pkg/appconsts/|x/[^/]+/.*params|cmd/|go\.mod$|test/docker-e2e/go\.mod$|test/util/genesis/|test/docker-e2e/e2e_upgrade_test\.go$|test/docker-e2e/e2e_recovery_da_test\.go$|\.github/workflows/test-upgrade-e2e\.yml$)'
-          matched=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename' |
-            grep -E "$pattern" || true)
+          # Fetch the list on its own so an API error fails the job instead of
+          # skipping the tests; only grep's "no match" is not an error.
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          matched=$(grep -E "$pattern" <<< "$files" || [ $? -eq 1 ])
           if [ -n "$matched" ]; then
             echo "Changed paths that can break the upgrade tests:"
             echo "$matched"
