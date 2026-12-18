@@ -283,6 +283,9 @@ func (g *Genesis) ExportBytes() ([]byte, error) {
 			// so this also covers state set by earlier modifiers.
 			mods = append(append([]Modifier{}, mods...), StripMintGenesisFields(), StripForkGenesisFields())
 		}
+		if g.appVersion < 13 {
+			mods = append(append([]Modifier{}, mods...), StripMlDsaGenesisFields())
+		}
 		if g.appVersion == 12 {
 			// The embedded v12 binary rejects the v13 fields.
 			mods = append(append([]Modifier{}, mods...), StripV13GenesisFields())
