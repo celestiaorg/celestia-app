@@ -7,8 +7,16 @@ import (
 	"math"
 	"testing"
 
+<<<<<<< HEAD
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v13/test/util/random"
+=======
+	apperr "github.com/celestiaorg/celestia-app/v13/app/errors"
+	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v13/test/util/random"
+	"github.com/celestiaorg/go-square/v4/share"
+	blobtx "github.com/celestiaorg/go-square/v4/tx"
+>>>>>>> 3710b3d (fix(app): apply MaxTxSize to the whole gas estimation request)
 	rpctypes "github.com/cometbft/cometbft/rpc/core/types"
 	"github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -417,4 +425,30 @@ func (m *mockMempoolClient) NumUnconfirmedTxs(ctx context.Context) (*rpctypes.Re
 
 func (m *mockMempoolClient) CheckTx(ctx context.Context, tx types.Tx) (*rpctypes.ResultCheckTx, error) {
 	return nil, nil
+}
+
+// TestEstimateGasPriceAndUsageRejectsTxsLargerThanMaxTxSize checks that the
+// size limit applies to the whole request tx, so a blob tx larger than
+// MaxTxSize is rejected even when its inner tx is small.
+func TestEstimateGasPriceAndUsageRejectsTxsLargerThanMaxTxSize(t *testing.T) {
+	var simulated bool
+	server := &gasEstimatorServer{
+		mempoolClient: newMockMempoolClient([]types.Tx{}),
+		simulateFn: func([]byte) (sdk.GasInfo, *sdk.Result, error) {
+			simulated = true
+			return sdk.GasInfo{GasUsed: 1}, &sdk.Result{}, nil
+		},
+		minGasPriceFn:       func() (float64, error) { return appconsts.DefaultMinGasPrice, nil },
+		govMaxSquareBytesFn: func() (uint64, error) { return 1000000, nil },
+	}
+
+	blob, err := share.NewV0Blob(share.RandomBlobNamespace(), make([]byte, appconsts.MaxTxSize))
+	require.NoError(t, err)
+	blobTx, err := blobtx.MarshalBlobTx([]byte{1}, blob)
+	require.NoError(t, err)
+	require.Greater(t, len(blobTx), appconsts.MaxTxSize)
+
+	_, err = server.EstimateGasPriceAndUsage(context.Background(), &EstimateGasPriceAndUsageRequest{TxBytes: blobTx})
+	require.ErrorIs(t, err, apperr.ErrTxExceedsMaxSize)
+	require.False(t, simulated, "an oversized tx must not reach simulate")
 }
