@@ -505,12 +505,12 @@ func decodePackMembers(data []byte) ([][]byte, error) {
 	if len(data) < 4 {
 		return nil, fmt.Errorf("%w: pack member set too short", ErrStoreIntegrity)
 	}
-	count := int(binary.BigEndian.Uint32(data[:4]))
-	if len(data) != 4+count*packedMemberSize {
+	count := binary.BigEndian.Uint32(data[:4])
+	if uint64(len(data)-4) != uint64(count)*packedMemberSize {
 		return nil, fmt.Errorf("%w: pack member set has %d bytes for %d members", ErrStoreIntegrity, len(data), count)
 	}
-	hashes := make([][]byte, count)
-	for i := range count {
+	hashes := make([][]byte, int(count))
+	for i := range hashes {
 		start := 4 + i*packedMemberSize
 		hashes[i] = data[start : start+packedMemberSize]
 	}
