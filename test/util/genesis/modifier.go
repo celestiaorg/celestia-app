@@ -12,6 +12,7 @@ import (
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	minfeetypes "github.com/celestiaorg/celestia-app/v13/x/minfee/types"
 	minttypes "github.com/celestiaorg/celestia-app/v13/x/mint/types"
+	pqaccounttypes "github.com/celestiaorg/celestia-app/v13/x/pqaccount/types"
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
@@ -161,6 +162,27 @@ func StripForkGenesisFields() Modifier {
 			"upgrades", "counterparty_upgrades", "error_receipts", "pruning_sequence_starts", "recv_start_sequences")
 		stripFields(state, hyperlanetypes.ModuleName, []string{"post_dispatch_genesis"},
 			"aggregation_hooks", "rate_limited_hooks", "token_rate_limits", "pausable_hooks")
+		return state
+	}
+}
+
+// zkismModuleName is the x/zkism module that v13 removes.
+const zkismModuleName = "zkism"
+
+// StripV13GenesisFields makes a genesis that the embedded v12 binary accepts:
+// it removes the fields and modules added in v13 and restores the empty x/zkism
+// section that v12 requires.
+func StripV13GenesisFields() Modifier {
+	return func(state map[string]json.RawMessage) map[string]json.RawMessage {
+		stripFields(state, stakingtypes.ModuleName, nil,
+			"consensus_key_rotation_history", "pending_consensus_key_rotations")
+		stripFields(state, stakingtypes.ModuleName, []string{"params"}, "key_rotation_fee")
+		stripFields(state, hyperlanetypes.ModuleName, []string{"post_dispatch_genesis"},
+			"aggregation_hooks", "rate_limited_hooks", "token_rate_limits", "pausable_hooks")
+		delete(state, pqaccounttypes.ModuleName)
+		if _, ok := state[zkismModuleName]; !ok {
+			state[zkismModuleName] = json.RawMessage(`{"isms":[],"submissions":[],"tree_states":[],"state_root_history":[],"tree_state_history":[]}`)
+		}
 		return state
 	}
 }

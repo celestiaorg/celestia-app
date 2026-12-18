@@ -45,6 +45,10 @@ before:
     - ./scripts/download_binary.sh celestia-app-standalone_Linux_arm64.tar.gz celestia-app_linux_v11_arm64.tar.gz v11.0.2-corto
     - ./scripts/download_binary.sh celestia-app-standalone_Darwin_x86_64.tar.gz celestia-app_darwin_v11_amd64.tar.gz v11.0.2-corto
     - ./scripts/download_binary.sh celestia-app-standalone_Linux_x86_64.tar.gz celestia-app_linux_v11_amd64.tar.gz v11.0.2-corto
+    - ./scripts/download_binary.sh celestia-app-standalone_Darwin_arm64.tar.gz celestia-app_darwin_v12_arm64.tar.gz v12.0.0-corto
+    - ./scripts/download_binary.sh celestia-app-standalone_Linux_arm64.tar.gz celestia-app_linux_v12_arm64.tar.gz v12.0.0-corto
+    - ./scripts/download_binary.sh celestia-app-standalone_Darwin_x86_64.tar.gz celestia-app_darwin_v12_amd64.tar.gz v12.0.0-corto
+    - ./scripts/download_binary.sh celestia-app-standalone_Linux_x86_64.tar.gz celestia-app_linux_v12_amd64.tar.gz v12.0.0-corto
 
 builds:
   - id: darwin-amd64-multiplexer
