@@ -12,6 +12,7 @@ import (
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
 	abci "github.com/cometbft/cometbft/abci/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
@@ -91,6 +92,9 @@ func (app *App) CheckTx(req *abci.RequestCheckTx) (*abci.ResponseCheckTx, error)
 
 	// MsgPayForFibre must be the only message in its tx.
 	if err := validatePayForFibreTxShape(sdkTx); err != nil {
+		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
+	}
+	if err := validateTimeoutTxShape(sdkTx); err != nil {
 		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
 	}
 	// A tx whose gas limit alone exceeds the block's SDK gas budget can never be
@@ -343,20 +347,20 @@ func validatePayForFibreTxShape(tx sdk.Tx) error {
 	return nil
 }
 
-// containsFibreStateMsg reports whether the tx carries a fibre message that
-// mutates escrow state/balance as soon as it executes, so proposal must replay
-// it before settling a later MsgPayForFibre. MsgPayForFibre (settled on its
-// own path) and MsgRequestWithdrawal (only locks funds, paid out later by the
-// BeginBlocker) are excluded.
-func containsFibreStateMsg(tx sdk.Tx) bool {
-	for _, msg := range tx.GetMsgs() {
-		switch msg.(type) {
-		case *fibretypes.MsgPaymentPromiseTimeout,
-			*fibretypes.MsgDepositToEscrow:
-			return true
+// validateTimeoutTxShape rejects a tx that holds a MsgPaymentPromiseTimeout and
+// any other message. The proposal handlers run a timeout on its own to learn
+// whether it changes its escrow, so nothing else in the tx may make it fail.
+func validateTimeoutTxShape(tx sdk.Tx) error {
+	msgs := tx.GetMsgs()
+	if len(msgs) < 2 {
+		return nil
+	}
+	for _, msg := range msgs {
+		if _, ok := msg.(*fibretypes.MsgPaymentPromiseTimeout); ok {
+			return errors.Wrapf(sdkerrors.ErrInvalidRequest, "tx contains a MsgPaymentPromiseTimeout and %d total messages", len(msgs))
 		}
 	}
-	return false
+	return nil
 }
 
 // checkTxDecoder returns the tx decoder with a recover, so a tx whose decoding

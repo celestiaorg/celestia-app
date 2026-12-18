@@ -27,7 +27,18 @@ type stubMsgRouter struct {
 func (r stubMsgRouter) Handler(sdk.Msg) baseapp.MsgServiceHandler         { return r.handler }
 func (r stubMsgRouter) HandlerByTypeURL(string) baseapp.MsgServiceHandler { return r.handler }
 
-func TestExecuteTxMsgs(t *testing.T) {
+// runMsgsOnBranch runs msgs on a branch of ctx and keeps the writes only if
+// every message succeeds, as a caller that must not keep a failure's writes does.
+func runMsgsOnBranch(ctx sdk.Context, msgs []sdk.Msg, router baseapp.MessageRouter) error {
+	cacheCtx, write := ctx.CacheContext()
+	if err := runMsgs(cacheCtx, msgs, router); err != nil {
+		return err
+	}
+	write()
+	return nil
+}
+
+func TestRunMsgs(t *testing.T) {
 	storeKey := storetypes.NewKVStoreKey("test")
 	writtenKey := []byte("written")
 
@@ -49,7 +60,7 @@ func TestExecuteTxMsgs(t *testing.T) {
 	sdkTx := builder.GetTx()
 
 	exec := func(ctx sdk.Context, handler baseapp.MsgServiceHandler) error {
-		return executeTxMsgs(ctx, sdkTx, stubMsgRouter{handler: handler})
+		return runMsgsOnBranch(ctx, sdkTx.GetMsgs(), stubMsgRouter{handler: handler})
 	}
 	write := func(ctx sdk.Context) {
 		ctx.KVStore(storeKey).Set(writtenKey, []byte{1})
@@ -60,7 +71,7 @@ func TestExecuteTxMsgs(t *testing.T) {
 	}
 
 	t.Run("nil router skips execution", func(t *testing.T) {
-		require.NoError(t, executeTxMsgs(newCtx(t), sdkTx, nil))
+		require.NoError(t, runMsgs(newCtx(t), sdkTx.GetMsgs(), nil))
 	})
 
 	t.Run("commits writes when every message succeeds", func(t *testing.T) {
