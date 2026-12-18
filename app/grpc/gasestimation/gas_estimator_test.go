@@ -7,16 +7,11 @@ import (
 	"math"
 	"testing"
 
-<<<<<<< HEAD
-	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
-	"github.com/celestiaorg/celestia-app/v13/test/util/random"
-=======
 	apperr "github.com/celestiaorg/celestia-app/v13/app/errors"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v13/test/util/random"
 	"github.com/celestiaorg/go-square/v4/share"
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
->>>>>>> 3710b3d (fix(app): apply MaxTxSize to the whole gas estimation request)
 	rpctypes "github.com/cometbft/cometbft/rpc/core/types"
 	"github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"

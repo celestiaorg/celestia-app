@@ -7,13 +7,9 @@ import (
 	"math"
 	"sort"
 
-<<<<<<< HEAD
-	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
-=======
 	errorsmod "cosmossdk.io/errors"
 	apperr "github.com/celestiaorg/celestia-app/v13/app/errors"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
->>>>>>> 3710b3d (fix(app): apply MaxTxSize to the whole gas estimation request)
 	blobtx "github.com/celestiaorg/go-square/v4/tx"
 	cmtclient "github.com/cometbft/cometbft/rpc/client"
 	"github.com/cometbft/cometbft/types"
