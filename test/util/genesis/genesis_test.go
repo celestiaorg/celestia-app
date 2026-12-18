@@ -11,6 +11,7 @@ import (
 	pqaccounttypes "github.com/celestiaorg/celestia-app/v13/x/pqaccount/types"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
 	coretypes "github.com/cometbft/cometbft/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
@@ -79,6 +80,15 @@ func TestExportBytesV11Fields(t *testing.T) {
 		_, hasKeyRotationFee := stakingParams["key_rotation_fee"]
 		require.Equal(t, tc.wantV13Fields, hasKeyRotationFee, "app version %d", tc.appVersion)
 		require.Contains(t, stakingParams, "bond_denom", "app version %d", tc.appVersion)
+
+		// Every embedded binary's SDK predates the ML-DSA-65 verify cost.
+		var authState struct {
+			Params map[string]json.RawMessage `json:"params"`
+		}
+		require.NoError(t, json.Unmarshal(appState[authtypes.ModuleName], &authState))
+		_, hasMlDsaCost := authState.Params["sig_verify_cost_mldsa65"]
+		require.Equal(t, tc.wantV13Fields, hasMlDsaCost, "app version %d", tc.appVersion)
+		require.Contains(t, authState.Params, "sig_verify_cost_secp256k1", "app version %d", tc.appVersion)
 
 		var ibcState struct {
 			ChannelGenesis map[string]json.RawMessage `json:"channel_genesis"`

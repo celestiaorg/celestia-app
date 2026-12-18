@@ -187,6 +187,15 @@ func StripV13GenesisFields() Modifier {
 	}
 }
 
+// StripMlDsaGenesisFields removes the x/auth ML-DSA-65 signature verification
+// cost, which the SDK of every embedded binary (v12 and earlier) rejects.
+func StripMlDsaGenesisFields() Modifier {
+	return func(state map[string]json.RawMessage) map[string]json.RawMessage {
+		stripFields(state, authtypes.ModuleName, []string{"params"}, "sig_verify_cost_mldsa65")
+		return state
+	}
+}
+
 // stripFields deletes fields from the JSON object at path inside a module's genesis state.
 func stripFields(state map[string]json.RawMessage, module string, path []string, fields ...string) {
 	raw, ok := state[module]
