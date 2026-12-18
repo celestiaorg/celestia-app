@@ -19,6 +19,7 @@ const (
 	v9Version  = "v9.0.8"
 	v10Version = "v10.6.0"
 	v11Version = "v11.0.2-corto"
+	v12Version = "v12.0.0-corto"
 )
 
 // CelestiaAppV3 returns the compressed platform specific Celestia binary and
@@ -110,6 +111,16 @@ func CelestiaAppV11() (version string, compressedBinary []byte, err error) {
 	}
 
 	return v11Version, v11binaryCompressed, nil
+}
+
+// CelestiaAppV12 returns the compressed platform specific Celestia binary and
+// the version.
+func CelestiaAppV12() (version string, compressedBinary []byte, err error) {
+	if len(v12binaryCompressed) == 0 {
+		return "", nil, fmt.Errorf("no binary data available for platform %s", platform())
+	}
+
+	return v12Version, v12binaryCompressed, nil
 }
 
 // platform returns a string representing the current operating system and architecture

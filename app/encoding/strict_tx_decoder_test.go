@@ -467,13 +467,14 @@ func TestCanonicalTxDecoderRejectsWireForms(t *testing.T) {
 		})
 	}
 
-	// The SDK decoder also rejects multisig mode infos nested deeper than its
-	// own limit (celestiaorg/cosmos-sdk#335), so only check the app decoder.
+	// The SDK decoder bounds multisig nesting depth itself
+	// (celestiaorg/cosmos-sdk#335), so both decoders reject this one.
 	t.Run("messages nested deeper than the limit", func(t *testing.T) {
 		raw := txRawBytes(f.body, authInfoRaw(signerInfoBytes(f.pubKey, modeInfoMulti(60), 1), f.feeCoin))
-		sdkTx, err := f.decode(raw)
-		require.ErrorIs(t, err, sdkerrors.ErrTxDecode)
-		require.Nil(t, sdkTx)
+		_, err := f.sdkDecode(raw)
+		require.ErrorContains(t, err, "multisig nesting depth")
+		_, err = f.decode(raw)
+		require.Error(t, err)
 	})
 }
 

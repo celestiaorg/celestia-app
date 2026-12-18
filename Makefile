@@ -79,6 +79,7 @@ CELESTIA_V8_VERSION := v8.0.8
 CELESTIA_V9_VERSION := v9.0.8
 CELESTIA_V10_VERSION := v10.6.0
 CELESTIA_V11_VERSION := v11.0.2-corto
+CELESTIA_V12_VERSION := v12.0.0-corto
 
 ## help: Get more info on make commands.
 help: Makefile
@@ -119,11 +120,11 @@ install: download-embedded-binaries
 	@go install $(BUILD_FLAGS_MULTIPLEXER) ./cmd/celestia-appd
 .PHONY: install
 
-EMBEDDED_BINARY_TARGETS := $(foreach v,3 4 5 6 7 8 9 10 11,download-v$(v)-binaries)
+EMBEDDED_BINARY_TARGETS := $(foreach v,3 4 5 6 7 8 9 10 11 12,download-v$(v)-binaries)
 # v3 release tarballs are named celestia-app_*; later ones are celestia-app-standalone_*.
 EMBEDDED_TARBALL_PREFIX = $(if $(filter 3,$*),celestia-app,celestia-app-standalone)
 
-## download-embedded-binaries: Download the celestia-app v3-v11 binaries for the current platform.
+## download-embedded-binaries: Download the celestia-app v3-v12 binaries for the current platform.
 download-embedded-binaries: $(EMBEDDED_BINARY_TARGETS)
 .PHONY: download-embedded-binaries
 

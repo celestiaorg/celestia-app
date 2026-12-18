@@ -51,6 +51,8 @@ func init() {
 // In app versions v2 and below, the txSizeCostPerByte used for gas cost estimation is taken from the auth module.
 // In app v3 and above, the versioned constant appconsts.TxSizeCostPerByte is used.
 // In app v4 getting the account has been removed, which is in line with the cosmos-sdk v0.50.x.
+// Simulation still reads the account to size the signature of a signer that
+// omits its pubkey.
 type ConsumeTxSizeGasDecorator struct {
 	ak ante.AccountKeeper
 }
@@ -78,19 +80,28 @@ func (cgts ConsumeTxSizeGasDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, sim
 		}
 		n := len(sigs)
 
+		signers, err := sigTx.GetSigners()
+		if err != nil {
+			return ctx, err
+		}
+
 		for i, signer := range sigs {
 			// if signature is already filled in, no need to simulate gas cost
 			if i < n && !isIncompleteSignature(sigs[i].Data) {
 				continue
 			}
 
-			var pubkey cryptotypes.PubKey
-
-			// use placeholder simSecp256k1Pubkey if sig is nil
-			if signer.PubKey == nil {
+			// Prefer the pubkey in the signer info, then the account's stored
+			// pubkey, then the placeholder simSecp256k1Pubkey. A signer may
+			// omit a pubkey that its account already stores.
+			pubkey := signer.PubKey
+			if pubkey == nil && i < len(signers) {
+				if acc := cgts.ak.GetAccount(ctx, signers[i]); acc != nil {
+					pubkey = acc.GetPubKey()
+				}
+			}
+			if pubkey == nil {
 				pubkey = simSecp256k1Pubkey
-			} else {
-				pubkey = signer.PubKey
 			}
 
 			// use stdsignature to mock the size of a full signature
