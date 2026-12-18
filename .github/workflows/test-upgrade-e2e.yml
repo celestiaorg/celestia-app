@@ -83,11 +83,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
 
+      # The same tag form as the nightly: the first 8 characters of the
+      # commit. The e2e helpers also start containers by this short tag, so a
+      # tag with a prefix fails to pull.
       - name: Generate image tag
         id: tag
-        env:
-          PR: ${{ github.event.pull_request.number }}
-        run: echo "value=pr-${PR}-$(echo "$GITHUB_SHA" | cut -c1-8)" >> "$GITHUB_OUTPUT"
+        run: echo "value=$(echo "$GITHUB_SHA" | cut -c1-8)" >> "$GITHUB_OUTPUT"
 
       - name: Build Docker image
         env:
@@ -148,4 +149,3 @@ jobs:
         env:
           CELESTIA_IMAGE: ghcr.io/celestiaorg/celestia-app
           CELESTIA_TAG: ${{ needs.build-e2e-image.outputs.tag }}
-          CELESTIA_APP_VERSION: ${{ needs.build-e2e-image.outputs.tag }}
