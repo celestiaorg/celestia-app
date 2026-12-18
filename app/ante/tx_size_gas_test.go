@@ -251,6 +251,12 @@ func TestConsumeGasForTxSizeEdgeCases(t *testing.T) {
 	// or simulation undercounts the tx size gas of an ML-DSA-65 signer.
 	mldsaSigBz := legacy.Cdc.MustMarshal(legacytx.StdSignature{PubKey: mldsaPk, Signature: make([]byte, cmtmldsa65.SignatureSize)}) //nolint:staticcheck
 	mldsaSigGas := paramsGas + appconsts.TxSizeCostPerByte*uint64(len(mldsaSigBz)+6)
+	hybridPk := kmultisig.NewLegacyAminoPubKey(2, []cryptotypes.PubKey{pk1, mldsaPk})
+	// A 2-of-2 secp256k1 and ML-DSA-65 multisig keeps the 64-byte placeholder:
+	// its pubkey, charged TxSigLimit times, already covers the ML-DSA-65
+	// member's signature.
+	hybridSigBz := legacy.Cdc.MustMarshal(legacytx.StdSignature{PubKey: hybridPk, Signature: make([]byte, 64)}) //nolint:staticcheck
+	hybridSigGas := paramsGas + appconsts.TxSizeCostPerByte*uint64(len(hybridSigBz)+6)*sigLimit
 	complete := &signing.SingleSignatureData{Signature: []byte{1}}
 	empty := &signing.SingleSignatureData{}
 
@@ -269,6 +275,7 @@ func TestConsumeGasForTxSizeEdgeCases(t *testing.T) {
 		{"complete nested multisig", []signing.SignatureV2{{PubKey: pk1, Data: &signing.MultiSignatureData{Signatures: []signing.SignatureData{complete, &signing.MultiSignatureData{Signatures: []signing.SignatureData{complete}}}}}}, txSizeGas},
 		{"multisig pubkey", []signing.SignatureV2{{PubKey: multisigPk, Data: empty}}, txSizeGas + multiSigGas},
 		{"empty ML-DSA-65 signature", []signing.SignatureV2{{PubKey: mldsaPk, Data: empty}}, txSizeGas + mldsaSigGas},
+		{"hybrid multisig pubkey", []signing.SignatureV2{{PubKey: hybridPk, Data: empty}}, txSizeGas + hybridSigGas},
 		{"one of two signers incomplete", []signing.SignatureV2{{PubKey: pk1, Data: complete}, {PubKey: pk2}}, txSizeGas + singleSigGas},
 	}
 

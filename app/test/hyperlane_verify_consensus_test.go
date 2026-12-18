@@ -37,6 +37,8 @@ var hyperlaneVerifyGasLimits = []uint64{200_000, 1_000_003, 10_000_019, 123_456_
 
 // expectedHyperlaneVerifyResults were recorded with hyperlane-cosmos v1.3.0 and cosmos-sdk v0.53.6.
 // Test blocks carry no votes, so fees stay in the fee collector (cosmos-sdk#205).
+// The x/auth param sig_verify_cost_mldsa65 (celestiaorg/cosmos-sdk#317) makes
+// the auth params 3 bytes longer, which adds 18 gas of param reads per tx.
 var expectedHyperlaneVerifyResults = []hyperlaneVerifyResult{
 	{scenario: "leaf", gasLimit: 200000, code: 1, codespace: "undefined", gasUsed: 99541},
 	{scenario: "leaf", gasLimit: 1000003, code: 1, codespace: "undefined", gasUsed: 86294},

@@ -67,8 +67,10 @@ func TestMlDsaGateInAnteChain(t *testing.T) {
 
 	// The gate now lets the tx through. The placeholder signature does not
 	// verify, so a later decorator still rejects it;
-	// TestMlDsa65SignedSendPassesAnte covers a correctly signed tx.
+	// TestMlDsa65SignedSendPassesAnte and TestMlDsa65Activation cover
+	// correctly signed txs.
 	err = runAnte()
+	require.ErrorIs(t, err, sdkerrors.ErrUnauthorized)
 	require.NotContains(t, err.Error(), "ML-DSA-65 keys are disabled")
 }
 
