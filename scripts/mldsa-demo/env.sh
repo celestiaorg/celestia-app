@@ -2,8 +2,14 @@
 # Shared settings for the ML-DSA-65 devnet demo. Source it; do not run it.
 set -euo pipefail
 
-# celestia-appd built from the demo branch (make build-standalone).
-BIN="${BIN:-celestia-appd}"
+# celestia-appd built from this checkout with `make build-standalone`.
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BIN="${BIN:-$REPO_ROOT/build/celestia-appd}"
+if [ ! -x "$BIN" ]; then
+  echo "celestia-appd not found at $BIN" >&2
+  echo "Build it first: (cd $REPO_ROOT && make build-standalone)" >&2
+  exit 1
+fi
 DEMO="${DEMO:-$HOME/mldsa-demo}"
 CHAIN_ID="mldsa-demo"
 VAL_HOME="$DEMO/validator"   # Ed25519 validator node

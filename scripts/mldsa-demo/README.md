@@ -21,9 +21,8 @@ cd ~/celestia-app && git fetch origin claude/awesome-mayer-vdu2f2 && git checkou
 make build-standalone
 ```
 
-```bash
-export BIN=~/celestia-app/build/celestia-appd DEMO=$HOME/mldsa-demo
-```
+The scripts use `build/celestia-appd` from this checkout and keep node data
+in `~/mldsa-demo`. Set `BIN` or `DEMO` to override either.
 
 ```bash
 cd scripts/mldsa-demo
