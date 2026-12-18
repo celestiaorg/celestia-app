@@ -30,7 +30,22 @@ Today that barrier is close to zero:
 
 ### Mainnet snapshot
 
-Data from the public REST endpoint at height 16,924,331 (2026-12-18 15:56 UTC, app version 11). The price is the CoinGecko spot price at the same time: $0.244 per TIA.
+Data from the public REST endpoint `https://celestia-rest.publicnode.com` at height 16,924,331 (2026-12-18 15:56 UTC, app version 11). The price is the CoinGecko spot price at the same time: $0.244 per TIA. To refresh the data:
+
+```bash
+REST=https://celestia-rest.publicnode.com
+curl -s "$REST/cosmos/staking/v1beta1/params"
+curl -s "$REST/cosmos/staking/v1beta1/pool"
+# Bonded validators, largest stake first: rank, stake in TIA, moniker.
+curl -s "$REST/cosmos/staking/v1beta1/validators?status=BOND_STATUS_BONDED&pagination.limit=200" \
+  | jq -r '.validators | sort_by(-(.tokens | tonumber)) | to_entries[]
+      | "\(.key + 1)\t\(.value.tokens | tonumber / 1e6)\t\(.value.description.moniker)"'
+# Inactive validators (repeat with BOND_STATUS_UNBONDING).
+curl -s "$REST/cosmos/staking/v1beta1/validators?status=BOND_STATUS_UNBONDED&pagination.limit=500" \
+  | jq -r '.validators[] | select(.jailed | not) | "\(.tokens | tonumber / 1e6)\t\(.description.moniker)"'
+```
+
+The Nakamoto coefficients and the Fibre signature counts below come from the same ranked list: add stakes from the largest (or the smallest) until the sum is more than 1/3 or 2/3 of the total.
 
 | Value | Amount |
 | --- | --- |
@@ -56,6 +71,18 @@ Stake at the ranks that matter for this decision:
 | 90 | 1,227 | 0.0003% |
 | 91 | 163 | 0.00003% |
 | 96 | 37 | 0.00001% |
+
+Stake (TIA) of every validator from rank 71 to rank 96:
+
+| Ranks | Stake |
+| --- | --- |
+| 71–75 | 17,445 · 16,892 · 16,718 · 8,841 · 8,779 |
+| 76–80 | 8,724 · 8,417 · 8,080 · 7,343 · 5,977 |
+| 81–85 | 4,514 · 4,512 · 3,536 · 2,879 · 2,867 |
+| 86–90 | 2,594 · 2,335 · 2,210 · 1,680 · 1,227 |
+| 91–96 | 163 · 139 · 72 · 66 · 58 · 37 |
+
+This ADR does not name the validators, because the ranks change. The forum post before the vote must name them from fresh data (see [Rollout](#rollout)).
 
 The stake is very concentrated. The 21 smallest validators (ranks 76 to 96) hold 67,430 TIA in total, which is 0.014% of the bonded stake. The 16 smallest (ranks 81 to 96) hold 28,888 TIA, which is 0.006%.
 
@@ -104,7 +131,7 @@ The entry cost is the stake of the validator at rank `max_validators`, plus one 
 
 - It moves with delegations. If delegators leave the smallest validators, the entry cost falls. If fewer than 80 validators have 1 TIA or more, the set has free slots again and the cost to enter goes back to 1 TIA. Today there are no inactive candidates. After the change the 16 removed validators become the candidates.
 - The stake is not spent. An attacker keeps it, apart from slashing (2% for a double sign, 0% for downtime on mainnet) and the 14-day unbonding period. A rented or borrowed stake, or a bought validator, also works.
-- Proposals are chosen in proportion to voting power, so the cap does not change the stake needed to propose. At 1 block/s, about 5,490 TIA gives one proposal per day, whether the cap is 100 or 80. What changes is that a validator with only 1 TIA can no longer vote, gossip votes or sign Fibre attestations.
+- Proposals are chosen in proportion to voting power. Today a 1 TIA validator is in the set but proposes about once in 474 million blocks, so a proposer attack already needs stake: at 1 block/s, about 5,490 TIA gives one proposal per day. With a cap of 80, the minimum stake to propose at all becomes the entry stake (about 5,978 TIA), which gives about 1.1 proposals per day. So for an attacker who wants one proposal per day, the cap adds little. The large change is for attacks that need only a place in the set: a validator with 1 TIA can no longer vote, gossip votes or sign Fibre attestations.
 
 So the change turns "anyone with 1 TIA" into "anyone with a few thousand dollars of TIA". It does not make exploits expensive. It is a defense in depth step, not a replacement for fixing bugs that a proposer or a validator could exploit.
 
