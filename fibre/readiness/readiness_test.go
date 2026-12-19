@@ -22,16 +22,17 @@ import (
 
 const mib = 1 << 20
 
-// The expected values are the table in the readiness design.
+// At 200 PFFs per 0.8 s block, 2.2 GiB/s requires a mean blob size of
+// about 9 MiB. Each small-blob row rounds up to 2,368 bytes.
 func TestNewWorkload(t *testing.T) {
 	tests := []struct {
 		stake        float64
 		rows         int
 		large, small float64 // MiB/s, each at the full write rate
 	}{
-		{0.0102, 148, 84, 164},
-		{0.0494, 608, 340, 551},
-		{0.1213, 1491, 832, 1294},
+		{0.0102, 148, 84, 115},
+		{0.0494, 608, 340, 424},
+		{0.1213, 1491, 832, 1018},
 	}
 	for _, tt := range tests {
 		w := newWorkload(tt.stake)
