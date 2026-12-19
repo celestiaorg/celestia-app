@@ -65,8 +65,9 @@ func unsupportedFlags(appVersion uint64) map[string]struct{} {
 	return result
 }
 
-// modifyRootCommand enhances the root command with the pass through and multiplexer.
-func modifyRootCommand(rootCommand *cobra.Command) {
+// embeddedVersions returns the embedded celestia-app binaries and the app
+// versions each one serves. App versions above the highest one run natively.
+func embeddedVersions() abci.Versions {
 	v3Tag, v3CompressedBinary, err := embedding.CelestiaAppV3()
 	if err != nil {
 		panic(err)
@@ -157,6 +158,16 @@ func modifyRootCommand(rootCommand *cobra.Command) {
 		panic(err)
 	}
 
+	v12Tag, v12CompressedBinary, err := embedding.CelestiaAppV12()
+	if err != nil {
+		panic(err)
+	}
+
+	appdV12, err := appd.New(v12Tag, v12CompressedBinary)
+	if err != nil {
+		panic(err)
+	}
+
 	v3Args := interBlockCacheOnArgs
 	if v2UpgradeHeight != "" && v2UpgradeHeight != "0" {
 		v3Args = append(v3Args, "--v2-upgrade-height="+v2UpgradeHeight)
@@ -233,6 +244,11 @@ func modifyRootCommand(rootCommand *cobra.Command) {
 			ABCIVersion: abci.ABCIClientVersion2,
 			AppVersion:  11,
 			StartArgs:   defaultArgs,
+		}, abci.Version{
+			Appd:        appdV12,
+			ABCIVersion: abci.ABCIClientVersion2,
+			AppVersion:  12,
+			StartArgs:   defaultArgs,
 		})
 	if err != nil {
 		panic(err)
@@ -240,6 +256,13 @@ func modifyRootCommand(rootCommand *cobra.Command) {
 	for i := range versions {
 		versions[i].UnsupportedFlags = unsupportedFlags(versions[i].AppVersion)
 	}
+
+	return versions
+}
+
+// modifyRootCommand enhances the root command with the pass through and multiplexer.
+func modifyRootCommand(rootCommand *cobra.Command) {
+	versions := embeddedVersions()
 
 	rootCommand.AddCommand(
 		multiplexer.NewPassthroughCmd(versions),

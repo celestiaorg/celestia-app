@@ -52,6 +52,8 @@ func DocumentLegacyBytes(
 	state[authtypes.ModuleName] = ecfg.Codec.MustMarshalJSON(authGenState)
 	state[banktypes.ModuleName] = getLegacyBankState(genBals)
 	state[genutiltypes.ModuleName] = ecfg.Codec.MustMarshalJSON(genutilGenState)
+	// The embedded v3 binary rejects x/auth params it does not know.
+	state = StripMlDsaGenesisFields()(state)
 
 	appStateBz, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {

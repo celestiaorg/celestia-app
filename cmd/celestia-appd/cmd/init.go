@@ -13,6 +13,9 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/app"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	cometconfig "github.com/cometbft/cometbft/config"
+	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
+	"github.com/cometbft/cometbft/privval"
 	comettypes "github.com/cometbft/cometbft/types"
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/flags"
@@ -32,6 +35,9 @@ const (
 	FlagOverwrite = "overwrite"
 	// FlagRecover defines a flag to initialize the private validator key from a specific seed.
 	FlagRecover = "recover"
+	// FlagConsensusKeyType defines a flag to choose the type of a new
+	// private validator key.
+	FlagConsensusKeyType = "consensus-key-type"
 )
 
 // InitCmd returns a command that creates the config files and genesis.json for
@@ -71,6 +77,10 @@ func initCmd(basicManager module.BasicManager, defaultNodeHome string) *cobra.Co
 			// Get bip39 mnemonic
 			var mnemonic string
 			recover, _ := cmd.Flags().GetBool(FlagRecover)
+			keyType, _ := cmd.Flags().GetString(FlagConsensusKeyType)
+			if err := initPrivValidatorKey(config, keyType, recover); err != nil {
+				return err
+			}
 			if recover {
 				inBuf := bufio.NewReader(cmd.InOrStdin())
 				value, err := input.GetString("Enter your bip39 mnemonic", inBuf)
@@ -89,9 +99,12 @@ func initCmd(basicManager module.BasicManager, defaultNodeHome string) *cobra.Co
 				initialHeight = 1
 			}
 
-			nodeID, _, err := genutil.InitializeNodeValidatorFilesFromMnemonic(config, mnemonic)
+			nodeID, valPubKey, err := genutil.InitializeNodeValidatorFilesFromMnemonic(config, mnemonic)
 			if err != nil {
 				return err
+			}
+			if valPubKey.Type() != keyType {
+				return fmt.Errorf("%s already holds a %s key, not a %s key", config.PrivValidatorKeyFile(), valPubKey.Type(), keyType)
 			}
 
 			config.Moniker = args[0]
@@ -163,10 +176,48 @@ func initCmd(basicManager module.BasicManager, defaultNodeHome string) *cobra.Co
 	cmd.Flags().String(flags.FlagHome, defaultNodeHome, "node's home directory")
 	cmd.Flags().BoolP(FlagOverwrite, "o", false, "overwrite the genesis.json file")
 	cmd.Flags().Bool(FlagRecover, false, "provide seed phrase to recover existing key instead of creating")
+	cmd.Flags().String(FlagConsensusKeyType, ed25519.KeyType, fmt.Sprintf("type of a new private validator key: %s or %s", ed25519.KeyType, mldsa65.KeyType))
 	cmd.Flags().String(flags.FlagChainID, "", "genesis file chain-id, if left blank will be randomly created")
 	cmd.Flags().Int64(flags.FlagInitHeight, 1, "specify the initial block height at genesis")
 
 	return cmd
+}
+
+// initPrivValidatorKey writes a new private validator key of keyType if the
+// node has none. genutil only creates Ed25519 keys, so this creates an
+// ML-DSA-65 key before genutil runs, and genutil then loads it. A chain
+// accepts an ML-DSA-65 consensus key only once governance adds ml_dsa_65 to
+// the validator key types; until then use it on a standby node for a key
+// rotation, not in a gentx.
+func initPrivValidatorKey(config *cometconfig.Config, keyType string, recover bool) error {
+	switch keyType {
+	case ed25519.KeyType:
+		return nil
+	case mldsa65.KeyType:
+	default:
+		return fmt.Errorf("unsupported consensus key type %q: use %s or %s", keyType, ed25519.KeyType, mldsa65.KeyType)
+	}
+	if recover {
+		return fmt.Errorf("--%s derives an %s key from a mnemonic and cannot be used with --%s %s", FlagRecover, ed25519.KeyType, FlagConsensusKeyType, keyType)
+	}
+	keyFile := config.PrivValidatorKeyFile()
+	if _, err := os.Stat(keyFile); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	stateFile := config.PrivValidatorStateFile()
+	for _, dir := range []string{filepath.Dir(keyFile), filepath.Dir(stateFile)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	privKey, err := mldsa65.GenPrivKey()
+	if err != nil {
+		return err
+	}
+	privval.NewFilePV(privKey, keyFile, stateFile).Save()
+	return nil
 }
 
 type printInfo struct {
@@ -198,9 +249,9 @@ func displayInfo(info printInfo) error {
 func getConsensusParams(chainID string) *comettypes.ConsensusParams {
 	params := comettypes.DefaultConsensusParams()
 	params.Version.App = appconsts.Version
-	if appconsts.CortoV12Active(chainID, appconsts.Version) {
-		params.Evidence.MaxAgeDuration, params.Evidence.MaxAgeNumBlocks = appconsts.GetEvidenceAgeLimits(chainID, appconsts.Version)
-	}
+	// consensusParamFilter accepts only these evidence age limits, and every
+	// x/consensus MsgUpdateParams restates them.
+	params.Evidence.MaxAgeDuration, params.Evidence.MaxAgeNumBlocks = appconsts.GetEvidenceAgeLimits(chainID, appconsts.Version)
 	params.Block.MaxBytes = appconsts.DefaultMaxBytes
 	return params
 }

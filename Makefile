@@ -79,6 +79,7 @@ CELESTIA_V8_VERSION := v8.0.8
 CELESTIA_V9_VERSION := v9.0.8
 CELESTIA_V10_VERSION := v10.6.0
 CELESTIA_V11_VERSION := v11.0.2-corto
+CELESTIA_V12_VERSION := v12.0.0-corto
 
 ## help: Get more info on make commands.
 help: Makefile
@@ -119,11 +120,11 @@ install: download-embedded-binaries
 	@go install $(BUILD_FLAGS_MULTIPLEXER) ./cmd/celestia-appd
 .PHONY: install
 
-EMBEDDED_BINARY_TARGETS := $(foreach v,3 4 5 6 7 8 9 10 11,download-v$(v)-binaries)
+EMBEDDED_BINARY_TARGETS := $(foreach v,3 4 5 6 7 8 9 10 11 12,download-v$(v)-binaries)
 # v3 release tarballs are named celestia-app_*; later ones are celestia-app-standalone_*.
 EMBEDDED_TARBALL_PREFIX = $(if $(filter 3,$*),celestia-app,celestia-app-standalone)
 
-## download-embedded-binaries: Download the celestia-app v3-v11 binaries for the current platform.
+## download-embedded-binaries: Download the celestia-app v3-v12 binaries for the current platform.
 download-embedded-binaries: $(EMBEDDED_BINARY_TARGETS)
 .PHONY: download-embedded-binaries
 
@@ -238,7 +239,7 @@ lint:
 	@echo "--> Running markdownlint"
 	@markdownlint --config .markdownlint.yaml '**/*.md'
 	@echo "--> Running hadolint"
-	@hadolint docker/multiplexer.Dockerfile docker/e2e.Dockerfile docker/standalone.Dockerfile docker/txsim/Dockerfile docker/tmkms/Dockerfile
+	@hadolint docker/multiplexer.Dockerfile docker/e2e.Dockerfile docker/standalone.Dockerfile docker/txsim/Dockerfile docker/tmkms/Dockerfile docker/fibre-readiness/Dockerfile
 	@echo "--> Running yamllint"
 	@yamllint --no-warnings . -c .yamllint.yml
 .PHONY: lint
@@ -376,6 +377,16 @@ install-fibre-server:
 	@echo "--> Installing fibre server"
 	@go build $(BUILD_FLAGS_FIBRE) -o $(shell go env GOPATH)/bin/fibre ./fibre/cmd
 .PHONY: install-fibre-server
+
+## build-fibre-readiness: Build the fibre-readiness tool into the ./build directory. Needs a C compiler; STATIC=true gives the static Linux build.
+build-fibre-readiness:
+	CGO_ENABLED=1 go build -trimpath $(if $(BUILD_TAGS_STATIC),-tags=$(BUILD_TAGS_STATIC)) -ldflags '$(LDFLAGS_STATIC)' -o build/fibre-readiness ./tools/fibre-readiness
+.PHONY: build-fibre-readiness
+
+## build-fibre-readiness-docker: Build the static fibre-readiness binary for the host architecture in Docker, into ./build. Requires Docker with buildx.
+build-fibre-readiness-docker:
+	$(DOCKER) buildx build --target binary --output type=local,dest=build -f docker/fibre-readiness/Dockerfile .
+.PHONY: build-fibre-readiness-docker
 
 ## txsim-install: Install the tx simulator.
 txsim-install:

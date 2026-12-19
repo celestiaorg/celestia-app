@@ -29,6 +29,7 @@ jobs:
           bash scripts/e2e_dockerfile_test.sh
           bash scripts/check_test_results_test.sh
           bash scripts/check_build_info_test.sh
+          bash scripts/report_flaky_tests_test.sh
           bash scripts/ci_runner_test.sh
         timeout-minutes: 10
 
@@ -83,21 +84,44 @@ jobs:
 
       - uses: ./.github/actions/setup-go
 
+      # gotestsum reruns each failed test once. A test that passes on the
+      # rerun lets the job pass and is reported as flaky below; a test that
+      # fails twice still fails the job.
+      - name: Install gotestsum
+        run: go install gotest.tools/gotestsum@v1.13.0
+
       - name: Run tests
+        env:
+          PACKAGE: ${{ matrix.package }}
+          PATTERN: ${{ matrix.pattern }}
+          SKIP: ${{ matrix.skip }}
+          FLAGS: ${{ matrix.flags }}
         run: |
           set -o pipefail
-          if [ "${{ matrix.package }}" = "unit" ]; then
+          args=(-timeout 30m)
+          if [ "$PACKAGE" = "unit" ]; then
             # run all packages except the heavy ones
-            make test PACKAGES="$(go list ./... | grep -v 'app/test$' | grep -v 'test/txsim$' | grep -v 'pkg/user$' | grep -v 'test/ledger$' | grep -v 'celestia-app/v13/fibre' | grep -v 'tools/chainbuilder$' | tr '\n' ' ')"
-          elif [ -n "${{ matrix.skip }}" ]; then
-            go test -timeout 30m -skip "${{ matrix.skip }}" ${{ matrix.package }}
-          elif [ -n "${{ matrix.pattern }}" ]; then
-            # run specific test patterns
-            go test -timeout 30m -run "^(${{ matrix.pattern }})$" ${{ matrix.package }}
+            packages="$(go list ./... | grep -v 'app/test$' | grep -v 'test/txsim$' | grep -v 'pkg/user$' | grep -v 'test/ledger$' | grep -v 'celestia-app/v13/fibre' | grep -v 'tools/chainbuilder$' | tr '\n' ' ')"
           else
-            # run specific package
-            go test -timeout 30m ${{ matrix.flags }} ${{ matrix.package }}
+            packages="$PACKAGE"
+            if [ -n "$SKIP" ]; then
+              args+=(-skip "$SKIP")
+            elif [ -n "$PATTERN" ]; then
+              # run specific test patterns
+              args+=(-run "^(${PATTERN})$")
+            else
+              read -ra extra <<< "$FLAGS"
+              args+=("${extra[@]}")
+            fi
           fi
+          gotestsum --format standard-quiet --rerun-fails=1 --rerun-fails-report=rerun.txt \
+            --packages="$packages" -- "${args[@]}"
+
+      - name: Report flaky tests
+        if: always()
+        env:
+          LABEL: ${{ matrix.package }} ${{ matrix.pattern }}
+        run: bash scripts/report_flaky_tests.sh rerun.txt "$LABEL"
 
   test-util:
     # The coverage suite excludes test/util, including its own regression tests.
@@ -197,7 +221,7 @@ jobs:
         if: steps.embedded-cache.outputs.cache-hit != 'true'
         run: |
           pids=()
-          for v in 3 4 5 6 7 8 9 10 11; do
+          for v in 3 4 5 6 7 8 9 10 11 12; do
             version=$(sed -nE "s/^CELESTIA_V${v}_VERSION := (.+)$/\1/p" Makefile)
             (
               id=$(docker create "ghcr.io/celestiaorg/celestia-app-standalone:${version}")

@@ -476,19 +476,3 @@ jobs:
               echo "Deleting $key"
               gh cache delete "$id" || echo "::warning::Could not delete cache $key"
             done
-
-  notify-slack-on-failure:
-    name: Notify Slack on failure
-    runs-on: ubuntu-latest
-    needs: [build-e2e-image, build-latency-monitor-image, build-malicious-image, test-nightly, test-race, fuzz-targets, test-fuzz]
-    if: ${{ always() && contains(needs.*.result, 'failure') }}
-    steps:
-      - name: Slack Notification
-        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
-        with:
-          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
-          webhook-type: incoming-webhook
-          payload: |
-            {
-              "text": "test-nightly tests failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-            }
