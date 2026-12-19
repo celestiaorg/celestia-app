@@ -67,7 +67,8 @@ func NewRootCmd() *cobra.Command {
 		WithAccountRetriever(types.AccountRetriever{}).
 		WithBroadcastMode(flags.BroadcastSync).
 		WithHomeDir(app.NodeHome).
-		WithViper(app.EnvPrefix)
+		WithViper(app.EnvPrefix).
+		WithKeyringOptions(MlDsa65KeyringOption())
 
 	rootCommand := &cobra.Command{
 		Use: "celestia-appd",

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/url"
 	"os"
 	"os/signal"
 	"runtime"
@@ -44,6 +45,8 @@ func run() (bool, error) {
 	flags.StringVar(&home, "home", home, "fibre home directory; the store backend configured there is benchmarked")
 	keyType := flags.String("consensus-key-type", ed25519.KeyType, "validator consensus keys (ed25519 or ml_dsa_65)")
 	stakeFlag := flags.String("stake", "", "stake share of the validator as a percentage, such as 4.94% (required)")
+	network := flags.String("network", "", "URL of the reference node to measure the network path against, such as http://host:8080")
+	serve := flags.String("serve", "", "run as the reference node on this address, such as :8080, and nothing else")
 	// Not ExitOnError: exit code 2 means NOT OK.
 	flags.SetOutput(io.Discard)
 	err := flags.Parse(os.Args[1:])
@@ -51,6 +54,12 @@ func run() (bool, error) {
 		flags.SetOutput(os.Stdout)
 		flags.PrintDefaults()
 		return true, nil
+	}
+	if err == nil && *serve != "" {
+		if flags.NFlag() > 1 || flags.NArg() > 0 {
+			return false, errors.New("--serve takes no other flag or argument")
+		}
+		return false, readiness.Serve(*serve)
 	}
 	// A failed run, a bad flag included, must not leave the report of an earlier one.
 	if rerr := os.Remove(reportFile); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
@@ -61,6 +70,12 @@ func run() (bool, error) {
 	}
 	if flags.NArg() > 0 {
 		return false, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if *network != "" {
+		u, err := url.Parse(*network)
+		if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+			return false, fmt.Errorf("--network must be a plain http:// URL such as http://host:8080, got %q", *network)
+		}
 	}
 	if runtime.GOOS != "linux" {
 		return false, errors.New("fibre-readiness runs on Linux only: elsewhere its results are not valid")
@@ -91,7 +106,7 @@ func run() (bool, error) {
 	// So that a second signal kills the process.
 	context.AfterFunc(ctx, stop)
 
-	report, err := readiness.RunWithConsensusKey(ctx, cfg, percent/100, os.Stdout, *keyType)
+	report, err := readiness.RunWithConsensusKey(ctx, cfg, percent/100, *network, os.Stdout, *keyType)
 	if err != nil {
 		report.Error = err.Error()
 	}
