@@ -37,7 +37,9 @@ func TestProcessProposalCappingPayForFibreMessages(t *testing.T) {
 		t.Skip("skipping process proposal capping PayForFibre messages test in short mode.")
 	}
 
-	numPFFs := appconsts.MaxPayForFibreMessages + 1
+	// Pin the consensus boundary independently of the implementation constant.
+	const maxPFFs = 200
+	numPFFs := maxPFFs + 1
 	numberOfAccounts := numPFFs
 	accounts := testfactory.GenerateAccounts(numberOfAccounts)
 	consensusParams := app.DefaultConsensusParams()
@@ -52,7 +54,7 @@ func TestProcessProposalCappingPayForFibreMessages(t *testing.T) {
 		seedFibreEscrow(t, testApp, testfactory.GetAddress(kr, account), 1_000_000)
 	}
 
-	// Generate MaxPayForFibreMessages+1 signed MsgPayForFibre txs.
+	// Generate maxPFFs+1 signed MsgPayForFibre txs.
 	pffTxs := make([][]byte, 0, numPFFs)
 	for i := range numPFFs {
 		pffTxs = append(pffTxs, newSignedPayForFibreTx(t, signers[i], accounts[i], true))
@@ -67,38 +69,21 @@ func TestProcessProposalCappingPayForFibreMessages(t *testing.T) {
 	testCases := []testCase{
 		{
 			name:           "reject block exceeding MaxPayForFibreMessages",
-			txs:            pffTxs[:appconsts.MaxPayForFibreMessages+1],
+			txs:            pffTxs,
 			expectedResult: abci.ResponseProcessProposal_REJECT,
 		},
 		{
 			name:           "accept block at exactly MaxPayForFibreMessages",
-			txs:            pffTxs[:appconsts.MaxPayForFibreMessages],
+			txs:            pffTxs[:maxPFFs],
 			expectedResult: abci.ResponseProcessProposal_ACCEPT,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			var dataRootHash []byte
-			var squareSize uint64
-			if tc.expectedResult == abci.ResponseProcessProposal_ACCEPT {
-				classifiedTxs, err := fibretypes.ClassifyTxs(tc.txs)
-				require.NoError(t, err)
-				dataSquare, err := square.Construct(classifiedTxs, appconsts.SquareSizeUpperBound, appconsts.SubtreeRootThreshold)
-				require.NoError(t, err)
-				dataRootHash = calculateNewDataHash(t, tc.txs)
-				ss, err := dataSquare.Size()
-				require.NoError(t, err)
-				squareSize = uint64(ss)
-			}
-
-			resp, err := testApp.ProcessProposal(&abci.RequestProcessProposal{
-				Height:       testApp.LastBlockHeight() + 1,
-				Time:         time.Now(),
-				Txs:          tc.txs,
-				DataRootHash: dataRootHash,
-				SquareSize:   squareSize,
-			})
+			// Give both proposals a valid square so only the count differs.
+			req := processProposalRequestAt(t, testApp, tc.txs, time.Now())
+			resp, err := testApp.ProcessProposal(req)
 			require.NoError(t, err)
 			require.Equal(t, tc.expectedResult, resp.Status)
 
