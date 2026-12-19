@@ -156,7 +156,8 @@ func (msg *MsgPayForFibre) ValidateBasic() error {
 		return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "too many validator signatures: %d exceeds maximum %d", len(msg.ValidatorSignatures), appconsts.MaxFibreValidatorSignatures)
 	}
 
-	// PQ-TEST: allow both sizes here. The historical set determines the exact size per slot.
+	// ValidateBasic only knows the supported signature sizes. The keeper checks
+	// each occupied slot against its historical consensus key before counting quorum.
 	for i, sig := range msg.ValidatorSignatures {
 		if l := len(sig); l != 0 && l != ed25519.SignatureSize && l != mldsa65.SignatureSize {
 			return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "validator signature %d must be empty, %d or %d bytes, got %d", i, ed25519.SignatureSize, mldsa65.SignatureSize, l)
