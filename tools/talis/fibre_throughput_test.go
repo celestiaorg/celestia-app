@@ -12,6 +12,8 @@ import (
 	blobtypes "github.com/celestiaorg/celestia-app/v13/x/blob/types"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	abci "github.com/cometbft/cometbft/abci/types"
+	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	rpchttp "github.com/cometbft/cometbft/rpc/client/http"
 	ctypes "github.com/cometbft/cometbft/rpc/core/types"
 	rpctypes "github.com/cometbft/cometbft/rpc/jsonrpc/types"
@@ -25,7 +27,8 @@ func TestFibreThroughputSuccessfulOnly(t *testing.T) {
 	block := &tmtypes.Block{Header: tmtypes.Header{Height: 10}}
 	for i, size := range []uint32{100, 200, 400} {
 		msgs := []sdk.Msg{&fibretypes.MsgPayForFibre{
-			PaymentPromise: fibretypes.PaymentPromise{BlobSize: size},
+			PaymentPromise:      fibretypes.PaymentPromise{BlobSize: size},
+			ValidatorSignatures: [][]byte{make([]byte, ed25519.SignatureSize), nil, make([]byte, mldsa65.SignatureSize), nil},
 		}}
 		if i == 1 {
 			msgs = append(msgs, &blobtypes.MsgPayForBlobs{BlobSizes: []uint32{10, 20}})
@@ -109,7 +112,7 @@ func TestFibreThroughputSuccessfulOnly(t *testing.T) {
 			require.EqualValues(t, 30, res.pfbBytes)
 			if tt.withGas {
 				require.Len(t, res.pffGas, 3)
-				require.Equal(t, pffGasTrace{Height: 10, TxIndex: 1, BlobSize: 200, Code: 5, GasUsed: 20}, res.pffGas[1])
+				require.Equal(t, pffGasTrace{Height: 10, TxIndex: 1, NumSigs: 4, NumSigners: 2, BlobSize: 200, Code: 5, GasUsed: 20}, res.pffGas[1])
 			} else {
 				require.Empty(t, res.pffGas)
 			}

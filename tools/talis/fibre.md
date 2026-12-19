@@ -20,9 +20,30 @@ Follow the main [README.md](README.md) through the **deploy** step so you have a
 talis init --chain-id <chain-id> --experiment <experiment>
 talis add --type validator --count <count>
 talis up
-talis genesis --square-size 256 --build-dir build
+talis genesis --ods-size 256 --build-dir build
 talis deploy --direct-payload-upload --workers 20
 ```
+
+### Comparing validator signature schemes
+
+Both `talis genesis` and `fibre-readiness` default to Ed25519. Pass
+`--consensus-key-type ml_dsa_65` to generate ML-DSA-65 validator keys for a
+fresh v13 test network or to exercise that key type in the local readiness
+test. Talis keeps Ed25519 in the genesis allowlist. Payment promises still
+use secp256k1 payer keys.
+
+The tools have different block budgets. Talis derives genesis block bytes
+from `--ods-size` (default 512). Readiness uses the app defaults of 32 MiB
+and a 256-wide data square. For 100 equal validators and 67 signatures per
+PFF, the square fits 140 ML-DSA-65 transactions. Ed25519 reaches the
+500-message cap. Readiness reports `consensus_key_type` and `pffs_per_block`
+in JSON. It adjusts the small blob size to maintain the same aggregate
+storage byte rate. A passing result applies only to the reported workload.
+
+Run `talis fibre-throughput --with-traces --with-gas` to save gas traces
+to `pff_gas_*.jsonl`. In each trace, `num_sigs` counts all positional slots
+and `num_signers` counts non-empty slots, including on failed transactions.
+Verification may stop at quorum before checking every signer.
 
 ## 1. Fibre setup
 

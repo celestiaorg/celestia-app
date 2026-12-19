@@ -12,6 +12,8 @@ import (
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	cmtconfig "github.com/cometbft/cometbft/config"
+	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
 	cmtos "github.com/cometbft/cometbft/libs/os"
 	"github.com/cometbft/cometbft/p2p"
@@ -44,14 +46,22 @@ type Network struct {
 
 	validators map[string]NodeInfo
 	accounts   []string
+	mlDSA      bool
 }
 
-func NewNetwork(chainID string, squareSize int, mods ...genesis.Modifier) (*Network, error) {
+func NewNetwork(chainID string, squareSize int, consensusKeyType string, mods ...genesis.Modifier) (*Network, error) {
 	codec := encoding.MakeConfig(app.ModuleEncodingRegisters...)
 	blobParams := blobtypes.DefaultParams()
 	blobParams.GovMaxSquareSize = uint64(squareSize)
 	cparams := app.DefaultConsensusParams()
 	cparams.Block.MaxBytes = int64(squareSize * squareSize * share.ContinuationSparseShareContentSize)
+	switch consensusKeyType {
+	case ed25519.KeyType:
+	case mldsa65.KeyType:
+		cparams.Validator.PubKeyTypes = []string{ed25519.KeyType, mldsa65.KeyType}
+	default:
+		return nil, fmt.Errorf("unsupported consensus key type %q", consensusKeyType)
+	}
 
 	mods = append(mods, genesis.ImmediateProposals(codec.Codec))
 	mods = append(mods, genesis.SetBlobParams(codec.Codec, blobParams))
@@ -63,6 +73,7 @@ func NewNetwork(chainID string, squareSize int, mods ...genesis.Modifier) (*Netw
 
 	return &Network{
 		genesis:    g,
+		mlDSA:      consensusKeyType == mldsa65.KeyType,
 		validators: make(map[string]NodeInfo),
 		ecfg:       codec,
 	}, nil
@@ -95,6 +106,13 @@ func (n *Network) AddValidator(name, ip, payLoadRoot, region string, stake int64
 	}
 
 	val := genesis.NewDefaultValidator(name)
+	if n.mlDSA {
+		key, err := mldsa65.GenPrivKey()
+		if err != nil {
+			return fmt.Errorf("generating consensus key for %s: %w", name, err)
+		}
+		val.ConsensusKey = key
+	}
 	if stake != 0 {
 		val.Stake = stake
 	}
