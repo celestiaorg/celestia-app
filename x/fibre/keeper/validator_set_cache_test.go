@@ -1,13 +1,18 @@
 package keeper
 
 import (
+	"sync"
 	"testing"
 
 	"cosmossdk.io/math"
 	"github.com/cometbft/cometbft/crypto/ed25519"
+	cmtmldsa65 "github.com/cometbft/cometbft/crypto/mldsa65"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	cryptocodec "github.com/cosmos/cosmos-sdk/crypto/codec"
+	sdked25519 "github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
+	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/stretchr/testify/require"
@@ -92,10 +97,70 @@ func TestValidatorSetAtHeightPreservesOrderAndPower(t *testing.T) {
 	require.Equal(t, int64(6_000_000), converted.set.TotalVotingPower())
 }
 
-// TestValidatorSetAtHeightRejectsNonEd25519 covers the size guard: consensus
-// keys are ed25519, and a set carrying anything else must fail rather than be
-// converted into validators whose signatures can never verify.
-func TestValidatorSetAtHeightRejectsNonEd25519(t *testing.T) {
+func TestMLDSAValidatorSetCache(t *testing.T) {
+	k := Keeper{valSetCache: newValidatorSetCache()}
+	validator := newStakingValidator(t, 1_000_000)
+	rotate := func() {
+		priv, err := cmtmldsa65.GenPrivKey()
+		require.NoError(t, err)
+		pk, err := codectypes.NewAnyWithValue(&mldsa65.PubKey{Key: priv.PubKey().Bytes()})
+		require.NoError(t, err)
+		validator.ConsensusPubkey = pk
+	}
+	rotate()
+
+	// Concurrent conversions must share a single parsed key but rebuild voting power.
+	var wg sync.WaitGroup
+	sets := make([]*convertedValidatorSet, 32)
+	for i := range sets {
+		wg.Go(func() {
+			v := validator
+			v.Tokens = math.NewInt(int64(i + 1))
+			set, err := k.validatorSetAtHeight(int64(i+1), []stakingtypes.Validator{v})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			sets[i] = set
+		})
+	}
+	wg.Wait()
+	require.Equal(t, len(sets), k.valSetCache.Len())
+	require.Equal(t, 1, k.valSetCache.keys.Len())
+	require.NotNil(t, sets[0])
+	key := sets[0].validators[0].PubKey
+	for i, set := range sets {
+		require.NotNil(t, set)
+		// Comet's ML-DSA public key wraps a pointer to the parsed key.
+		require.True(t, key == set.validators[0].PubKey)
+		require.Equal(t, int64(i+1), set.set.TotalVotingPower())
+	}
+
+	rotate()
+	next, err := k.validatorSetAtHeight(100, []stakingtypes.Validator{validator})
+	require.NoError(t, err)
+	require.False(t, key.Equals(next.validators[0].PubKey))
+	require.Equal(t, 2, k.valSetCache.keys.Len())
+}
+
+func TestValidatorSetAtHeightRejectsMalformedKeys(t *testing.T) {
+	for _, key := range []cryptotypes.PubKey{
+		&sdked25519.PubKey{Key: make([]byte, ed25519.PubKeySize-1)},
+		// A truncated ML-DSA key must never be interpreted as Ed25519.
+		&mldsa65.PubKey{Key: make([]byte, ed25519.PubKeySize)},
+	} {
+		validator := newStakingValidator(t, 1_000_000)
+		pk, err := codectypes.NewAnyWithValue(key)
+		require.NoError(t, err)
+		validator.ConsensusPubkey = pk
+		k := Keeper{valSetCache: newValidatorSetCache()}
+		_, err = k.validatorSetAtHeight(7, []stakingtypes.Validator{validator})
+		require.ErrorContains(t, err, "invalid consensus public key")
+		require.Zero(t, k.valSetCache.Len())
+	}
+}
+
+func TestValidatorSetAtHeightRejectsSecp256k1(t *testing.T) {
 	pubKey, err := codectypes.NewAnyWithValue(secp256k1.GenPrivKey().PubKey())
 	require.NoError(t, err)
 	valset := []stakingtypes.Validator{{
@@ -106,7 +171,7 @@ func TestValidatorSetAtHeightRejectsNonEd25519(t *testing.T) {
 
 	k := Keeper{valSetCache: newValidatorSetCache()}
 	_, err = k.validatorSetAtHeight(7, valset)
-	require.ErrorContains(t, err, "invalid ed25519 public key size")
+	require.ErrorContains(t, err, "unsupported consensus key type")
 
 	// A rejected set is not cached, so a later correct read is not poisoned.
 	require.Zero(t, k.valSetCache.Len())

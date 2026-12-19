@@ -13,7 +13,6 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
-	lru "github.com/hashicorp/golang-lru/v2"
 )
 
 // Keeper handles all the state changes for the fibre module.
@@ -34,7 +33,7 @@ type Keeper struct {
 	// memoization; the verification itself is unchanged either way.
 	sigCache SigCache
 	// valSetCache memoizes the validator set conversion per height.
-	valSetCache *lru.Cache[int64, *convertedValidatorSet]
+	valSetCache *validatorSetCache
 }
 
 // SigCache remembers signatures that already verified successfully.
