@@ -291,3 +291,50 @@ func TestCelestiaAppV11(t *testing.T) {
 		})
 	}
 }
+
+func TestCelestiaAppV12(t *testing.T) {
+	realData := v12binaryCompressed
+	defer func() {
+		v12binaryCompressed = realData
+	}()
+
+	testCases := []struct {
+		name            string
+		modifyFn        func()
+		expectedVersion string
+		expectedError   error
+	}{
+		{
+			name: "valid binary data",
+			modifyFn: func() {
+				v12binaryCompressed = realData
+			},
+			expectedVersion: v12Version,
+		},
+		{
+			name: "nil binaryCompressed",
+			modifyFn: func() {
+				v12binaryCompressed = nil
+			},
+			expectedError: fmt.Errorf("no binary data available for platform %s", platform()),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.modifyFn()
+			version, binary, err := CelestiaAppV12()
+
+			if tc.expectedError != nil {
+				assert.Error(t, err)
+				assert.Equal(t, tc.expectedError, err)
+				assert.Empty(t, version)
+				assert.Nil(t, binary)
+			} else {
+				assert.NoError(t, err)
+				assert.Equal(t, tc.expectedVersion, version)
+				assert.NotEmpty(t, binary)
+			}
+		})
+	}
+}

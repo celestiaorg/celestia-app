@@ -748,23 +748,20 @@ func TestMixedCertificateVerification(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name        string
-		version     uint64
 		index       int
 		replacement []byte
 		valid       bool
 	}{
-		{"historical mixed set", 13, -1, nil, true},
-		{"empty ML-DSA slot", 13, 1, nil, true},
-		{"before activation", 12, -1, nil, false},
-		{"invalid ML-DSA", 13, 1, make([]byte, mldsa65.SignatureSize), false},
-		{"invalid Ed25519", 13, 0, make([]byte, ed25519.SignatureSize), false},
-		{"Ed25519 size at ML-DSA slot", 13, 1, f.msg.ValidatorSignatures[0], false},
-		{"ML-DSA size at Ed25519 slot", 13, 0, f.msg.ValidatorSignatures[1], false},
-		{"wrong size beyond quorum", 13, 3, f.msg.ValidatorSignatures[0], false},
-		{"right size beyond quorum", 13, 3, make([]byte, mldsa65.SignatureSize), true},
+		{"historical mixed set", -1, nil, true},
+		{"empty ML-DSA slot", 1, nil, true},
+		{"invalid ML-DSA", 1, make([]byte, mldsa65.SignatureSize), false},
+		{"invalid Ed25519", 0, make([]byte, ed25519.SignatureSize), false},
+		{"Ed25519 size at ML-DSA slot", 1, f.msg.ValidatorSignatures[0], false},
+		{"ML-DSA size at Ed25519 slot", 0, f.msg.ValidatorSignatures[1], false},
+		{"wrong size beyond quorum", 3, f.msg.ValidatorSignatures[0], false},
+		{"right size beyond quorum", 3, make([]byte, mldsa65.SignatureSize), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := f.ctx.WithConsensusParams(cmtproto.ConsensusParams{Version: &cmtproto.VersionParams{App: tc.version}})
 			msg := *f.msg
 			msg.ValidatorSignatures = append([][]byte(nil), f.msg.ValidatorSignatures...)
 			if tc.index >= 0 {
@@ -773,10 +770,10 @@ func TestMixedCertificateVerification(t *testing.T) {
 			key, err := msg.SigCacheKey()
 			require.NoError(t, err)
 			fresh := f.withFreshCache(t)
-			fresh.keeper.PreverifyPayForFibreMsg(ctx, &msg, key)
+			fresh.keeper.PreverifyPayForFibreMsg(f.ctx, &msg, key)
 			require.Equal(t, tc.valid, fresh.cache.Has(key))
 			require.Equal(t, tc.valid, fresh.cache.Has(f.promiseKey))
-			err = f.keeper.ValidatePayForFibreSignatures(ctx, &msg)
+			err = f.keeper.ValidatePayForFibreSignatures(f.ctx, &msg)
 			if tc.valid {
 				require.NoError(t, err)
 			} else {
@@ -801,7 +798,6 @@ func signWithMLDSA(t *testing.T, val *stakingtypes.Validator, signBytes []byte) 
 
 func TestMLDSA100ValidatorCertificate(t *testing.T) {
 	f := newPreverifyFixtureWithValidators(t, 100)
-	ctx := f.ctx.WithConsensusParams(cmtproto.ConsensusParams{Version: &cmtproto.VersionParams{App: 13}})
 	f.msg.Signer = sdk.AccAddress(f.signerPrivKey.PubKey().Address()).String()
 	info := f.stakingKeeper.historicalInfo[f.msg.PaymentPromise.Height-1]
 	signBytes := f.decodedMessage(t, f.msg).PromiseSignBytes
@@ -818,11 +814,11 @@ func TestMLDSA100ValidatorCertificate(t *testing.T) {
 	require.Less(t, len(raw), appconsts.MaxTxSize)
 
 	f.refreshCertKey(t)
-	f.keeper.PreverifySignatures(ctx, [][]byte{raw}, keeper.PreverifyOptions{Certificates: true})
+	f.keeper.PreverifySignatures(f.ctx, [][]byte{raw}, keeper.PreverifyOptions{Certificates: true})
 	require.True(t, f.cache.Has(f.certKey))
 	require.True(t, f.cache.Has(f.promiseKey))
 	fresh := f.withFreshCache(t)
-	require.NoError(t, fresh.keeper.ValidatePayForFibreSignatures(ctx, f.msg))
+	require.NoError(t, fresh.keeper.ValidatePayForFibreSignatures(f.ctx, f.msg))
 	f.msg.ValidatorSignatures[66] = nil
-	require.ErrorContains(t, fresh.keeper.ValidatePayForFibreSignatures(ctx, f.msg), "not enough voting power")
+	require.ErrorContains(t, fresh.keeper.ValidatePayForFibreSignatures(f.ctx, f.msg), "not enough voting power")
 }

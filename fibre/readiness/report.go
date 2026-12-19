@@ -31,22 +31,24 @@ type diskResult struct {
 // Report is the content of readiness-report.json. A check that is absent or
 // has no_verdict set was not measured to the end.
 type Report struct {
-	ThresholdVersion string       `json:"threshold_version"`
-	ToolCommit       string       `json:"tool_commit"`
-	Stake            float64      `json:"stake"`
-	Rows             int          `json:"rows"`
-	StorageBackend   string       `json:"storage_backend"`
-	Store            *storeResult `json:"store,omitempty"`
-	Disk             *diskResult  `json:"disk_capacity,omitempty"`
-	Consensus        *blockCheck  `json:"consensus,omitempty"`
-	Error            string       `json:"error,omitempty"`
-	OK               bool         `json:"ok"`
+	ThresholdVersion string         `json:"threshold_version"`
+	ToolCommit       string         `json:"tool_commit"`
+	Stake            float64        `json:"stake"`
+	Rows             int            `json:"rows"`
+	StorageBackend   string         `json:"storage_backend"`
+	Store            *storeResult   `json:"store,omitempty"`
+	Disk             *diskResult    `json:"disk_capacity,omitempty"`
+	Consensus        *blockCheck    `json:"consensus,omitempty"`
+	Network          *networkResult `json:"network,omitempty"`
+	Error            string         `json:"error,omitempty"`
+	OK               bool           `json:"ok"`
 }
 
 // Run checks the store backend configured in cfg against a validator's share
-// of the load, with full PayForFibre blocks executing alongside. On an error
-// the report keeps what was measured.
-func Run(ctx context.Context, cfg fibre.ServerConfig, stake float64, out io.Writer) (Report, error) {
+// of the load, with full PayForFibre blocks executing alongside and, given a
+// reference node, the network path to it. On an error the report keeps what
+// was measured.
+func Run(ctx context.Context, cfg fibre.ServerConfig, stake float64, reference string, out io.Writer) (Report, error) {
 	w, err := newWorkload(stake), cfg.StoreConfig.Validate()
 	r := Report{ThresholdVersion: thresholdVersion, ToolCommit: toolCommit(), Stake: stake, Rows: w.rows, StorageBackend: cfg.StorageBackend}
 	if err != nil {
@@ -71,6 +73,13 @@ func Run(ctx context.Context, cfg fibre.ServerConfig, stake float64, out io.Writ
 			humanize.IBytes(uint64(w.benchBytes())), cfg.ObjectStorage.Bucket, cfg.ObjectStorage.Prefix)
 	}
 	fmt.Fprintf(out, "Thresholds %s (PROVISIONAL, formulas only)\n\n", thresholdVersion)
+
+	// On its own, before the store run, so that neither disturbs the other.
+	if reference != "" {
+		if r.Network, err = checkNetwork(ctx, reference, w.ingress(), defaultNet, out); err != nil {
+			return r, fmt.Errorf("network check: %w", err)
+		}
+	}
 
 	// A bucket has no capacity to check.
 	if !object {
@@ -102,7 +111,7 @@ func Run(ctx context.Context, cfg fibre.ServerConfig, stake float64, out io.Writ
 	if err != nil {
 		return r, err
 	}
-	r.OK = r.Store.OK && (r.Disk == nil || r.Disk.OK) && r.Consensus.OK
+	r.OK = r.Store.OK && (r.Disk == nil || r.Disk.OK) && r.Consensus.OK && (r.Network == nil || r.Network.ok())
 	fmt.Fprintln(out, "RESULT: "+verdict(r.OK))
 	return r, nil
 }
@@ -178,6 +187,21 @@ func runStore(ctx context.Context, cfg fibre.ServerConfig, w workload, out io.Wr
 // print shows each check against its target, and under it what explains the
 // result. The counts are in the report.
 func (r Report) print(out io.Writer) {
+	if n := r.Network; n != nil {
+		for _, d := range []struct {
+			name string
+			r    *rateResult
+		}{{"Network download from reference node", &n.Download}, {"Network upload to reference node", n.Upload}} {
+			if d.r == nil {
+				continue
+			}
+			detail := ""
+			if d.r.FailedConns > 0 {
+				detail = fmt.Sprintf("%d of %d connections failed, such as: %s", d.r.FailedConns, d.r.Conns, d.r.FirstError)
+			}
+			show(out, d.name, "", rate(d.r.Result), rate(d.r.Target), d.r.OK, detail)
+		}
+	}
 	if s := r.Store; s != nil {
 		detail := fmt.Sprintf("reads %s of %s; for a 50/50 mix by bytes of large and small blobs", rate(s.ReadResult), rate(s.ReadTarget))
 		if s.Aborted {
