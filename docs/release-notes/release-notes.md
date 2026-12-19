@@ -6,6 +6,8 @@ This guide provides notes for major version releases. These notes may be helpful
 
 ### Node Operators (v12.0.0)
 
+The `v12.0.0-corto` build allows 500 PayForFibre messages per block. This release allows 200. Do not mix the two builds on a running v12 network. Coordinate the transition with validators before deploying to Corto.
+
 Every validator MUST run a v12 binary (with its celestia-core) before the v12 activation height: v12 paces blocks with the new `TimeoutInfo.dynamic_timeout_commit`, which older celestia-core versions ignore.
 
 On startup, a v12 binary raises `ttl-num-blocks` below 117 to 117 (was 36) and `min-retain-blocks` between 1 and 9,749 to 9,750 (was 3,000). New `app.toml` files get `snapshot-interval = 4875` (was 1500). These keep their durations at 0.8s blocks; between installing the binary and the v12 activation they apply at ~2.6s blocks, so the TTL is ~5 minutes and retention ~7 hours until then.
@@ -16,7 +18,7 @@ On startup, a v12 binary raises `ttl-num-blocks` below 117 to 117 (was 36) and `
 
 **Block-count parameters**: the v12 upgrade handler sets the block-count parameters to their v11 values × 3.25 (2.6s / 0.8s), replacing any value set by governance: `slashing.SignedBlocksWindow` 10,000 → 32,500, `staking.HistoricalEntries` 10,000 → 32,500 and `fibre.PaymentPromiseHeightWindow` 1,000 → 3,250. It also lowers IBC `MaxExpectedTimePerBlock` from 13s to 4s. Upgrade height delays are 108,000 / 216,000 / 756,000 blocks on Corto / Mocha / Mainnet. `consensus.evidence.MaxAgeNumBlocks` becomes 1,011,000 (was 404,400): the 337h unbonding period at a 1.2s average block time, so the evidence window stays within it only while blocks average at most 1.2s.
 
-**Throughput**: `MaxBytes` (32 MiB) and the square size are unchanged, so the maximum data rate rises with the block rate, up to ~40 MiB/s at 0.8s blocks (~12 MiB/s at 2.6s). The per-block message caps become 300 SDK messages (was 600) and 500 PayForFibre messages (was 200); with 200 PFBs the count caps sum to celestia-core's 1,000-tx block limit. CheckTx rejects a tx with more than 300 SDK messages, counting those inside MsgExec and ICA packets. Each SDK message a tx counts beyond the first costs 20,000 extra gas (v11 has no such charge): clients that set gas without simulating must add it, so a batched MsgSend needs ~42–56k gas.
+**Throughput**: `MaxBytes` (32 MiB) and the square size are unchanged, so the maximum data rate rises with the block rate, up to ~40 MiB/s at 0.8s blocks (~12 MiB/s at 2.6s). The per-block SDK message cap drops from 600 to 300. The PayForFibre and PFB caps remain at 200 each. CheckTx rejects a tx with more than 300 SDK messages, counting those inside MsgExec and ICA packets. Each SDK message a tx counts beyond the first costs 20,000 extra gas (v11 has no such charge): clients that set gas without simulating must add it, so a batched MsgSend needs ~42–56k gas.
 
 **Hyperlane**: hyperlane-cosmos v1.4.1 charges gas while `MsgProcessMessage` executes: 36,000 before every signature a multisig ISM recovers, and 1 per message byte for each sub-ISM of an aggregation ISM. A tx is rejected before inclusion unless its gas limit covers 36,000 for each signature its `MsgProcessMessage` metadata carries. A `MsgProcessMessage` that passes this check but still runs out of gas is included in a block and fails, and its fee is still paid. Relayers that set gas without simulating must cover these charges.
 
