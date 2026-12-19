@@ -40,10 +40,10 @@ PFF, the square fits 140 ML-DSA-65 transactions. Ed25519 reaches the
 in JSON. It adjusts the small blob size to maintain the same aggregate
 storage byte rate. A passing result applies only to the reported workload.
 
-Use `talis fibre-throughput --with-gas` to compare certificates in the
-`pff_gas_*.jsonl` traces. The existing `num_sigs` counts all positional
-slots. The new `num_signers` counts non-empty slots, including on failed
-transactions. Verification may stop at quorum before checking every signer.
+Run `talis fibre-throughput --with-traces --with-gas` to save gas traces
+to `pff_gas_*.jsonl`. In each trace, `num_sigs` counts all positional slots
+and `num_signers` counts non-empty slots, including on failed transactions.
+Verification may stop at quorum before checking every signer.
 
 ## 1. Fibre setup
 
