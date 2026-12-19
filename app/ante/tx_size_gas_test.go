@@ -12,8 +12,11 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/app/encoding"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	testutil "github.com/celestiaorg/celestia-app/v13/test/util"
+	cmtmldsa65 "github.com/cometbft/cometbft/crypto/mldsa65"
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/tx"
+	"github.com/cosmos/cosmos-sdk/codec/legacy"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	kmultisig "github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	"github.com/cosmos/cosmos-sdk/crypto/types/multisig"
@@ -21,6 +24,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
+	"github.com/cosmos/cosmos-sdk/x/auth/migrations/legacytx"
 	xauthsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	"github.com/stretchr/testify/require"
@@ -191,11 +195,14 @@ func createTestTx(txBuilder client.TxBuilder, clientCtx client.Context, privs []
 // sigTx is a SigVerifiableTx with fixed signatures or a signature read error.
 type sigTx struct {
 	xauthsigning.SigVerifiableTx
-	sigs []signing.SignatureV2
-	err  error
+	sigs    []signing.SignatureV2
+	signers [][]byte
+	err     error
 }
 
 func (tx sigTx) GetSignaturesV2() ([]signing.SignatureV2, error) { return tx.sigs, tx.err }
+
+func (tx sigTx) GetSigners() ([][]byte, error) { return tx.signers, nil }
 
 // unsupportedTx does not implement SigVerifiableTx.
 type unsupportedTx struct{ sdk.Tx }
@@ -237,6 +244,19 @@ func TestConsumeGasForTxSizeEdgeCases(t *testing.T) {
 	priv2, _, _ := testdata.KeyTestPubAddr()
 	pk1, pk2 := priv1.PubKey(), priv2.PubKey()
 	multisigPk := kmultisig.NewLegacyAminoPubKey(2, []cryptotypes.PubKey{pk1, pk2})
+	mldsaPriv, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	mldsaPk := mldsaPriv.PubKey()
+	// An ML-DSA-65 signature is 3,309 bytes, so the placeholder must be too,
+	// or simulation undercounts the tx size gas of an ML-DSA-65 signer.
+	mldsaSigBz := legacy.Cdc.MustMarshal(legacytx.StdSignature{PubKey: mldsaPk, Signature: make([]byte, cmtmldsa65.SignatureSize)}) //nolint:staticcheck
+	mldsaSigGas := paramsGas + appconsts.TxSizeCostPerByte*uint64(len(mldsaSigBz)+6)
+	hybridPk := kmultisig.NewLegacyAminoPubKey(2, []cryptotypes.PubKey{pk1, mldsaPk})
+	// A 2-of-2 secp256k1 and ML-DSA-65 multisig keeps the 64-byte placeholder:
+	// its pubkey, charged TxSigLimit times, already covers the ML-DSA-65
+	// member's signature.
+	hybridSigBz := legacy.Cdc.MustMarshal(legacytx.StdSignature{PubKey: hybridPk, Signature: make([]byte, 64)}) //nolint:staticcheck
+	hybridSigGas := paramsGas + appconsts.TxSizeCostPerByte*uint64(len(hybridSigBz)+6)*sigLimit
 	complete := &signing.SingleSignatureData{Signature: []byte{1}}
 	empty := &signing.SingleSignatureData{}
 
@@ -254,6 +274,8 @@ func TestConsumeGasForTxSizeEdgeCases(t *testing.T) {
 		{"incomplete nested multisig", []signing.SignatureV2{{PubKey: pk1, Data: &signing.MultiSignatureData{Signatures: []signing.SignatureData{complete, &signing.MultiSignatureData{Signatures: []signing.SignatureData{empty}}}}}}, txSizeGas + singleSigGas},
 		{"complete nested multisig", []signing.SignatureV2{{PubKey: pk1, Data: &signing.MultiSignatureData{Signatures: []signing.SignatureData{complete, &signing.MultiSignatureData{Signatures: []signing.SignatureData{complete}}}}}}, txSizeGas},
 		{"multisig pubkey", []signing.SignatureV2{{PubKey: multisigPk, Data: empty}}, txSizeGas + multiSigGas},
+		{"empty ML-DSA-65 signature", []signing.SignatureV2{{PubKey: mldsaPk, Data: empty}}, txSizeGas + mldsaSigGas},
+		{"hybrid multisig pubkey", []signing.SignatureV2{{PubKey: hybridPk, Data: empty}}, txSizeGas + hybridSigGas},
 		{"one of two signers incomplete", []signing.SignatureV2{{PubKey: pk1, Data: complete}, {PubKey: pk2}}, txSizeGas + singleSigGas},
 	}
 
@@ -301,4 +323,32 @@ func TestConsumeGasForTxSizeEdgeCases(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, nextCalled)
 	})
+}
+
+// TestConsumeGasForTxSizeUsesStoredPubKey checks that simulation sizes the
+// signature from the account's stored pubkey when the signer info omits it.
+func TestConsumeGasForTxSizeUsesStoredPubKey(t *testing.T) {
+	testApp, _, _, err := setup()
+	require.NoError(t, err)
+
+	priv, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	pk := priv.PubKey()
+	addr := sdk.AccAddress(pk.Address())
+	ctx := testApp.NewContext(false)
+	acc := testApp.AccountKeeper.NewAccountWithAddress(ctx, addr)
+	require.NoError(t, acc.SetPubKey(pk))
+	testApp.AccountKeeper.SetAccount(ctx, acc)
+
+	empty := &signing.SingleSignatureData{}
+	withKey := sigTx{sigs: []signing.SignatureV2{{PubKey: pk, Data: empty}}, signers: [][]byte{addr}}
+	storedKey := sigTx{sigs: []signing.SignatureV2{{Data: empty}}, signers: [][]byte{addr}}
+
+	const gasLimit = 1_000_000
+	gasWithKey, _, err := runTxSizeGas(t, testApp, gasLimit, withKey, true)
+	require.NoError(t, err)
+	gasStoredKey, _, err := runTxSizeGas(t, testApp, gasLimit, storedKey, true)
+	require.NoError(t, err)
+	// The stored pubkey also costs an account read, so it can only charge more.
+	require.GreaterOrEqual(t, gasStoredKey, gasWithKey)
 }

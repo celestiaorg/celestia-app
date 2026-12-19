@@ -31,4 +31,7 @@ var (
 
 	//go:embed celestia-app_darwin_v11_amd64.tar.gz
 	v11binaryCompressed []byte
+
+	//go:embed celestia-app_darwin_v12_amd64.tar.gz
+	v12binaryCompressed []byte
 )

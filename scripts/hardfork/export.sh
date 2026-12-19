@@ -300,6 +300,11 @@ sync_node() {
         fi
         sleep 2
     done
+    # Poll once more: the last poll can come up to 2 s before the deadline, or
+    # before the RPC answered, and the error must report the real app height.
+    if [ -z "$reached" ] && local_app && [ "$APP_HEIGHT" -ge "$HEIGHT" ]; then
+        reached=rpc
+    fi
     stop_node
     check_no_node
     case "$reached" in
