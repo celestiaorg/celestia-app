@@ -313,7 +313,6 @@ func signPaymentPromiseValidator(promise *PaymentPromise, privVal core.PrivValid
 		return nil, fmt.Errorf("signing payment promise: %w", err)
 	}
 
-	// PQ-TEST: accept ML-DSA-65 only for an ML-DSA-65 signer.
 	if len(signature) != expectedSize {
 		return nil, fmt.Errorf("invalid signature length: expected %d, got %d", expectedSize, len(signature))
 	}
