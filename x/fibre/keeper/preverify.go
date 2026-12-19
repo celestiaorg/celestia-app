@@ -283,7 +283,7 @@ func (k Keeper) appendCertificateItems(
 		}
 		valSets[height] = converted
 	}
-	if checkSignatureSlots(ctx, converted, msg.ValidatorSignatures) != nil {
+	if checkSignatureSlots(converted, msg.ValidatorSignatures) != nil {
 		return false
 	}
 

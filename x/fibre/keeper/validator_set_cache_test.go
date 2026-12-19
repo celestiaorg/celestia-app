@@ -111,7 +111,7 @@ func TestMLDSAValidatorSetCache(t *testing.T) {
 
 	// Concurrent conversions must share a single parsed key but rebuild voting power.
 	var wg sync.WaitGroup
-	sets := make([]*convertedValidatorSet, mlDSAHeightCacheSize+1)
+	sets := make([]*convertedValidatorSet, 32)
 	for i := range sets {
 		wg.Go(func() {
 			v := validator
@@ -125,7 +125,7 @@ func TestMLDSAValidatorSetCache(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	require.Equal(t, mlDSAHeightCacheSize, k.valSetCache.Len())
+	require.Equal(t, len(sets), k.valSetCache.Len())
 	require.Equal(t, 1, k.valSetCache.keys.Len())
 	require.NotNil(t, sets[0])
 	key := sets[0].validators[0].PubKey

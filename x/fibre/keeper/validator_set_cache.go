@@ -55,10 +55,7 @@ func (k Keeper) certificateValidatorSet(ctx sdk.Context, promiseHeight int64) (*
 
 // checkSignatureSlots checks all positions before a quorum short-circuit can
 // skip a trailing entry. Empty slots are abstentions.
-func checkSignatureSlots(ctx sdk.Context, converted *convertedValidatorSet, signatures [][]byte) error {
-	if converted.hasMLDSA && ctx.ConsensusParams().Version.GetApp() < 13 {
-		return errorsmod.Wrap(sdkerrors.ErrInvalidRequest, "ML-DSA certificates require app version 13")
-	}
+func checkSignatureSlots(converted *convertedValidatorSet, signatures [][]byte) error {
 	if len(signatures) > len(converted.validators) {
 		return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "signature count %d exceeds validator count %d", len(signatures), len(converted.validators))
 	}
@@ -78,14 +75,9 @@ func checkSignatureSlots(ctx sdk.Context, converted *convertedValidatorSet, sign
 // x3.25, scaled with the payment promise height window for 0.8s blocks.
 const validatorSetCacheSize = 1664
 
-// A parsed ML-DSA-65 key retains about 39 KiB. Share immutable keys across
-// heights, but also cap the heights retaining them in case every key rotates.
-// At 100 validators, 16 heights and 256 cached keys retain at most ~71 MiB
-// of parsed keys even if the two caches have no keys in common.
-const (
-	mlDSAHeightCacheSize = 16
-	mlDSAKeyCacheSize    = 256
-)
+// Share parsed ML-DSA keys across heights without shortening the height cache.
+// This fits both generations of a 100-validator set during a full rotation.
+const mlDSAKeyCacheSize = 256
 
 type validatorSetCache struct {
 	*lru.Cache[int64, *convertedValidatorSet]
@@ -132,7 +124,6 @@ type convertedValidatorSet struct {
 	// positional over this slice.
 	validators []*core.Validator
 	set        *core.ValidatorSet
-	hasMLDSA   bool
 }
 
 // validatorSetAtHeight converts valset for use in signature verification,
@@ -148,24 +139,20 @@ func (k Keeper) validatorSetAtHeight(height int64, valset []stakingtypes.Validat
 	}
 
 	validators := make([]*core.Validator, len(valset))
-	hasMLDSA := false
 	for i, val := range valset {
 		consPubKey, err := val.ConsPubKey()
 		if err != nil {
 			return nil, errorsmod.Wrapf(err, "failed to get consensus public key for validator %s", val.GetOperator())
 		}
 
-		// PQ-TEST: preserve the historical key type instead of requiring Ed25519.
 		pubKey, err := k.valSetCache.consensusKey(consPubKey)
 		if err != nil {
 			return nil, errorsmod.Wrapf(err, "invalid consensus public key for validator %s", val.GetOperator())
 		}
-		hasMLDSA = hasMLDSA || pubKey.Type() == mldsa65.KeyType
 		validators[i] = core.NewValidator(pubKey, val.Tokens.Int64())
 	}
 
 	converted := &convertedValidatorSet{
-		hasMLDSA:   hasMLDSA,
 		validators: validators,
 		set:        core.NewValidatorSet(validators),
 	}
@@ -174,11 +161,6 @@ func (k Keeper) validatorSetAtHeight(height int64, valset []stakingtypes.Validat
 	converted.set.TotalVotingPower()
 
 	if k.valSetCache != nil {
-		if hasMLDSA {
-			// Resize is synchronized. Once an ML-DSA set is seen the cache
-			// stays small, even when older Ed25519 heights are requested.
-			k.valSetCache.Resize(mlDSAHeightCacheSize)
-		}
 		k.valSetCache.Add(height, converted)
 	}
 	return converted, nil
