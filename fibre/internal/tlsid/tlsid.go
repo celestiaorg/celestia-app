@@ -92,13 +92,9 @@ const MaxPayloadDERSize = 4096
 // MaxIdentityExtensionSize bounds the custom certificate extension DER.
 const MaxIdentityExtensionSize = 8192
 
-// CertValidity is how long generated certificates remain valid. The cert is
-// re-minted on every server start (the TLS keypair is ephemeral and lives only
-// in process memory), and there is deliberately no in-process refresh: a
-// Celestia validator's consensus key cannot rotate (the SDK exposes no
-// consensus-key rotation), so the endorsed identity never changes while the
-// server runs. The window is therefore set well beyond any realistic uptime so
-// a long-running server never presents an expired cert.
+// CertValidity is the lifetime of a generated certificate. Fibre generates
+// an ephemeral TLS key and obtains a consensus-key endorsement only at startup.
+// Restart Fibre after a consensus key rotation or before the certificate expires.
 const CertValidity = 365 * 24 * time.Hour
 
 // clockSkew backdates NotBefore and is tolerated on both edges of the validity

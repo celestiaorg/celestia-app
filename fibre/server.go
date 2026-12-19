@@ -13,6 +13,7 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/fibre/internal/tlsid"
 	"github.com/celestiaorg/celestia-app/v13/fibre/state"
 	"github.com/celestiaorg/celestia-app/v13/pkg/rsema1d"
+	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	core "github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"go.opentelemetry.io/otel/attribute"
@@ -27,10 +28,11 @@ import (
 type Server struct {
 	Config ServerConfig
 
-	state  state.Client
-	store  *Store
-	grpc   *fibregrpc.Server
-	signer core.PrivValidator
+	state         state.Client
+	store         *Store
+	grpc          *fibregrpc.Server
+	signer        core.PrivValidator
+	signatureSize int
 
 	log     *slog.Logger
 	tracer  trace.Tracer
@@ -164,6 +166,10 @@ func (s *Server) Start(ctx context.Context) (err error) {
 	pubKey, err := s.signer.GetPubKey()
 	if err != nil {
 		return fmt.Errorf("getting validator public key: %w", err)
+	}
+	s.signatureSize = types.ValidatorSignatureSize(pubKey)
+	if s.signatureSize == 0 {
+		return fmt.Errorf("unsupported validator key %T", pubKey)
 	}
 	s.Config.ObjectStorage.ChainID = chainID
 	s.Config.ObjectStorage.ValidatorAddress = sdk.ConsAddress(pubKey.Address()).String()
