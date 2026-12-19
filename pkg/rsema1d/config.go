@@ -41,14 +41,14 @@ func (c *Config) Validate() error {
 	if c.K&(c.K-1) != 0 {
 		return fmt.Errorf("k must be a power of 2, got %d", c.K)
 	}
+	// Check K + N <= 65536 (GF(2^16) field size limit) before adding to prevent int overflow
+	const maxTotal = 65536
+	if c.K > maxTotal || c.N > maxTotal-c.K {
+		return fmt.Errorf("k + n must be <= %d", maxTotal)
+	}
 	total := c.K + c.N
 	if total&(total-1) != 0 {
 		return fmt.Errorf("k+n must be a power of 2, got %d", total)
-	}
-
-	// Check K + N <= 65536 (GF(2^16) field size limit)
-	if total > 65536 {
-		return fmt.Errorf("k + n must be <= 65536, got %d", total)
 	}
 
 	// WorkerCount must be at least 1
