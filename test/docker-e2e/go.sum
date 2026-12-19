@@ -167,8 +167,8 @@ github.com/bufbuild/protocompile v0.14.1/go.mod h1:ppVdAIhbr2H8asPk6k4pY7t9zB1OU
 github.com/casbin/casbin/v2 v2.1.2/go.mod h1:YcPU1XXisHhLzuxH9coDNf2FbKpjGlbCg3n9yuLkIJQ=
 github.com/celestiaorg/celestia-core v0.42.13 h1:e7UEWZEDreQ/JfLhdYYeT75N7tTIV2nlvm5w+bf8MdA=
 github.com/celestiaorg/celestia-core v0.42.13/go.mod h1:RCvyW6Cx8aFwDv7WQv+NYQlAvXVLqIOZLcOJJT//Z48=
-github.com/celestiaorg/cosmos-sdk v0.52.17 h1:NDBnFjyiF8TAVlwUDiAVTT2EDuIOyXQC6AVdPXzkoSc=
-github.com/celestiaorg/cosmos-sdk v0.52.17/go.mod h1:9CgMkmNVNhrvJZCNI+5yCiaPGFqEXj/ULjTOReo1qcE=
+github.com/celestiaorg/cosmos-sdk v0.52.18 h1:nU9igGVZQ5CsPhjQyzlb9ee59QoWRNvUEaEI2ci/B+g=
+github.com/celestiaorg/cosmos-sdk v0.52.18/go.mod h1:atWL/0QueNEMM8YrU56IHdj//8qbWxMjecyEBxYhr9Y=
 github.com/celestiaorg/cosmos-sdk/api v0.7.7 h1:Ns40Iu1jUWEzROcRcgjE1VoZPJsyUEdXuaCXEVOId6Q=
 github.com/celestiaorg/cosmos-sdk/api v0.7.7/go.mod h1:PA2ulkeSqxakNcVKrpa3z3A54nVYwUmvMi75IlHRC+s=
 github.com/celestiaorg/cosmos-sdk/log v1.3.0 h1:DfckA2UihWckeKHBQU3UXkF2G/qEmsPxd3LtGYB9HeM=
