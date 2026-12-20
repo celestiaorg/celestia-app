@@ -10,7 +10,8 @@ import (
 )
 
 // childFlags mimics the start flags of an embedded app. Its --address default
-// listens on every interface, like the embedded v3 binary.
+// differs from the multiplexer's, so the test fails unless the multiplexer
+// passes --address explicitly.
 func childFlags() *pflag.FlagSet {
 	flags := pflag.NewFlagSet("child", pflag.ContinueOnError)
 	flags.String("address", "tcp://0.0.0.0:36658", "")
