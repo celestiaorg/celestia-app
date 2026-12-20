@@ -12,6 +12,7 @@ import (
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/cosmos/gogoproto/proto"
 	icatypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
 	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
@@ -47,11 +48,12 @@ func TestValidateDeterministicMsgsDepositDenoms(t *testing.T) {
 		packet := channeltypes.NewPacket(data.GetBytes(), 1, "icacontroller-test", "channel-0", icatypes.HostPortID, "channel-1", clienttypes.ZeroHeight(), 0)
 		return channeltypes.NewMsgRecvPacket(packet, nil, clienttypes.ZeroHeight(), "signer")
 	}
-	ica := func(enc string, msg sdk.Msg) sdk.Msg {
-		bz, err := icatypes.SerializeCosmosTx(cdc, []proto.Message{msg}, enc)
+	ica := func(enc string, msgs ...proto.Message) sdk.Msg {
+		bz, err := icatypes.SerializeCosmosTx(cdc, msgs, enc)
 		require.NoError(t, err)
 		return icaRaw(bz)
 	}
+	delegate := stakingtypes.NewMsgDelegate(addr.String(), val, utia)
 	escaped := []byte(`{"messages":[{"@type":"/cosmos.distribution.v1beta1.\u004dsgFundCommunityPool","amount":[{"denom":"` + junk.Denom + `","amount":"10"}],"depositor":"` + addr.String() + `"}]}`)
 	var escapedTx icatypes.CosmosTx
 	require.NoError(t, cdc.UnmarshalJSON(escaped, &escapedTx), "the host must accept the escaped payload")
@@ -74,6 +76,8 @@ func TestValidateDeterministicMsgsDepositDenoms(t *testing.T) {
 		{"other denom in proto ICA packet", []sdk.Msg{ica(icatypes.EncodingProtobuf, fund(junk))}, true},
 		{"other denom in proto3json ICA packet", []sdk.Msg{ica(icatypes.EncodingProto3JSON, fund(junk))}, true},
 		{"other denom in proto3json ICA packet with an escaped type URL", []sdk.Msg{icaRaw(escaped)}, true},
+		{"other denom after MsgDelegate in proto ICA packet", []sdk.Msg{ica(icatypes.EncodingProtobuf, delegate, fund(junk))}, true},
+		{"other denom after MsgDelegate in proto3json ICA packet", []sdk.Msg{ica(icatypes.EncodingProto3JSON, delegate, fund(junk))}, true},
 		{"utia in proto ICA packet", []sdk.Msg{ica(icatypes.EncodingProtobuf, fund(utia))}, false},
 		{"utia in proto3json ICA packet", []sdk.Msg{ica(icatypes.EncodingProto3JSON, fund(utia))}, false},
 		{"MsgSend with another denom in ICA packet", []sdk.Msg{ica(icatypes.EncodingProtobuf, banktypes.NewMsgSend(addr, addr, sdk.NewCoins(junk)))}, false},

@@ -137,11 +137,10 @@ func checkJSONDeposits(bz []byte) error {
 			return nil
 		}
 		for dec.More() {
+			// Other messages shape amount differently, so decode it only for a deposit.
 			var entry struct {
-				Type   string `json:"@type"`
-				Amount []struct {
-					Denom string `json:"denom"`
-				} `json:"amount"`
+				Type   string          `json:"@type"`
+				Amount json.RawMessage `json:"amount"`
 			}
 			if err := dec.Decode(&entry); err != nil {
 				return nil
@@ -149,7 +148,13 @@ func checkJSONDeposits(bz []byte) error {
 			if entry.Type != fundCommunityPoolTypeURL {
 				continue
 			}
-			for _, coin := range entry.Amount {
+			var coins []struct {
+				Denom string `json:"denom"`
+			}
+			if err := json.Unmarshal(entry.Amount, &coins); err != nil {
+				continue
+			}
+			for _, coin := range coins {
 				if coin.Denom != appconsts.BondDenom {
 					return sdkerrors.ErrInvalidRequest.Wrapf("%s accepts only %s", fundCommunityPoolTypeURL, appconsts.BondDenom)
 				}
