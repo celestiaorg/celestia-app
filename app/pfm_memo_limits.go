@@ -16,9 +16,7 @@ const maxPFMForwardMemoLength = transfertypes.MaximumMemoLength
 // maxPFMForwardMemoDepth bounds forward memo nesting, and so the work to encode forward.next; 16 levels allow 8 hops.
 const maxPFMForwardMemoDepth = 16
 
-// maxPFMForwardTimeout is the longest forward.timeout accepted. The middleware keeps an in-flight packet in state until
-// the forwarded packet is acknowledged or times out, so this bounds how long one packet holds that state. The
-// middleware's default is 10 minutes.
+// maxPFMForwardTimeout is the longest forward.timeout accepted. The middleware's default is 10 minutes.
 const maxPFMForwardTimeout = 24 * time.Hour
 
 // maxPFMForwardRetries is the largest forward.retries accepted. Each retry forwards the packet again with the same
