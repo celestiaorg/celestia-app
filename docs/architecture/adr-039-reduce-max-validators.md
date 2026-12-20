@@ -61,7 +61,22 @@ So small validators do much more Fibre work than their stake shows, but the guar
 - **Upload and storage per blob fall.** In row data, the client uploads, and the network stores, 4.6 times the blob size today. 3 times is the stake-proportional part; the rest comes from the 148-row floor. At 60 this falls to 3.3 times, 28% less. Each validator also gets fixed data with every blob: a 64 KiB `Rlcs` vector, a 452-byte proof and index for each row, and a payment promise. Counting all bytes, the upload for a 128 MiB blob falls from 4.7 to 3.4 times its size at 60, and for a 1 MiB blob from 18.8 to 13.0 times (31% less). The fixed data makes the saving larger for small blobs.
 - **Redundancy falls by the same amount.** Fewer extra copies, and fewer validators to download rows from. The rows needed to rebuild a blob are still held by any 1/3 of the stake.
 - **The load on the largest validators does not change.** The largest validator stores 1,464 rows per blob today, 1,470 at 60 and 1,543 at 50, because the removed stake is small. The largest validators receive the most data, so a smaller set does not raise the load that limits them.
-- **Throughput rises.** Each `MsgPayForFibre` carries one ML-DSA-65 signature (about 3.3 KB) for each validator that signed, until 2/3 of the stake has signed. With many signatures, the 32 MiB block fills before the limit of 500 messages per block. Fewer validators means fewer signatures per message, so more messages fit. The table below estimates this from block size alone. The internal research note "Fibre Throughput After ML-DSA" (2026-12-13) measured 157 messages per block at 96 validators, which matches the estimate, and 213 at 50 validators, where another limit (verification or propagation) took over before block size. So the estimates for 60 and 50 are upper bounds.
+- **More Fibre messages fit in a block.** Each `MsgPayForFibre` (PFF) carries one ML-DSA-65 signature (about 3.3 KB) per signer. With many signatures, the 32 MiB block fills before the limit of 500 messages. The [candidate set sizes](#candidate-set-sizes) table estimates how many messages fit at the median signature count.
+
+#### Measured Fibre throughput
+
+In the December 13, 2026 experiment ("Fibre Throughput After ML-DSA"), four AWS validators produced blocks with a one-second target and a 500-PFF cap. Each ran on a c8a.8xlarge instance with a 16-vCPU process quota. The test simulated larger Fibre signer sets with real ML-DSA-65 signatures and verification. It excluded shard uploads, storage and competing traffic.
+
+The experiment used mainnet voting power at height 16,773,230, earlier than the snapshot below. The top 50 held 94.9% of the total. For each PFF, the client shuffled the signers and collected signatures until it reached two-thirds of the selected set's voting power.
+
+| Simulated signers | Median signatures per PFF | Blocks | Elapsed | Successful PFFs | Mean PFFs/block | PFFs/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| 96 | 64 | 34 | 38.07 s | 5,336 | 157 | 140 |
+| 50 | 33 | 38 | 38.29 s | 8,110 | 213 | 212 |
+
+The rates use all blocks after discarding the first two in each run. Signature medians use five sampled blocks per run.
+
+At 96 signers the measured 157 PFFs per block closely matched the size estimate of 158. At 50 signers the run averaged 213 against an estimate of 306. The experiment did not isolate the cause of the gap. These short runs do not establish sustained capacity or predict throughput at 60, 70 or 80 signers.
 
 ### What a smaller set does not change
 
@@ -94,7 +109,7 @@ From the 2026-12-18 snapshot, at 1 block/s. "Proposals per day" is for a validat
 - **80.** Removes the 16 validators below about 6,000 TIA. The entry cost is still only a few thousand dollars.
 - **70.** Removes 26 validators that hold 0.03% of the stake. The commit is 27% smaller than today, but the entry cost is still about $4,500.
 - **60.** The first size past the drop between rank 60 and rank 69. The entry cost is 27 times the cost at 70, while the removed stake is still under 0.5%. Fibre upload per blob falls by 28 to 31%, and about 60% more Fibre messages fit in a block at the median. But 36 operators leave, more than a third of the set.
-- **50.** The commit is about half of today, and this is the size the Fibre research note tested. But 46 operators leave, 5.1% of the stake must find a new validator, and the validators with 2/3 of the stake fall from 24 to 21.
+- **50.** The commit is about half of today, and the [50-signer run](#measured-fibre-throughput) averaged 213 PFFs per block. But 46 operators leave, 5.1% of the stake must find a new validator, and the validators with 2/3 of the stake fall from 24 to 21.
 
 The entry cost and the number of removed operators do not grow at the same rate. From 100 to 70, the entry cost rises from 1 TIA to about $4,500: this stops 1 TIA attacks but is still cheap. Only the step from 70 to 60 makes the entry cost significant capital. Below 60, each step removes operators that hold real stake.
 
