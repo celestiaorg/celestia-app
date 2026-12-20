@@ -1,6 +1,6 @@
 module github.com/celestiaorg/celestia-app/tools/scan-blockresults
 
-go 1.26.6
+go 1.26.12
 
 require (
 	github.com/cockroachdb/pebble v1.1.5
