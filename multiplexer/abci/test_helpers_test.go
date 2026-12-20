@@ -17,6 +17,7 @@ import (
 	clienthelpers "cosmossdk.io/client/v2/helpers"
 	"cosmossdk.io/log"
 	"github.com/celestiaorg/celestia-app/v11/multiplexer/appd"
+	"github.com/cosmos/cosmos-sdk/server"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
 )
@@ -44,7 +45,11 @@ func mockAppdScript(logPath string) string {
 // stopped when the test ends.
 func newTestMultiplexer(t *testing.T, versions Versions, appVersion uint64) *Multiplexer {
 	t.Helper()
+	svrCtx := server.NewDefaultContext()
+	svrCtx.Viper.Set("proxy_app", "tcp://127.0.0.1:36658")
+	svrCtx.Viper.Set("address", "tcp://127.0.0.1:36658")
 	m := &Multiplexer{
+		svrCtx:     svrCtx,
 		logger:     log.NewNopLogger(),
 		versions:   versions,
 		appVersion: appVersion,

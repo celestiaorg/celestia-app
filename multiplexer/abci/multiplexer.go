@@ -252,7 +252,10 @@ func (m *Multiplexer) startApp() error {
 	}
 
 	if currentVersion.Appd.IsStopped() {
-		programArgs := currentVersion.GetStartArgs(m.startFlags)
+		programArgs, err := m.embeddedAppStartArgs(currentVersion)
+		if err != nil {
+			return err
+		}
 
 		// start an embedded app.
 		m.logger.Debug("starting embedded app", "app_version", currentVersion.AppVersion, "args", programArgs)
@@ -360,13 +363,14 @@ func (m *Multiplexer) watchEmbeddedApp(appVersion uint64, exited <-chan error) {
 	})
 }
 
-// initRemoteGrpcConn initializes a gRPC connection to the remote application client and configures transport credentials.
-func (m *Multiplexer) initRemoteGrpcConn() error {
-	// Prepare the remote app client.
-	//
-	// Here we assert that the merged viper configuration contains the same address for both the ABCI
-	// client and server addresses. This ensures the app state machine is running on the port which
-	// the consensus engine expects.
+// embeddedAppAddress returns the ABCI address that an embedded app listens on
+// and that the multiplexer dials. The child ABCI server has no authentication,
+// so a TCP address is always moved to a loopback host. forced is true when the
+// configured host was not loopback.
+func (m *Multiplexer) embeddedAppAddress() (address string, configured string, forced bool, err error) {
+	// The merged viper configuration must contain the same address for both
+	// the ABCI client and server, so that the app state machine runs on the
+	// port which the consensus engine expects.
 	const (
 		flagABCIClientAddr = "proxy_app"
 		flagABCIServerAddr = "address"
@@ -375,8 +379,64 @@ func (m *Multiplexer) initRemoteGrpcConn() error {
 	abciClientAddr := m.svrCtx.Viper.GetString(flagABCIClientAddr)
 	abciServerAddr := m.svrCtx.Viper.GetString(flagABCIServerAddr)
 	if abciServerAddr != abciClientAddr {
-		return fmt.Errorf("ABCI client and server addresses must match:\n client=%s\n server=%s\n"+
+		return "", "", false, fmt.Errorf("ABCI client and server addresses must match:\n client=%s\n server=%s\n"+
 			"To resolve, please configure the ABCI client (via --proxy_app flag) to match the ABCI server (via --address flag)", abciClientAddr, abciServerAddr)
+	}
+	address, forced, err = loopbackABCIAddress(abciServerAddr)
+	return address, abciServerAddr, forced, err
+}
+
+// loopbackABCIAddress returns address with its TCP host replaced by
+// 127.0.0.1 if the host is not loopback. A unix socket address is returned
+// unchanged. The result always has a scheme.
+func loopbackABCIAddress(address string) (string, bool, error) {
+	if strings.HasPrefix(address, "unix://") {
+		return address, false, nil
+	}
+	hostPort := address
+	if scheme, rest, ok := strings.Cut(address, "://"); ok {
+		if scheme != "tcp" {
+			return "", false, fmt.Errorf("unsupported ABCI address %q: use tcp:// or unix://", address)
+		}
+		hostPort = rest
+	}
+	host, port, err := net.SplitHostPort(hostPort)
+	if err != nil {
+		return "", false, fmt.Errorf("invalid ABCI address %q: %w", address, err)
+	}
+	if port == "" {
+		return "", false, fmt.Errorf("invalid ABCI address %q: missing port", address)
+	}
+	if host == "localhost" {
+		return "tcp://" + hostPort, false, nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return "tcp://" + hostPort, false, nil
+	}
+	return "tcp://" + net.JoinHostPort("127.0.0.1", port), true, nil
+}
+
+// embeddedAppStartArgs returns the arguments to start an embedded app. The
+// --address argument comes last so that it overrides both the child's default
+// and any forwarded operator value, and matches the address that
+// initRemoteGrpcConn dials.
+func (m *Multiplexer) embeddedAppStartArgs(version Version) ([]string, error) {
+	address, configured, forced, err := m.embeddedAppAddress()
+	if err != nil {
+		return nil, err
+	}
+	if forced {
+		m.logger.Warn("embedded app ABCI address is not loopback; listening on loopback instead",
+			"configured", configured, "address", address)
+	}
+	return append(version.GetStartArgs(m.startFlags), "--address="+address), nil
+}
+
+// initRemoteGrpcConn initializes a gRPC connection to the remote application client and configures transport credentials.
+func (m *Multiplexer) initRemoteGrpcConn() error {
+	abciServerAddr, _, _, err := m.embeddedAppAddress()
+	if err != nil {
+		return err
 	}
 
 	// remove tcp:// prefix if present
@@ -652,7 +712,10 @@ func (m *Multiplexer) startEmbeddedApp(version Version) error {
 		}
 
 		// start the new app
-		programArgs := version.GetStartArgs(m.startFlags)
+		programArgs, err := m.embeddedAppStartArgs(version)
+		if err != nil {
+			return err
+		}
 
 		m.logger.Info("Starting app for version", "app_version", version.AppVersion, "args", programArgs)
 		if err := version.Appd.Start(programArgs...); err != nil {
