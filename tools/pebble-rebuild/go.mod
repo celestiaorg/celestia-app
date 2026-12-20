@@ -1,6 +1,6 @@
 module github.com/celestiaorg/celestia-app/scripts/pebble-rebuild
 
-go 1.26.0
+go 1.26.12
 
 require github.com/cockroachdb/pebble v1.1.5
 
