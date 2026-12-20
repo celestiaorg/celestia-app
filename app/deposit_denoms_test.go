@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"cosmossdk.io/math"
+	"github.com/celestiaorg/celestia-app/v11/app/encoding"
 	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
@@ -11,6 +12,10 @@ import (
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+	"github.com/cosmos/gogoproto/proto"
+	icatypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,6 +40,21 @@ func TestValidateDeterministicMsgsDepositDenoms(t *testing.T) {
 		require.NoError(t, err)
 		return m
 	}
+	cdc := encoding.MakeConfig(ModuleEncodingRegisters...).Codec
+	// ica wraps msg in a MsgRecvPacket that the ICA host executes, encoded with enc.
+	icaRaw := func(bz []byte) sdk.Msg {
+		data := icatypes.InterchainAccountPacketData{Type: icatypes.EXECUTE_TX, Data: bz}
+		packet := channeltypes.NewPacket(data.GetBytes(), 1, "icacontroller-test", "channel-0", icatypes.HostPortID, "channel-1", clienttypes.ZeroHeight(), 0)
+		return channeltypes.NewMsgRecvPacket(packet, nil, clienttypes.ZeroHeight(), "signer")
+	}
+	ica := func(enc string, msg sdk.Msg) sdk.Msg {
+		bz, err := icatypes.SerializeCosmosTx(cdc, []proto.Message{msg}, enc)
+		require.NoError(t, err)
+		return icaRaw(bz)
+	}
+	escaped := []byte(`{"messages":[{"@type":"/cosmos.distribution.v1beta1.\u004dsgFundCommunityPool","amount":[{"denom":"` + junk.Denom + `","amount":"10"}],"depositor":"` + addr.String() + `"}]}`)
+	var escapedTx icatypes.CosmosTx
+	require.NoError(t, cdc.UnmarshalJSON(escaped, &escapedTx), "the host must accept the escaped payload")
 
 	testCases := []struct {
 		name    string
@@ -51,6 +71,12 @@ func TestValidateDeterministicMsgsDepositDenoms(t *testing.T) {
 		{"other denom in MsgExec", []sdk.Msg{exec(deposit(junk))}, true},
 		{"utia in MsgExec", []sdk.Msg{exec(deposit(utia))}, false},
 		{"other denom in MsgSubmitProposal", []sdk.Msg{proposal(fund(junk))}, true},
+		{"other denom in proto ICA packet", []sdk.Msg{ica(icatypes.EncodingProtobuf, fund(junk))}, true},
+		{"other denom in proto3json ICA packet", []sdk.Msg{ica(icatypes.EncodingProto3JSON, fund(junk))}, true},
+		{"other denom in proto3json ICA packet with an escaped type URL", []sdk.Msg{icaRaw(escaped)}, true},
+		{"utia in proto ICA packet", []sdk.Msg{ica(icatypes.EncodingProtobuf, fund(utia))}, false},
+		{"utia in proto3json ICA packet", []sdk.Msg{ica(icatypes.EncodingProto3JSON, fund(utia))}, false},
+		{"MsgSend with another denom in ICA packet", []sdk.Msg{ica(icatypes.EncodingProtobuf, banktypes.NewMsgSend(addr, addr, sdk.NewCoins(junk)))}, false},
 		{"MsgSend with another denom", []sdk.Msg{banktypes.NewMsgSend(addr, addr, sdk.NewCoins(junk))}, false},
 	}
 	for _, tc := range testCases {
