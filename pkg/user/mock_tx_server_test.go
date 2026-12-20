@@ -110,7 +110,7 @@ func (m *mockTxServer) defaultBroadcastHandler(ctx context.Context, req *sdktx.B
 }
 
 // createMockServer creates a single mock gRPC server with the given configuration
-func createMockServer(t *testing.T, txStatusResponses map[string][]*tx.TxStatusResponse, broadcastHandler BroadcastHandler) *grpc.ClientConn {
+func createMockServer(t *testing.T, txStatusResponses map[string][]*tx.TxStatusResponse, broadcastHandler BroadcastHandler, register ...func(*grpc.Server)) *grpc.ClientConn {
 	mockServer := &mockTxServer{
 		txStatusResponses:   txStatusResponses,
 		txStatusCallCounts:  make(map[string]int),
@@ -131,6 +131,9 @@ func createMockServer(t *testing.T, txStatusResponses map[string][]*tx.TxStatusR
 	sdktx.RegisterServiceServer(s, mockServer)              // For BroadcastTx
 	tx.RegisterTxServer(s, mockServer)                      // For TxStatus
 	gasestimation.RegisterGasEstimatorServer(s, mockServer) // For gas estimation
+	for _, fn := range register {
+		fn(s)
+	}
 
 	go func() {
 		if err := s.Serve(lis); err != nil {

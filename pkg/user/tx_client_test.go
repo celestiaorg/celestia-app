@@ -6,6 +6,7 @@ import (
 	"math"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -413,10 +414,10 @@ func TestEvictions(t *testing.T) {
 
 		// Confirm should see they were evicted and automatically resubmit
 		res, err := txClient.ConfirmTx(ctx.GoContext(), resp.TxHash)
-		// the txs can get rejected if one is evicted with execution code 32 (sequence mismatch). Therefore,
-		// we need to skip those.
+		// A tx behind an evicted one can leave the mempool with code 32 (sequence
+		// mismatch). The client sends it again; skip the ones the node still refuses.
 		if err != nil {
-			if strings.Contains(err.Error(), "rejected") {
+			if errors.Is(err, user.ErrTxNotFinal) || strings.Contains(err.Error(), "rejected") {
 				continue
 			}
 			// purposefully fail as this is an unexpected error
@@ -709,12 +710,14 @@ type mockEstimatorServer struct {
 	addr string
 	// estimateErr, if set, causes EstimateGasPriceAndUsage to return this error.
 	estimateErr error
+	calls       atomic.Int32
 }
 
 func (m *mockEstimatorServer) EstimateGasPriceAndUsage(
 	_ context.Context,
 	_ *gasestimation.EstimateGasPriceAndUsageRequest,
 ) (*gasestimation.EstimateGasPriceAndUsageResponse, error) {
+	m.calls.Add(1)
 	if m.estimateErr != nil {
 		return nil, m.estimateErr
 	}
