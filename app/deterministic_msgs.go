@@ -12,6 +12,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/x/authz"
+	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	pfmtypes "github.com/cosmos/ibc-apps/middleware/packet-forward-middleware/v8/packetforward/types"
 	transfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
@@ -64,6 +65,10 @@ func checkDeterministicMsg(msg sdk.Msg) error {
 		if p := m.Params.MaxDepositPeriod; p != nil && *p <= 0 {
 			return sdkerrors.ErrInvalidRequest.Wrap("gov max_deposit_period must be positive")
 		}
+	case *distrtypes.MsgFundCommunityPool:
+		return checkDepositDenoms(msg, m.Amount)
+	case *distrtypes.MsgDepositValidatorRewardsPool:
+		return checkDepositDenoms(msg, m.Amount)
 	}
 	return nil
 }
