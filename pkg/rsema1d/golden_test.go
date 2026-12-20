@@ -2,6 +2,7 @@ package rsema1d_test
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"testing"
@@ -35,13 +36,21 @@ func specVectorRows(k, rowSize int) [][]byte {
 }
 
 // goldenRows returns k rows of rowSize bytes. The content depends only on the
-// arguments.
+// arguments. Each 32-byte block is SHA-256(k, rowSize, row, block), so no two
+// blocks, Leopard chunks or column ranges repeat. A test with repeating input
+// would not see a bug that reads or writes the wrong part of a row.
 func goldenRows(k, rowSize int) [][]byte {
 	rows := make([][]byte, k)
+	var counter [32]byte
 	for i := range rows {
 		rows[i] = make([]byte, rowSize)
-		for j := range rows[i] {
-			rows[i][j] = byte(i*31 + j*7 + k)
+		for block := 0; block*sha256.Size < rowSize; block++ {
+			binary.BigEndian.PutUint64(counter[0:], uint64(k))
+			binary.BigEndian.PutUint64(counter[8:], uint64(rowSize))
+			binary.BigEndian.PutUint64(counter[16:], uint64(i))
+			binary.BigEndian.PutUint64(counter[24:], uint64(block))
+			sum := sha256.Sum256(counter[:])
+			copy(rows[i][block*sha256.Size:], sum[:])
 		}
 	}
 	return rows
@@ -125,11 +134,11 @@ func TestCoderGoldenOutputs(t *testing.T) {
 		wantParity    string
 		wantCommit    string
 	}{
-		{4, 4, 64, "cc20da1f3d01301545889b517912901d224d0920db898d1a389c5b77e1e23e90", "d99287338cc0b4da58b78ad814f259c23ca645663c7de971cc755d4870ed28c8"},
-		{8, 24, 512, "a5700ae516b7262e4b0fcc18ac900bff1298d85e5744ca3344334b04f0417e9e", "8388f2447921965df77d555a244656a1968ff3a9451089b2beac8c6058d4bd99"},
-		{16, 16, 4096, "8e274be78ca9625a082b42ec58578dd3af9bddc444f4c0840b6323efc5595771", "b99ca2b9f5c431793a519eb77ec02bd393c20033b234be1f9816d7af0f4079cd"},
-		{64, 192, 8192, "9922e96846271109cba2c91d2a47a4de3558edc521cada00d562d0d451b0d247", "e944b392283787e0cdbef30041715148f6b714741b377cb102652f4d757adb02"},
-		{256, 256, 1024, "ba642edc545fc62ab16d9a7ce1f7fef135a8072f7dd30d0a8e7ac7ebc2852e04", "def2577202433fc80266d697d79197bea7302fdb1cec7e799c5eebf1ac2c3355"},
+		{4, 4, 64, "426fb128372b50a8b0ca4aa31883bfaa552deeaf0dbba2433ee7db4c6779339b", "d0bd06e498992f4fe99a3c9ab23669d29dbdb4cbd1a6c584ed1b4a2a0a33eddf"},
+		{8, 24, 512, "cbcfa07d555d57e272a2bb3683a6f52cd5f30d504ceb20057279baab02b56c4c", "55d277a4ed6cff74af06003e9d95f40befb56aa5c966776798e7e3fae402d9b4"},
+		{16, 16, 4096, "969da1c9fc85ac8c7434711efbd6a3dda1ca1d34212d319f1222032ac078b260", "76e843ee12210a1e611cebef393a29203d03f78db54c82afcbb2cee1bc902efd"},
+		{64, 192, 8192, "78ac97bf07779ddbafe21f6030a37562659fa801dd5b01c5105f9b9977e8a3df", "2ffca3e4a1c03484020d55f2e40d0919fbda4298dd5a76701e3fd65e4950b22b"},
+		{256, 256, 1024, "7bf587ccc59257ee6101373326b42efe005960ffcd1844674c47e93080833a19", "c768d36369528980fd7c1510bb22d56dcc79e036571d5a5c9bde04e04bdf8931"},
 	}
 	for _, tc := range testCases {
 		for _, workers := range []int{1, 4} {
@@ -151,10 +160,10 @@ func TestCoderGoldenOutputs(t *testing.T) {
 // NewVerifier build their encoders. A failure shows which bytes changed.
 func TestLeopardGF16GoldenParityBytes(t *testing.T) {
 	want := []string{
-		"2aab67fdd9e3c8c576fab07ddee694892aabca6d7b371c55e6773d6e4e764d505858c24f7216120f026d65567a71bdb0adadc9df17c4c09f92828a4deae1f5f8",
-		"d063383564657843c2323eb55c2ea48f1eada2a538ffe2d352f1fdefccbeb398535eef49ce373a2e2eebe4d0f7f79591818c6ed926c2cfbebea3ac9f67677a7e",
-		"e3fe39a499bb0899b22f5db43f33d4556e73a1343962d109222f5dc5afa300818d80649b0d5459494d35351226297676626f500bad1c11d9ddc0c0aab6b9a4a4",
-		"1d367a6c18bd3c9f82e7df7cb1fb60d3def5f5fc66aa2b0f12291184216bfa490206d51dcd75756865333814272f5a574a4e0b8d009a9af8f5e1ea38b7bfafa2",
+		"0f9e89afa0530c4682ef3a0c3dd75f2db8f034de5acfb25ed85e41a018cec7311cf645d5a21fd06b5cded28571bb5d45c9846c77c5c806f8b07f24aa0d5f98ec",
+		"2a0a6a6afd27a32d5e2380621a21d7f4d66fd0da2ce9beb80a4975302cb6470ffc34747a2b026a30825a699acaedc6160b13b5b157eecc4273c60dc583caf4ed",
+		"4c6e2d670e5b2ccb0cf68c333996418aca993d86c94a5d0d85d71406f8e6481cd8e08b2ed04a000d01c1f760c8d90c8768a52575393d7829d6709b012e507412",
+		"af98f3ccd412445bcabdb4b7d1ec8aae51861a7215b6bd551b579d071b3c59a57f9f288f023c1b73cb8266c8832582064db8cb297ff2c496a0004825601c5bcb",
 	}
 	for _, cpu := range cpuOptions {
 		t.Run(cpu.name, func(t *testing.T) {
