@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"cosmossdk.io/errors"
-	apperr "github.com/celestiaorg/celestia-app/v11/app/errors"
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
+	apperr "github.com/celestiaorg/celestia-app/v12/app/errors"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	txtypes "github.com/cosmos/cosmos-sdk/types/tx"
 	"google.golang.org/protobuf/encoding/protowire"
