@@ -257,7 +257,10 @@ type TxClient struct {
 	defaultAddress sdktypes.AccAddress
 	// txTracker maps the tx hash to the Sequence and signer of the transaction
 	// that was submitted to the chain
-	txTracker           map[string]txInfo
+	txTracker map[string]txInfo
+	// minSequence maps a signer to the lowest sequence it may sign at again: one above its highest pruned tx,
+	// which can still execute.
+	minSequence         map[string]uint64
 	gasEstimationClient gasestimation.GasEstimatorClient
 	// txQueue manages parallel transaction submission when enabled
 	txQueue *txQueue
@@ -300,6 +303,7 @@ func NewTxClient(
 		defaultAccount:      records[0].Name,
 		defaultAddress:      addr,
 		txTracker:           make(map[string]txInfo),
+		minSequence:         make(map[string]uint64),
 		cdc:                 cdc,
 		gasEstimationClient: gasestimation.NewGasEstimatorClient(conn),
 		parallelQueueSize:   defaultParallelQueueSize,
@@ -604,7 +608,7 @@ func (client *TxClient) handleSequenceMismatch(ctx context.Context, sequenceErr 
 // expected can still execute. ok is false when neither is possible. The caller must hold the mutex.
 func (client *TxClient) reconcileSequence(ctx context.Context, signer string, expected uint64) (moved, ok bool, err error) {
 	alive, blocked, _, err := client.resubmitTracked(ctx, signer, expected, math.MaxUint64)
-	if err != nil || (len(blocked) > 0 && blocked[len(blocked)-1] > expected) {
+	if err != nil || (len(blocked) > 0 && blocked[len(blocked)-1] > expected) || expected < client.minSequence[signer] {
 		return false, false, err
 	}
 	if alive > 0 {
@@ -872,10 +876,14 @@ func (client *TxClient) submitToMultipleConnections(ctx context.Context, txBytes
 	return nil, errors.Join(errs...)
 }
 
-// pruneTxTracker removes transactions from the local tx tracker that are older than 10 minutes
+// pruneTxTracker removes transactions from the local tx tracker that are older than 10 minutes. It keeps the
+// client from signing again at the sequence of a removed transaction that can still execute.
 func (client *TxClient) pruneTxTracker() {
 	for hash, txInfo := range client.txTracker {
 		if time.Since(txInfo.timestamp) >= txTrackerPruningInterval {
+			if !txInfo.dead {
+				client.minSequence[txInfo.signer] = max(client.minSequence[txInfo.signer], txInfo.sequence+1)
+			}
 			delete(client.txTracker, hash)
 		}
 	}
@@ -1034,7 +1042,7 @@ func (client *TxClient) settleRejected(ctx context.Context, txHash string, resp 
 			return false, nil
 		}
 	}
-	rollback := true
+	rollback := sequence >= client.minSequence[info.signer]
 	for _, other := range client.txTracker {
 		if other.signer == info.signer && !other.dead && other.sequence > info.sequence {
 			rollback = false
