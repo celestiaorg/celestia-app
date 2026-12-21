@@ -81,6 +81,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
 	"github.com/cosmos/cosmos-sdk/types/msgservice"
+	txtypes "github.com/cosmos/cosmos-sdk/types/tx"
 	"github.com/cosmos/cosmos-sdk/version"
 	"github.com/cosmos/cosmos-sdk/x/auth"
 	authkeeper "github.com/cosmos/cosmos-sdk/x/auth/keeper"
@@ -846,7 +847,7 @@ func (app *App) RegisterAPIRoutes(apiSvr *api.Server, _ config.APIConfig) {
 // RegisterTxService implements the Application.RegisterTxService method.
 func (app *App) RegisterTxService(clientCtx client.Context) {
 	simulate := simulateWithMaxTxSize(app.Simulate)
-	authtx.RegisterTxService(app.GRPCQueryRouter(), clientCtx, simulate, app.encodingConfig.InterfaceRegistry)
+	txtypes.RegisterServiceServer(app.GRPCQueryRouter(), txServiceWithAminoLimits{authtx.NewTxServer(clientCtx, simulate, app.encodingConfig.InterfaceRegistry)})
 	celestiatx.RegisterTxService(app.GRPCQueryRouter(), clientCtx, app.encodingConfig.InterfaceRegistry)
 	gasestimation.RegisterGasEstimationService(app.GRPCQueryRouter(), clientCtx, app.encodingConfig.TxConfig.TxDecoder(), app.getGovMaxSquareBytes, simulate, app.getMinGasPrice)
 }
