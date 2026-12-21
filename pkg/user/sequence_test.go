@@ -232,6 +232,56 @@ func TestConfirmTxSequenceUsed(t *testing.T) {
 	require.Equal(t, uint64(4), txClient.Account(txClient.DefaultAccountName()).Sequence())
 }
 
+// A tx pruned from the tracker can still execute, so the client never signs at its sequence or below it.
+func TestPrunedTxKeepsSequence(t *testing.T) {
+	ctx := context.Background()
+	t.Run("broadcasting after a sequence mismatch", func(t *testing.T) {
+		node, txClient, msgs := setupScriptedNode(t, nil, func(n int, seq uint64) *sdk.TxResponse {
+			if n < 2 {
+				return accepted(seq)
+			}
+			// The node lost the tx at sequence 0, so the one at 1 waits above a gap.
+			return mismatch(0, seq)
+		})
+		for range 2 {
+			_, err := txClient.BroadcastTx(ctx, msgs, fixedFee...)
+			require.NoError(t, err)
+		}
+		txClient.AgeTxTrackerForTest(time.Hour)
+
+		_, err := txClient.BroadcastTx(ctx, msgs, fixedFee...)
+		require.ErrorIs(t, err, user.ErrSequenceMismatch)
+		require.Equal(t, 1, node.distinctAt(0))
+		require.Equal(t, 1, node.distinctAt(1))
+		require.Equal(t, uint64(2), txClient.Account(txClient.DefaultAccountName()).Sequence())
+	})
+
+	t.Run("confirming a rejected tx below it", func(t *testing.T) {
+		statuses := map[string][]*tx.TxStatusResponse{"TX0": {{Status: core.TxStatusRejected, ExecutionCode: sdkerrors.ErrTxTimeoutHeight.ABCICode(), Error: "tx timeout height"}}}
+		_, txClient, msgs := setupScriptedNode(t, statuses, func(n int, seq uint64) *sdk.TxResponse {
+			switch {
+			case n < 2:
+				return accepted(seq)
+			case seq == 0:
+				return timedOut()
+			}
+			return &sdk.TxResponse{Code: sdkerrors.ErrInsufficientFee.ABCICode(), Codespace: sdkerrors.RootCodespace, RawLog: "insufficient fee"}
+		})
+		respA, err := txClient.BroadcastTx(ctx, msgs, fixedFee...)
+		require.NoError(t, err)
+		respB, err := txClient.BroadcastTx(ctx, msgs, fixedFee...)
+		require.NoError(t, err)
+		txClient.AgeTxTrackerForTest(time.Hour, respB.TxHash)
+		// This broadcast fails, but prunes the tx at sequence 1.
+		_, err = txClient.BroadcastTx(ctx, msgs, fixedFee...)
+		require.Error(t, err)
+
+		_, err = txClient.ConfirmTx(ctx, respA.TxHash)
+		require.ErrorContains(t, err, "rejected by the node")
+		require.Equal(t, uint64(2), txClient.Account(txClient.DefaultAccountName()).Sequence())
+	})
+}
+
 func TestBroadcastSequenceMismatchRetriesAreBounded(t *testing.T) {
 	t.Run("node always reports a mismatch", func(t *testing.T) {
 		node, txClient, msgs := setupScriptedNode(t, nil, func(_ int, seq uint64) *sdk.TxResponse {
