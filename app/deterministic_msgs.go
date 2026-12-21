@@ -12,8 +12,10 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/x/authz"
+	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	pfmtypes "github.com/cosmos/ibc-apps/middleware/packet-forward-middleware/v8/packetforward/types"
+	icatypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
 	transfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
 	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
 )
@@ -52,6 +54,9 @@ func checkDeterministicMsg(msg sdk.Msg) error {
 	switch m := msg.(type) {
 	case *channeltypes.MsgRecvPacket:
 		p := m.Packet
+		if p.DestinationPort == icatypes.HostPortID {
+			return checkICAPacketDeposits(p.Data)
+		}
 		// Only the transfer port routes to the packet forward middleware.
 		if p.DestinationPort != transfertypes.PortID {
 			return nil
@@ -64,6 +69,10 @@ func checkDeterministicMsg(msg sdk.Msg) error {
 		if p := m.Params.MaxDepositPeriod; p != nil && *p <= 0 {
 			return sdkerrors.ErrInvalidRequest.Wrap("gov max_deposit_period must be positive")
 		}
+	case *distrtypes.MsgFundCommunityPool:
+		return checkDepositDenoms(msg, m.Amount)
+	case *distrtypes.MsgDepositValidatorRewardsPool:
+		return checkDepositDenoms(msg, m.Amount)
 	}
 	return nil
 }
