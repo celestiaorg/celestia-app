@@ -12,6 +12,7 @@ import (
 
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v13/test/util/genesis"
+	"github.com/cometbft/cometbft/crypto/ed25519"
 	"github.com/spf13/cobra"
 )
 
@@ -26,6 +27,7 @@ func generateCmd() *cobra.Command {
 		rootDir                       string
 		chainID                       string // will overwrite that in the config
 		squareSize                    int
+		consensusKeyType              string
 		buildDirPath                  string
 		appBinaryPath                 string
 		nodeBinaryPath                string
@@ -56,6 +58,21 @@ func generateCmd() *cobra.Command {
 				cfg = cfg.WithChainID(chainID)
 			}
 
+			stakingWeights, err := parseStakingWeights(stakingWeightsCSV, len(cfg.Validators))
+			if err != nil {
+				return err
+			}
+
+			var fibreMods []genesis.Modifier
+			if fibreBudgetGiB > 0 || fibreShardRetention > 0 {
+				fibreMods = append(fibreMods, fibreParamsModifier(uint64(fibreBudgetGiB)<<30, fibreShardRetention))
+			}
+
+			n, err := NewNetwork(cfg.ChainID, squareSize, consensusKeyType, fibreMods...)
+			if err != nil {
+				return err
+			}
+
 			payloadDir := filepath.Join(rootDir, "payload")
 
 			if err := os.RemoveAll(payloadDir); err != nil {
@@ -68,19 +85,9 @@ func generateCmd() *cobra.Command {
 				return fmt.Errorf("failed to remove old reader-payload directory: %w", err)
 			}
 
-			stakingWeights, err := parseStakingWeights(stakingWeightsCSV, len(cfg.Validators))
+			err = n.createPayload(cfg.Validators, cfg.Encoders, payloadDir, useMainnetStakingDistribution, stakingWeights, fibreAccounts, encoderFibreAccounts)
 			if err != nil {
-				return err
-			}
-
-			var fibreMods []genesis.Modifier
-			if fibreBudgetGiB > 0 || fibreShardRetention > 0 {
-				fibreMods = append(fibreMods, fibreParamsModifier(uint64(fibreBudgetGiB)<<30, fibreShardRetention))
-			}
-
-			err = createPayload(cfg.Validators, cfg.Encoders, cfg.ChainID, payloadDir, squareSize, useMainnetStakingDistribution, stakingWeights, fibreAccounts, encoderFibreAccounts, fibreMods...)
-			if err != nil {
-				log.Fatalf("Failed to create payload: %v", err)
+				return fmt.Errorf("failed to create payload: %w", err)
 			}
 
 			srcAppConfig := filepath.Join(rootDir, "app.toml")
@@ -182,6 +189,7 @@ func generateCmd() *cobra.Command {
 
 	cmd.Flags().StringVarP(&chainID, chainIDFlag, "c", "", "Override the chainID in the config")
 	cmd.Flags().StringVarP(&rootDir, rootDirFlag, "d", ".", "root directory in which to initialize (default is the current directory)")
+	cmd.Flags().StringVar(&consensusKeyType, "consensus-key-type", ed25519.KeyType, "Validator consensus keys (ed25519 or ml_dsa_65)")
 	cmd.Flags().IntVarP(&squareSize, "ods-size", "s", appconsts.SquareSizeUpperBound, "The size of the ODS for the network (make sure to also build a celestia-app binary with a greater SquareSizeUpperBound)")
 	cmd.Flags().StringVarP(&buildDirPath, "build-dir", "b", "", "directory containing binaries to include in the payload")
 	cmd.Flags().StringVarP(&appBinaryPath, "app-binary", "a", filepath.Join(gopath, "celestia-appd"), "app binary to include in the payload (assumes the binary is installed")
@@ -204,12 +212,7 @@ func generateCmd() *cobra.Command {
 
 // createPayload takes ips created by pulumi and the path to the payload directory
 // to create the payload required for the experiment.
-func createPayload(ips, encoders []Instance, chainID, ppath string, squareSize int, useMainnetDistribution bool, stakingWeights []int64, fibreAccounts, encoderFibreAccounts int, mods ...genesis.Modifier) error {
-	n, err := NewNetwork(chainID, squareSize, mods...)
-	if err != nil {
-		return err
-	}
-
+func (n *Network) createPayload(ips, encoders []Instance, ppath string, useMainnetDistribution bool, stakingWeights []int64, fibreAccounts, encoderFibreAccounts int) error {
 	stake := int64(genesis.DefaultInitialBalance) / 2
 	for index, info := range ips {
 		switch {
@@ -220,7 +223,7 @@ func createPayload(ips, encoders []Instance, chainID, ppath string, squareSize i
 		case useMainnetDistribution:
 			stake = getMainnetStake(index)
 		}
-		err = n.AddValidator(
+		err := n.AddValidator(
 			info.Name,
 			info.PublicIP,
 			ppath,
@@ -248,21 +251,10 @@ func createPayload(ips, encoders []Instance, chainID, ppath string, squareSize i
 		}
 	}
 
-	for _, val := range n.genesis.Validators() {
-		fmt.Println(val.Name, val.ConsensusKey.PubKey())
-	}
-
-	err = n.InitNodes(ppath)
-	if err != nil {
+	if err := n.InitNodes(ppath); err != nil {
 		return err
 	}
-
-	err = n.SaveAddressBook(ppath, n.Peers())
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return n.SaveAddressBook(ppath, n.Peers())
 }
 
 // parseStakingWeights parses a comma-separated list of positive per-validator
