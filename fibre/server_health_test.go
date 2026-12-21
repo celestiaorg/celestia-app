@@ -14,6 +14,7 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/fibre/validator"
 	"github.com/cometbft/cometbft/crypto"
 	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	core "github.com/cometbft/cometbft/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -286,4 +287,24 @@ func TestStoreProbe(t *testing.T) {
 		require.NoError(t, reopened.Close())
 		return true
 	}, 5*time.Second, 20*time.Millisecond)
+}
+
+func TestMLDSASignerHealth(t *testing.T) {
+	deps := newFakeDeps()
+	key, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	deps.priv = key
+	deps.set = validator.Set{ValidatorSet: core.NewValidatorSet([]*core.Validator{core.NewValidator(key.PubKey(), 10)}), Height: 42}
+	store := NewMemoryStore(StoreConfig{})
+	defer store.Close()
+	m := newHealthManager(healthSettings{probeTimeout: 30 * time.Second, maxBlockAge: time.Minute}, slog.Default())
+	m.start(healthDeps{client: deps, signer: deps, pubKey: key.PubKey(), store: store}, "test-chain")
+	defer m.stop()
+	m.cycle(t.Context())
+	ready, failing := m.evaluate()
+	require.True(t, ready, "failed probes: %v", failing)
+
+	// A signer change requires a new TLS endorsement and server restart.
+	deps.priv = ed25519.GenPrivKey()
+	require.Equal(t, reasonSignerKeyChanged, m.checkSigner(t.Context()).reason)
 }
