@@ -1,6 +1,6 @@
 module github.com/celestiaorg/celestia-app/scripts/pebble-rebuild
 
-go 1.25
+go 1.26.12
 
 require github.com/cockroachdb/pebble v1.1.5
 
@@ -28,7 +28,7 @@ require (
 	github.com/prometheus/procfs v0.9.0 // indirect
 	github.com/rogpeppe/go-internal v1.9.0 // indirect
 	golang.org/x/exp v0.0.0-20230626212559-97b1e661b5df // indirect
-	golang.org/x/sys v0.18.0 // indirect
-	golang.org/x/text v0.14.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/protobuf v1.33.0 // indirect
 )
