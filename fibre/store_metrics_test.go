@@ -11,6 +11,7 @@ import (
 	"os"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -33,15 +34,20 @@ func TestObjectGetSlotWait(t *testing.T) {
 	metrics, err := newServerMetrics(provider.Meter("test"), newOccupancy(0))
 	require.NoError(t, err)
 	backend.metrics = metrics
-	backend.gets = make(chan struct{}, 1)
-	backend.gets <- struct{}{}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err = backend.Get(ctx, Commitment{}, []byte{1})
-	require.ErrorIs(t, err, context.Canceled)
-	<-backend.gets
-	_, err = backend.Get(t.Context(), Commitment{}, []byte{1})
-	require.ErrorIs(t, err, ErrStoreNotFound)
+	const wait = 250 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		backend.gets = make(chan struct{}, 1)
+		backend.gets <- struct{}{}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err := backend.Get(ctx, Commitment{}, []byte{1})
+		require.ErrorIs(t, err, context.Canceled)
+
+		// Hold the only slot until the second request has waited on it.
+		time.AfterFunc(wait, func() { <-backend.gets })
+		_, err = backend.Get(t.Context(), Commitment{}, []byte{1})
+		require.ErrorIs(t, err, ErrStoreNotFound)
+	})
 
 	var collected metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(t.Context(), &collected))
@@ -51,6 +57,7 @@ func TestObjectGetSlotWait(t *testing.T) {
 				points := m.Data.(metricdata.Histogram[float64]).DataPoints
 				require.Len(t, points, 1)
 				require.Equal(t, uint64(1), points[0].Count)
+				require.InDelta(t, wait.Seconds(), points[0].Sum, 1e-9)
 				return
 			}
 		}
