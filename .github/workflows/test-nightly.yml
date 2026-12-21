@@ -205,6 +205,9 @@ jobs:
           - test: TestHyperlaneMultisigExportBelowTip
             entrypoint: TestHyperlaneTestSuite
           - test: TestConsKeyRotationStandbyHandover
+          # Counterparty is ibc-go v8.5.0 simd rebuilt on CometBFT v0.38.26.
+          - test: TestIBCClientUpdateWithMlDsa65
+            entrypoint: TestIBCTestSuite
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
