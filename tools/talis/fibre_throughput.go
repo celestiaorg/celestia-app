@@ -219,8 +219,7 @@ func fibreThroughputCmd() *cobra.Command {
 			}
 
 			// Per-PFF gas records accumulated across the whole run for the
-			// end-of-run summary. At the 500 PFF/block cap this is ~50k small
-			// structs per 100 blocks, so keeping them all is cheap.
+			// end-of-run summary. Keep one small record per included PFF.
 			var allPFFGas []pffGasTrace
 
 			ticker := time.NewTicker(time.Second)

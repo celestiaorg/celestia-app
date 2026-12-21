@@ -184,6 +184,12 @@ func TestServerDownloadShrinksReservation(t *testing.T) {
 	require.Zero(t, compression.compressed.Load(), "download responses must not be compressed")
 }
 
+func TestDownloadReservationReadBuffer(t *testing.T) {
+	for _, size := range []int64{64 << 10, objectReadBufferSize, 2 * objectReadBufferSize} {
+		require.Equal(t, min(size, objectReadBufferSize), downloadReservation(size)-3*size-objectConnMemory)
+	}
+}
+
 // TestDownloadReservationBoundsWorstShard: the worst valid shard for its size,
 // MaxRowsPerValidator rows of MinRowSize bytes, each with a MerkleProofDepth
 // proof, allocates at most downloadReservation(size) when read from either
