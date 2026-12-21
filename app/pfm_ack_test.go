@@ -54,3 +54,22 @@ func TestPFMErrorAckIsFixed(t *testing.T) {
 		})
 	}
 }
+
+// TestPFMForwardLimitsInTransferRoute verifies that the transfer route rejects a forward memo above the limits.
+func TestPFMForwardLimitsInTransferRoute(t *testing.T) {
+	testApp := testutil.NewTestApp()
+	ctx := testApp.NewUncachedContext(false, cmtproto.Header{})
+	transferStack, ok := testApp.IBCKeeper.Router.GetRoute(ibctransfertypes.ModuleName)
+	require.True(t, ok)
+
+	data, err := json.Marshal(ibctransfertypes.FungibleTokenPacketData{
+		Denom: "uatom", Amount: "1", Sender: "remote", Receiver: "pfm",
+		Memo: `{"forward":{"receiver":"cosmos1abc","port":"transfer","channel":"channel-0","retries":11}}`,
+	})
+	require.NoError(t, err)
+	packet := channeltypes.Packet{Sequence: 1, SourcePort: "transfer", SourceChannel: "channel-0", DestinationPort: "transfer", DestinationChannel: "channel-1", Data: data}
+
+	ack := transferStack.OnRecvPacket(ctx, packet, nil)
+	require.False(t, ack.Success())
+	require.Contains(t, ctx.EventManager().Events()[len(ctx.EventManager().Events())-1].Attributes[0].Value, "forward retries 11")
+}
