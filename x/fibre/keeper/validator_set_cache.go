@@ -1,6 +1,8 @@
 package keeper
 
 import (
+	"sync"
+
 	errorsmod "cosmossdk.io/errors"
 	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/cometbft/cometbft/crypto"
@@ -15,6 +17,7 @@ import (
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	lru "github.com/hashicorp/golang-lru/v2"
+	"github.com/hashicorp/golang-lru/v2/simplelru"
 )
 
 // quorumFraction is the share of voting power a certificate must carry.
@@ -75,13 +78,54 @@ func checkSignatureSlots(converted *convertedValidatorSet, signatures [][]byte) 
 // x3.25, scaled with the payment promise height window for 0.8s blocks.
 const validatorSetCacheSize = 1664
 
-// Share parsed ML-DSA keys across heights without shortening the height cache.
-// This fits both generations of a 100-validator set during a full rotation.
-const mlDSAKeyCacheSize = 256
+// Bound both the hot key lookup and the parsed keys retained by historical
+// sets. Each can hold two generations of up to 256 ML-DSA validators.
+const mlDSAKeyCacheSize = 512
 
 type validatorSetCache struct {
-	*lru.Cache[int64, *convertedValidatorSet]
 	keys *lru.Cache[string, mldsa65.PubKey]
+
+	mu      sync.Mutex
+	heights *simplelru.LRU[int64, *convertedValidatorSet]
+	// Comet wraps a pointer. Count distinct parsed objects, including copies
+	// of the same key parsed after eviction from the hot lookup.
+	refs map[mldsa65.PubKey]int
+}
+
+func (c *validatorSetCache) Get(height int64) (*convertedValidatorSet, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.heights.Get(height)
+}
+
+func (c *validatorSetCache) add(height int64, set *convertedValidatorSet) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Another conversion may have published this height while we parsed.
+	if c.heights.Contains(height) {
+		return
+	}
+	for _, v := range set.validators {
+		if key, ok := v.PubKey.(mldsa65.PubKey); ok {
+			c.refs[key]++
+		}
+	}
+	c.heights.Add(height, set)
+	for len(c.refs) > mlDSAKeyCacheSize {
+		c.heights.RemoveOldest()
+	}
+}
+
+// Called synchronously by the height LRU under mu.
+func (c *validatorSetCache) release(_ int64, set *convertedValidatorSet) {
+	for _, v := range set.validators {
+		if key, ok := v.PubKey.(mldsa65.PubKey); ok {
+			c.refs[key]--
+			if c.refs[key] == 0 {
+				delete(c.refs, key)
+			}
+		}
+	}
 }
 
 // consensusKey shares only the parsed key. The validator's position and voting
@@ -138,6 +182,7 @@ func (k Keeper) validatorSetAtHeight(height int64, valset []stakingtypes.Validat
 		}
 	}
 
+	var mlKeys int
 	validators := make([]*core.Validator, len(valset))
 	for i, val := range valset {
 		consPubKey, err := val.ConsPubKey()
@@ -148,6 +193,9 @@ func (k Keeper) validatorSetAtHeight(height int64, valset []stakingtypes.Validat
 		pubKey, err := k.valSetCache.consensusKey(consPubKey)
 		if err != nil {
 			return nil, errorsmod.Wrapf(err, "invalid consensus public key for validator %s", val.GetOperator())
+		}
+		if _, ok := pubKey.(mldsa65.PubKey); ok {
+			mlKeys++
 		}
 		validators[i] = core.NewValidator(pubKey, val.Tokens.Int64())
 	}
@@ -160,15 +208,17 @@ func (k Keeper) validatorSetAtHeight(height int64, valset []stakingtypes.Validat
 	// before publishing so a shared entry is never written to again.
 	converted.set.TotalVotingPower()
 
-	if k.valSetCache != nil {
-		k.valSetCache.Add(height, converted)
+	// Oversized sets are still valid. Avoid flushing other heights for them.
+	if k.valSetCache != nil && mlKeys <= mlDSAKeyCacheSize {
+		k.valSetCache.add(height, converted)
 	}
 	return converted, nil
 }
 
 // newValidatorSetCache returns the per-height validator set cache.
 func newValidatorSetCache() *validatorSetCache {
-	cache, err := lru.New[int64, *convertedValidatorSet](validatorSetCacheSize)
+	c := &validatorSetCache{refs: make(map[mldsa65.PubKey]int)}
+	cache, err := simplelru.NewLRU(validatorSetCacheSize, c.release)
 	if err != nil {
 		panic(err)
 	}
@@ -176,5 +226,7 @@ func newValidatorSetCache() *validatorSetCache {
 	if err != nil {
 		panic(err)
 	}
-	return &validatorSetCache{Cache: cache, keys: keys}
+	c.heights = cache
+	c.keys = keys
+	return c
 }

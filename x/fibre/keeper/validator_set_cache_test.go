@@ -125,7 +125,7 @@ func TestMLDSAValidatorSetCache(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	require.Equal(t, len(sets), k.valSetCache.Len())
+	require.Equal(t, len(sets), k.valSetCache.heights.Len())
 	require.Equal(t, 1, k.valSetCache.keys.Len())
 	require.NotNil(t, sets[0])
 	key := sets[0].validators[0].PubKey
@@ -156,7 +156,7 @@ func TestValidatorSetAtHeightRejectsMalformedKeys(t *testing.T) {
 		k := Keeper{valSetCache: newValidatorSetCache()}
 		_, err = k.validatorSetAtHeight(7, []stakingtypes.Validator{validator})
 		require.ErrorContains(t, err, "invalid consensus public key")
-		require.Zero(t, k.valSetCache.Len())
+		require.Zero(t, k.valSetCache.heights.Len())
 	}
 }
 
@@ -174,7 +174,7 @@ func TestValidatorSetAtHeightRejectsSecp256k1(t *testing.T) {
 	require.ErrorContains(t, err, "unsupported consensus key type")
 
 	// A rejected set is not cached, so a later correct read is not poisoned.
-	require.Zero(t, k.valSetCache.Len())
+	require.Zero(t, k.valSetCache.heights.Len())
 }
 
 // TestValidatorSetAtHeightWithoutCache pins that the cache is an optimization:
@@ -204,9 +204,48 @@ func TestValidatorSetAtHeightEvicts(t *testing.T) {
 		_, err = k.validatorSetAtHeight(height, valset)
 		require.NoError(t, err)
 	}
-	require.Equal(t, validatorSetCacheSize, k.valSetCache.Len())
+	require.Equal(t, validatorSetCacheSize, k.valSetCache.heights.Len())
 
 	rebuilt, err := k.validatorSetAtHeight(1, valset)
 	require.NoError(t, err)
 	require.NotSame(t, first, rebuilt)
+}
+
+func TestMLDSAValidatorSetCacheKeyBudget(t *testing.T) {
+	c := newValidatorSetCache()
+	k := Keeper{valSetCache: c}
+	vals := make([]stakingtypes.Validator, mlDSAKeyCacheSize+1)
+	for i := range vals {
+		priv, err := cmtmldsa65.GenPrivKey()
+		require.NoError(t, err)
+		pk, err := codectypes.NewAnyWithValue(&mldsa65.PubKey{Key: priv.PubKey().Bytes()})
+		require.NoError(t, err)
+		vals[i] = stakingtypes.Validator{ConsensusPubkey: pk, Tokens: math.NewInt(1)}
+	}
+
+	// Two heights share all keys. A concurrent duplicate publication must
+	// not add an extra reference that survives eviction of both heights.
+	for h := int64(1); h <= 2; h++ {
+		set, err := k.validatorSetAtHeight(h, vals[:mlDSAKeyCacheSize])
+		require.NoError(t, err)
+		c.add(h, set)
+	}
+	require.Equal(t, 2, c.heights.Len())
+	require.Len(t, c.refs, mlDSAKeyCacheSize)
+
+	// Overflow in a single height must not invalidate the set or evict the cache.
+	oversized, err := k.validatorSetAtHeight(3, vals)
+	require.NoError(t, err)
+	require.Len(t, oversized.validators, len(vals))
+	require.Equal(t, 2, c.heights.Len())
+
+	// A new generation evicts both old heights even though the old keys
+	// may already have left the hot lookup.
+	next, err := k.validatorSetAtHeight(4, vals[mlDSAKeyCacheSize:])
+	require.NoError(t, err)
+	require.Equal(t, 1, c.heights.Len())
+	require.Len(t, c.refs, 1)
+	cached, ok := c.Get(4)
+	require.True(t, ok)
+	require.Same(t, next, cached)
 }
