@@ -36,7 +36,7 @@ The tools have different block budgets. Talis derives genesis block bytes
 from `--ods-size` (default 512). Readiness uses the app defaults of 32 MiB
 and a 256-wide data square. For 100 equal validators and 67 signatures per
 PFF, the square fits 140 ML-DSA-65 transactions. Ed25519 reaches the
-500-message cap. Readiness reports `consensus_key_type` and `pffs_per_block`
+200-message cap. Readiness reports `consensus_key_type` and `pffs_per_block`
 in JSON. It adjusts the small blob size to maintain the same aggregate
 storage byte rate. A passing result applies only to the reported workload.
 
