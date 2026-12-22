@@ -10,7 +10,8 @@ import (
 
 func TestPruningInTxTracker(t *testing.T) {
 	txClient := &TxClient{
-		txTracker: make(map[string]txInfo),
+		txTracker:   make(map[string]txInfo),
+		minSequence: make(map[string]uint64),
 	}
 	numTransactions := 10
 
