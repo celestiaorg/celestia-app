@@ -37,7 +37,7 @@ func TestTxDecodeAminoRejectsDeepAndLargeTxs(t *testing.T) {
 	// in execs levels of MsgExec.
 	stdTx := func(execs int, memo string) []byte {
 		var msg sdk.Msg = send
-		for i := 0; i < execs; i++ {
+		for range execs {
 			inner, err := codectypes.NewAnyWithValue(msg)
 			require.NoError(t, err)
 			msg = &authz.MsgExec{Grantee: addr.String(), Msgs: []*codectypes.Any{inner}}

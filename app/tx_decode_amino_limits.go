@@ -11,11 +11,8 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-// maxAminoNestingDepth is the deepest TxDecodeAmino accepts amino values that
-// carry a type prefix, the StdTx itself included. A StdTx whose message sits
-// in n nested MsgExec and that has a nested multisig public key measures
-// n+3. The protobuf decoder already rejects Any values nested deeper than 10,
-// so no tx that the chain accepts comes near this limit.
+// maxAminoNestingDepth is the deepest nesting of prefixed amino values that
+// TxDecodeAmino accepts. Valid txs stay far below it.
 const maxAminoNestingDepth = 16
 
 // aminoPrefixLen is the length of the type prefix that amino writes before a
@@ -68,12 +65,9 @@ func aminoPrefixedBody(value []byte) []byte {
 	return value[aminoPrefixLen:]
 }
 
-// checkAminoNestingDepth walks the protobuf wire fields of body, which sits at
-// depth, and descends into every length-delimited field as if it held a
-// prefixed amino value. It returns an error when a value sits deeper than
-// maxAminoNestingDepth. It stops at bytes that are not valid wire fields and
-// leaves the error for them to amino. A field holds its value's length, so
-// each walk skips over nested values and each byte is read once.
+// checkAminoNestingDepth returns an error when body nests prefixed amino
+// values deeper than maxAminoNestingDepth. It stops quietly at invalid wire
+// bytes, which amino then rejects.
 func checkAminoNestingDepth(body []byte, depth int) error {
 	if depth > maxAminoNestingDepth {
 		return errors.Wrapf(sdkerrors.ErrInvalidRequest, "amino nesting depth exceeds %d", maxAminoNestingDepth)
