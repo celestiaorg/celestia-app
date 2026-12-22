@@ -12,6 +12,7 @@ import (
 
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v13/test/util/genesis"
+	"github.com/cometbft/cometbft/crypto/ed25519"
 	"github.com/spf13/cobra"
 )
 
@@ -26,6 +27,7 @@ func generateCmd() *cobra.Command {
 		rootDir                       string
 		chainID                       string // will overwrite that in the config
 		squareSize                    int
+		consensusKeyType              string
 		buildDirPath                  string
 		appBinaryPath                 string
 		nodeBinaryPath                string
@@ -56,6 +58,21 @@ func generateCmd() *cobra.Command {
 				cfg = cfg.WithChainID(chainID)
 			}
 
+			stakingWeights, err := parseStakingWeights(stakingWeightsCSV, len(cfg.Validators))
+			if err != nil {
+				return err
+			}
+
+			var fibreMods []genesis.Modifier
+			if fibreBudgetGiB > 0 || fibreShardRetention > 0 {
+				fibreMods = append(fibreMods, fibreParamsModifier(uint64(fibreBudgetGiB)<<30, fibreShardRetention))
+			}
+
+			n, err := NewNetwork(cfg.ChainID, squareSize, consensusKeyType, fibreMods...)
+			if err != nil {
+				return err
+			}
+
 			payloadDir := filepath.Join(rootDir, "payload")
 
 			if err := os.RemoveAll(payloadDir); err != nil {
@@ -68,19 +85,9 @@ func generateCmd() *cobra.Command {
 				return fmt.Errorf("failed to remove old reader-payload directory: %w", err)
 			}
 
-			stakingWeights, err := parseStakingWeights(stakingWeightsCSV, len(cfg.Validators))
+			err = n.createPayload(cfg.Validators, cfg.Encoders, payloadDir, useMainnetStakingDistribution, stakingWeights, fibreAccounts, encoderFibreAccounts)
 			if err != nil {
-				return err
-			}
-
-			var fibreMods []genesis.Modifier
-			if fibreBudgetGiB > 0 || fibreShardRetention > 0 {
-				fibreMods = append(fibreMods, fibreParamsModifier(uint64(fibreBudgetGiB)<<30, fibreShardRetention))
-			}
-
-			err = createPayload(cfg.Validators, cfg.Encoders, cfg.ChainID, payloadDir, squareSize, useMainnetStakingDistribution, stakingWeights, fibreAccounts, encoderFibreAccounts, fibreMods...)
-			if err != nil {
-				log.Fatalf("Failed to create payload: %v", err)
+				return fmt.Errorf("failed to create payload: %w", err)
 			}
 
 			srcAppConfig := filepath.Join(rootDir, "app.toml")
@@ -182,6 +189,7 @@ func generateCmd() *cobra.Command {
 
 	cmd.Flags().StringVarP(&chainID, chainIDFlag, "c", "", "Override the chainID in the config")
 	cmd.Flags().StringVarP(&rootDir, rootDirFlag, "d", ".", "root directory in which to initialize (default is the current directory)")
+	cmd.Flags().StringVar(&consensusKeyType, "consensus-key-type", ed25519.KeyType, "Validator consensus keys (ed25519 or ml_dsa_65)")
 	cmd.Flags().IntVarP(&squareSize, "ods-size", "s", appconsts.SquareSizeUpperBound, "The size of the ODS for the network (make sure to also build a celestia-app binary with a greater SquareSizeUpperBound)")
 	cmd.Flags().StringVarP(&buildDirPath, "build-dir", "b", "", "directory containing binaries to include in the payload")
 	cmd.Flags().StringVarP(&appBinaryPath, "app-binary", "a", filepath.Join(gopath, "celestia-appd"), "app binary to include in the payload (assumes the binary is installed")
@@ -204,12 +212,7 @@ func generateCmd() *cobra.Command {
 
 // createPayload takes ips created by pulumi and the path to the payload directory
 // to create the payload required for the experiment.
-func createPayload(ips, encoders []Instance, chainID, ppath string, squareSize int, useMainnetDistribution bool, stakingWeights []int64, fibreAccounts, encoderFibreAccounts int, mods ...genesis.Modifier) error {
-	n, err := NewNetwork(chainID, squareSize, mods...)
-	if err != nil {
-		return err
-	}
-
+func (n *Network) createPayload(ips, encoders []Instance, ppath string, useMainnetDistribution bool, stakingWeights []int64, fibreAccounts, encoderFibreAccounts int) error {
 	stake := int64(genesis.DefaultInitialBalance) / 2
 	for index, info := range ips {
 		switch {
@@ -220,7 +223,7 @@ func createPayload(ips, encoders []Instance, chainID, ppath string, squareSize i
 		case useMainnetDistribution:
 			stake = getMainnetStake(index)
 		}
-		err = n.AddValidator(
+		err := n.AddValidator(
 			info.Name,
 			info.PublicIP,
 			ppath,
@@ -248,21 +251,10 @@ func createPayload(ips, encoders []Instance, chainID, ppath string, squareSize i
 		}
 	}
 
-	for _, val := range n.genesis.Validators() {
-		fmt.Println(val.Name, val.ConsensusKey.PubKey())
-	}
-
-	err = n.InitNodes(ppath)
-	if err != nil {
+	if err := n.InitNodes(ppath); err != nil {
 		return err
 	}
-
-	err = n.SaveAddressBook(ppath, n.Peers())
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return n.SaveAddressBook(ppath, n.Peers())
 }
 
 // parseStakingWeights parses a comma-separated list of positive per-validator
@@ -287,32 +279,42 @@ func parseStakingWeights(csv string, numValidators int) ([]int64, error) {
 	return weights, nil
 }
 
-// mainnetVotingPowers contains the current Celestia mainnet staking distribution for more realistic tests.
-var mainnetVotingPowers []int
+// mainnetVotingPowers contains the Celestia mainnet staking distribution for more
+// realistic tests: the bonded tokens (utia) of every active validator, largest
+// first, so each validator's voting power is the same as on mainnet.
+var mainnetVotingPowers []int64
 
+// getMainnetStake returns the mainnet stake for the validator at index. Indices
+// past the active set reuse the smallest stake.
 func getMainnetStake(index int) int64 {
 	if index < 0 {
 		return 0
 	}
 	if len(mainnetVotingPowers) == 0 {
-		// these figures reflect the exact staking values on 09/07/25.
-		mainnetVotingPowers = []int{
-			44706511, 44437002, 37932228, 37544929, 29421912, 27045838, 25722376, 25574864, 19573478, 17083572,
-			14156979, 10990505, 10228508, 8017107, 7985256, 7465738, 7156557, 7000454, 6957695, 6816721,
-			6497714, 6133878, 6061770, 6023778, 5837045, 5817421, 5788259, 5571126, 5504182, 5500773,
-			5070168, 4672609, 4360060, 4326293, 3978439, 3894538, 3746172, 3608145, 3606324, 3606128,
-			3600486, 3560552, 3538637, 3456887, 3449504, 3365860, 3330140, 3329077, 3242441, 3231836,
-			3163103, 3162476, 3139329, 3132732, 3117200, 3071253, 3059325, 3043103, 3039694, 3038574,
-			3038322, 3025332, 3025137, 3013047, 3011854, 3010337, 3004185, 3001607, 3000732, 3000592,
-			3000433, 3000236, 3000215, 3000207, 3000142, 3000128, 3000126, 2689474, 2500012, 2329666,
-			2242943, 2083890, 2038490, 1957574, 1619120, 1615290, 1482045, 1291544, 1286175, 1204480,
-			1202416, 1156152, 1137365, 1101315, 1045017, 1000381, 977562, 948538, 820448, 445353,
+		// Bonded validators on mainnet at height 16,960,417 (2026-12-19).
+		mainnetVotingPowers = []int64{
+			56489060696171, 25880307434706, 23187947134486, 21397543289402, 17740968405770, 17077119710844,
+			16098769699451, 12425260323295, 11287793105415, 10031202476332, 9956278173398, 8814559964434,
+			8750265174982, 8242232780146, 8003562054741, 7803003812125, 7352186300393, 7148554125118,
+			6841676838254, 6668214811855, 5997907263876, 5957435045265, 5799731432396, 5672743282763,
+			5664275266483, 5394666343200, 5103898558092, 5089102120927, 5084757372151, 5078676518848,
+			5068250232032, 5058095749952, 5042284847930, 5030492479220, 5023314903592, 5021977461450,
+			5014991822368, 5005056923127, 5004648845851, 5003040662587, 5002970962500, 5001583621353,
+			5000995437108, 5000521942037, 5000508050527, 5000388738291, 5000225860354, 5000208356291,
+			5000173100445, 4657621073256, 4310896628831, 3941802982614, 3778621559080, 3386401452169,
+			2127676551566, 1402876096447, 933035668402, 907645197797, 831200904732, 506574109579,
+			456462995772, 414431418815, 276378038171, 246269979826, 231821618270, 160273543407,
+			87563026929, 51982885359, 35540091161, 18446479587, 17444594837, 16891699498,
+			16717629182, 8859369779, 8840507602, 8724408426, 8416915917, 8080346828,
+			7343066103, 5976911992, 4513981669, 4511589604, 3537421625, 2878780442,
+			2866552247, 2335412093, 2210071924, 1679649481, 1226713564, 594049732,
+			163200000, 139000000, 71500000, 66303623, 57732939, 37100000,
 		}
 	}
 	if index >= len(mainnetVotingPowers) {
-		return int64(mainnetVotingPowers[len(mainnetVotingPowers)-1])
+		return mainnetVotingPowers[len(mainnetVotingPowers)-1]
 	}
-	return int64(mainnetVotingPowers[index])
+	return mainnetVotingPowers[index]
 }
 
 // stageEncoderPayload copies the binaries (celestia-appd, fibre-txsim), genesis,

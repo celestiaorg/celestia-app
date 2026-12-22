@@ -19,6 +19,7 @@ import (
 
 	"github.com/celestiaorg/celestia-app/v13/fibre"
 	"github.com/celestiaorg/celestia-app/v13/fibre/readiness"
+	"github.com/cometbft/cometbft/crypto/ed25519"
 )
 
 const reportFile = "readiness-report.json"
@@ -42,6 +43,7 @@ func run() (bool, error) {
 	// Not the global set: the app packages register their own flags on it.
 	flags := flag.NewFlagSet("fibre-readiness", flag.ContinueOnError)
 	flags.StringVar(&home, "home", home, "fibre home directory; the store backend configured there is benchmarked")
+	keyType := flags.String("consensus-key-type", ed25519.KeyType, "validator consensus keys (ed25519 or ml_dsa_65)")
 	stakeFlag := flags.String("stake", "", "stake share of the validator as a percentage, such as 4.94% (required)")
 	network := flags.String("network", "", "URL of the reference node to measure the network path against, such as http://host:8080")
 	serve := flags.String("serve", "", "run as the reference node on this address, such as :8080, and nothing else")
@@ -104,7 +106,7 @@ func run() (bool, error) {
 	// So that a second signal kills the process.
 	context.AfterFunc(ctx, stop)
 
-	report, err := readiness.Run(ctx, cfg, percent/100, *network, os.Stdout)
+	report, err := readiness.RunWithConsensusKey(ctx, cfg, percent/100, *network, os.Stdout, *keyType)
 	if err != nil {
 		report.Error = err.Error()
 	}

@@ -10,6 +10,8 @@ import (
 	"cosmossdk.io/math"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/celestiaorg/go-square/v4/share"
+	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
@@ -408,6 +410,12 @@ func TestPaymentPromiseValidateBasic(t *testing.T) {
 	}
 }
 
+func TestValidatorSignatureSize(t *testing.T) {
+	require.Equal(t, ed25519.SignatureSize, ValidatorSignatureSize(ed25519.PubKey{}))
+	require.Equal(t, mldsa65.SignatureSize, ValidatorSignatureSize(mldsa65.PubKey{}))
+	require.Zero(t, ValidatorSignatureSize(nil))
+}
+
 func TestMsgPayForFibreValidateBasic(t *testing.T) {
 	// Derive the address at runtime so the test works regardless of whether
 	// another test file in this binary sets the global bech32 prefix.
@@ -437,6 +445,23 @@ func TestMsgPayForFibreValidateBasic(t *testing.T) {
 				ValidatorSignatures: validatorSignatures,
 			},
 			wantErr: sdkerrors.ErrInvalidAddress,
+		},
+		{
+			name: "mixed validator signatures",
+			msg: &MsgPayForFibre{
+				Signer:              signer,
+				PaymentPromise:      paymentPromise,
+				ValidatorSignatures: [][]byte{validatorSignatures[0], nil, make([]byte, mldsa65.SignatureSize)},
+			},
+		},
+		{
+			name: "oversized ML-DSA signature",
+			msg: &MsgPayForFibre{
+				Signer:              signer,
+				PaymentPromise:      paymentPromise,
+				ValidatorSignatures: [][]byte{make([]byte, mldsa65.SignatureSize+1)},
+			},
+			wantErr: sdkerrors.ErrInvalidRequest,
 		},
 		{
 			name: "no validator signatures",

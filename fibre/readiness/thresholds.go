@@ -11,7 +11,7 @@ import (
 // The thresholds are PROVISIONAL: the design formulas only. The time and block
 // limits are to be replaced with values measured on corto-100.
 const (
-	thresholdVersion = "mainnet-v12-0"
+	thresholdVersion = "mainnet-v13-0"
 	writeRate        = 2.2 * (1 << 30)        // network-wide, bytes per second
 	readRatio        = 2                      // bytes read per byte written
 	minSuccess       = 0.98                   // fraction of a target that passes
