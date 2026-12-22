@@ -453,16 +453,18 @@ func (s *IBCTestSuite) calculateIBCDenom(portID, channelID string, baseDenom str
 // newSimappChainBuilder builds a standard simapp chain without token filters
 func (s *IBCTestSuite) newSimappChainBuilder(t *testing.T, cfg *dockerchain.Config) *cosmos.ChainBuilder {
 	encodingConfig := testutil.MakeTestEncodingConfig(app.ModuleEncodingRegisters...)
+	// Run as root (0:0) so simd's NewRootCmd can mkdir its default home
+	// ($HOME/.simapp) — uid 1000 has HOME=/ and panics on mkdir /.simapp
+	// before the --home flag is parsed. CometBFT is v0.38.26 rather than
+	// v8.5.0's v0.38.11 so the client can decode ML-DSA-65 validator keys.
+	image := tastoracontainertypes.NewImage("ghcr.io/damiannolan/ibc-go-simd", "v8.5.0-cometbft-v0.38.26", "0:0")
 	return cosmos.NewChainBuilder(t).
 		WithEncodingConfig(&encodingConfig).
 		WithName("simapp").
 		WithChainID("chain-b").
 		// TODO: this is a custom built simapp that has the bech32prefix as "celestia" as a workaround for the global
 		// SDK config not being usable when 2 chains have a different bech32 prefix (e.g. "celestia" and "cosmos" ) because it is sealed.
-		// Run as root (0:0) so simd's NewRootCmd can mkdir its default home
-		// ($HOME/.simapp) — uid 1000 has HOME=/ and panics on mkdir /.simapp
-		// before the --home flag is parsed.
-		WithImage(tastoracontainertypes.NewImage("ghcr.io/chatton/ibc-go-simd", "v8.5.0", "0:0")).
+		WithImage(image).
 		WithBinaryName("simd").
 		WithBech32Prefix("celestia").
 		WithDenom("stake").

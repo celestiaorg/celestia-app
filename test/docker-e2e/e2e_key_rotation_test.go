@@ -68,31 +68,8 @@ func (s *CelestiaTestSuite) TestConsKeyRotationStandbyHandover() {
 	s.Require().True(ok)
 	oldAddr := genesisVal.PrivateKey().Address
 
-	newKey, err := mldsa65.GenPrivKey()
-	s.Require().NoError(err)
+	newKey := s.addMlDsaStandby(ctx, chain, rpc)
 	newAddr := newKey.PubKey().Address()
-	pvKey, err := cmtjson.MarshalIndent(privval.NewFilePV(newKey, "", "").Key, "", "  ")
-	s.Require().NoError(err)
-	s.Require().NoError(chain.AddNode(ctx, cosmos.NewChainNodeConfigBuilder().
-		WithNodeType(tastoratypes.NodeTypeConsensusFull).
-		WithPostInit(func(ctx context.Context, node *cosmos.ChainNode) error {
-			if err := node.WriteFile(ctx, "config/priv_validator_key.json", pvKey); err != nil {
-				return err
-			}
-			// Tastora enables REST, which requires the Cosmos SDK gRPC server.
-			return config.Modify(ctx, node, "config/app.toml", func(cfg *servercfg.Config) {
-				cfg.GRPC.Enable = true
-			})
-		}).
-		Build()))
-	nodes := chain.GetNodes()
-	standbyRPC, err := nodes[len(nodes)-1].GetRPCClient()
-	s.Require().NoError(err)
-	height, err := s.GetLatestBlockHeight(ctx, rpc)
-	s.Require().NoError(err)
-	s.Require().NoError(s.WaitForSync(ctx, standbyRPC, 3*time.Minute, func(info coretypes.SyncInfo) bool {
-		return !info.CatchingUp && info.LatestBlockHeight >= height
-	}), "standby did not sync")
 
 	newPub, err := cryptocodec.FromCmtPubKeyInterface(newKey.PubKey())
 	s.Require().NoError(err)
@@ -123,6 +100,37 @@ func (s *CelestiaTestSuite) TestConsKeyRotationStandbyHandover() {
 	s.Require().NoError(err)
 	s.waitForHeight(ctx, cosmos.ChainNodes{peer}, stopped+9)
 	s.requireSigned(ctx, rpc, stopped+1, stopped+8, newAddr)
+}
+
+// addMlDsaStandby starts a full node holding a new ML-DSA-65 consensus key and
+// waits until it has caught up with rpc, so it can sign from the first block
+// after a rotation to that key.
+func (s *CelestiaTestSuite) addMlDsaStandby(ctx context.Context, chain *cosmos.Chain, rpc rpcclient.Client) mldsa65.PrivKey {
+	newKey, err := mldsa65.GenPrivKey()
+	s.Require().NoError(err)
+	pvKey, err := cmtjson.MarshalIndent(privval.NewFilePV(newKey, "", "").Key, "", "  ")
+	s.Require().NoError(err)
+	s.Require().NoError(chain.AddNode(ctx, cosmos.NewChainNodeConfigBuilder().
+		WithNodeType(tastoratypes.NodeTypeConsensusFull).
+		WithPostInit(func(ctx context.Context, node *cosmos.ChainNode) error {
+			if err := node.WriteFile(ctx, "config/priv_validator_key.json", pvKey); err != nil {
+				return err
+			}
+			// Tastora enables REST, which requires the Cosmos SDK gRPC server.
+			return config.Modify(ctx, node, "config/app.toml", func(cfg *servercfg.Config) {
+				cfg.GRPC.Enable = true
+			})
+		}).
+		Build()))
+	nodes := chain.GetNodes()
+	standbyRPC, err := nodes[len(nodes)-1].GetRPCClient()
+	s.Require().NoError(err)
+	height, err := s.GetLatestBlockHeight(ctx, rpc)
+	s.Require().NoError(err)
+	s.Require().NoError(s.WaitForSync(ctx, standbyRPC, 3*time.Minute, func(info coretypes.SyncInfo) bool {
+		return !info.CatchingUp && info.LatestBlockHeight >= height
+	}), "standby did not sync")
+	return newKey
 }
 
 // enableMlDsa passes a governance proposal that adds ML-DSA-65 to the
