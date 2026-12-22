@@ -9,7 +9,6 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
 	"github.com/celestiaorg/celestia-app/v13/pkg/user"
 	"github.com/celestiaorg/celestia-app/v13/test/util/genesis"
-	tastoracontainertypes "github.com/celestiaorg/tastora/framework/docker/container"
 	"github.com/celestiaorg/tastora/framework/docker/cosmos"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	rpcclient "github.com/cometbft/cometbft/rpc/client"
@@ -25,12 +24,6 @@ import (
 	"celestiaorg/celestia-app/test/docker-e2e/dockerchain"
 )
 
-// mlDsaSimappImage is ibc-go v8.5.0's simd built against CometBFT v0.38.26,
-// the first v0.38 release that decodes ML-DSA-65 validator keys. Stock v8.5.0
-// (CometBFT v0.38.11) rejects a header carrying one with an unknown protobuf
-// field.
-var mlDsaSimappImage = tastoracontainertypes.NewImage("ghcr.io/damiannolan/ibc-go-simd", "v8.5.0-cometbft-v0.38.26", "0:0")
-
 // TestIBCClientUpdateWithMlDsa65 checks that a counterparty whose
 // CometBFT supports ML-DSA-65 keeps following Celestia after a validator
 // rotates to an ML-DSA-65 consensus key. It builds MsgUpdateClient itself
@@ -42,9 +35,8 @@ func (s *IBCTestSuite) TestIBCClientUpdateWithMlDsa65() {
 	}
 	ctx := context.Background()
 
-	t.Cleanup(func() { s.celestiaModifiers, s.simappImage = nil, nil })
+	t.Cleanup(func() { s.celestiaModifiers = nil })
 	s.celestiaModifiers = []genesis.Modifier{fastGov(exportCodec())}
-	s.simappImage = &mlDsaSimappImage
 	s.setupIBCInfrastructure(appconsts.Version, false)
 
 	// The three validators have equal power, so every commit from H+2 needs the

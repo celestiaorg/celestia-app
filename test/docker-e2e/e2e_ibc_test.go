@@ -60,8 +60,6 @@ type IBCTestSuite struct {
 	hermesOpts []relayer.ConfigOption
 	// celestiaModifiers change the Celestia genesis before the chain starts.
 	celestiaModifiers []genesis.Modifier
-	// simappImage replaces the default counterparty image when set.
-	simappImage *tastoracontainertypes.Image
 }
 
 // setupIBCInfrastructure sets up IBC test infrastructure with specified app
@@ -457,11 +455,9 @@ func (s *IBCTestSuite) newSimappChainBuilder(t *testing.T, cfg *dockerchain.Conf
 	encodingConfig := testutil.MakeTestEncodingConfig(app.ModuleEncodingRegisters...)
 	// Run as root (0:0) so simd's NewRootCmd can mkdir its default home
 	// ($HOME/.simapp) — uid 1000 has HOME=/ and panics on mkdir /.simapp
-	// before the --home flag is parsed.
-	image := tastoracontainertypes.NewImage("ghcr.io/chatton/ibc-go-simd", "v8.5.0", "0:0")
-	if s.simappImage != nil {
-		image = *s.simappImage
-	}
+	// before the --home flag is parsed. CometBFT is v0.38.26 rather than
+	// v8.5.0's v0.38.11 so the client can decode ML-DSA-65 validator keys.
+	image := tastoracontainertypes.NewImage("ghcr.io/damiannolan/ibc-go-simd", "v8.5.0-cometbft-v0.38.26", "0:0")
 	return cosmos.NewChainBuilder(t).
 		WithEncodingConfig(&encodingConfig).
 		WithName("simapp").
