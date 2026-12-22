@@ -64,6 +64,8 @@ func TestPacketForwardMemoAdmission(t *testing.T) {
 		`{"forward":{"receiver":"x","port":"transfer","channel":"{CH}","retries":300}}`,
 		`{"forward":{"receiver":"{RCV}","port":"transfer","channel":"{CH}","timeout":1e19}}`,
 		`{"forward":{"receiver":"{RCV}","port":"transfer","channel":"{CH}","timeout":-1e19}}`,
+		`{"forward":{"receiver":"{RCV}","port":"transfer","channel":"{CH}","timeout":"2562047h47m16.854775807s"}}`,
+		`{"forward":{"receiver":"{RCV}","port":"transfer","channel":"{CH}","retries":255}}`,
 		// The packet-forward memo limits from celestia-app#8629 (not merged).
 		`{"forward":{"receiver":"{RCV}","port":"transfer","channel":"{CH}","next":` + nestedObject(15) + `}}`,
 		`{"forward":{"receiver":"{RCV}","port":"transfer","channel":"{CH}","next":{"a":1},"next":{}}}`,

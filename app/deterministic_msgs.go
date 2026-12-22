@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"time"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -248,6 +249,12 @@ func validateForwardMemo(memo string) error {
 		if v < -0x1p63 || v >= 0x1p63 || v != math.Trunc(v) {
 			return fmt.Errorf("forward.timeout must be an integer in the int64 range")
 		}
+	}
+	if time.Duration(f.Timeout) > maxPFMForwardTimeout {
+		return fmt.Errorf("forward.timeout must be at most %s", maxPFMForwardTimeout)
+	}
+	if f.Retries != nil && *f.Retries > maxPFMForwardRetries {
+		return fmt.Errorf("forward.retries must be at most %d", maxPFMForwardRetries)
 	}
 	return nil
 }
