@@ -9,6 +9,8 @@ import (
 	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	vestingtypes "github.com/cosmos/cosmos-sdk/x/auth/vesting/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	consensustypes "github.com/cosmos/cosmos-sdk/x/consensus/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
@@ -58,12 +60,14 @@ func govMsgHandler(handler baseapp.MsgServiceHandler) baseapp.MsgServiceHandler 
 				res, err = nil, govMsgError{cause: errorsmod.ErrPanic}
 			}
 		}()
-		// Send-enabled flags are hardfork-only on every chain. A proposal queued
-		// before the ante filter existed must still fail when it executes.
-		sendEnabled := ante.NewParamFilterDecorator(map[string]ante.ParamFilter{
-			sdk.MsgTypeURL((*banktypes.MsgSetSendEnabled)(nil)): bankSendEnabledFilter,
+		// Send-enabled flags are hardfork-only on every chain, and vesting accounts
+		// can only be created in genesis. A proposal queued before the ante handler
+		// rejected these messages must still fail when it executes.
+		unconditional := ante.NewParamFilterDecorator(map[string]ante.ParamFilter{
+			sdk.MsgTypeURL((*banktypes.MsgSetSendEnabled)(nil)):          bankSendEnabledFilter,
+			sdk.MsgTypeURL((*vestingtypes.MsgCreateVestingAccount)(nil)): createVestingAccountFilter,
 		})
-		if err := sendEnabled.ValidateMsgs(ctx, []sdk.Msg{msg}); err != nil {
+		if err := unconditional.ValidateMsgs(ctx, []sdk.Msg{msg}); err != nil {
 			return nil, govMsgError{cause: err}
 		}
 		// Revalidate queued proposals against the policy at execution, including
@@ -99,3 +103,9 @@ func (e govMsgError) Error() string {
 func (e govMsgError) Cause() error { return e.cause }
 
 func (e govMsgError) Unwrap() error { return e.cause }
+
+// createVestingAccountFilter rejects every MsgCreateVestingAccount, because
+// vesting accounts can only be created in genesis.
+func createVestingAccountFilter(_ sdk.Context, msg sdk.Msg) error {
+	return errorsmod.Wrapf(sdkerrors.ErrNotSupported, "%s is not supported", sdk.MsgTypeURL(msg))
+}

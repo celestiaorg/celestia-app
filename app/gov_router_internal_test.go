@@ -11,6 +11,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	vestingtypes "github.com/cosmos/cosmos-sdk/x/auth/vesting/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	consensustypes "github.com/cosmos/cosmos-sdk/x/consensus/types"
@@ -112,5 +113,25 @@ func TestGovMsgHandlerRejectsSetSendEnabled(t *testing.T) {
 			require.ErrorIs(t, err, sdkerrors.ErrUnauthorized, "chain=%s", chain)
 			require.False(t, called)
 		}
+	}
+}
+
+// TestGovMsgHandlerRejectsUnsupported checks that a queued proposal cannot
+// execute a message that the ante handler rejects as unsupported.
+func TestGovMsgHandlerRejectsUnsupported(t *testing.T) {
+	unsupported := &vestingtypes.MsgCreateVestingAccount{}
+	exec := authz.NewMsgExec(sdk.AccAddress("grantee"), []sdk.Msg{unsupported})
+	for _, msg := range []sdk.Msg{unsupported, &exec} {
+		called := false
+		handler := func(sdk.Context, sdk.Msg) (*sdk.Result, error) {
+			called = true
+			return &sdk.Result{}, nil
+		}
+		ctx := sdk.NewContext(nil, cmtproto.Header{ChainID: appconsts.MainnetChainID}, false, log.NewNopLogger()).
+			WithConsensusParams(cmtproto.ConsensusParams{Version: &cmtproto.VersionParams{App: appconsts.Version}}).
+			WithValue(govEndBlockKey{}, true)
+		_, err := govMsgHandler(handler)(ctx, msg)
+		require.ErrorIs(t, err, sdkerrors.ErrNotSupported)
+		require.False(t, called)
 	}
 }
