@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -9,97 +10,63 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/app/encoding"
 	"github.com/celestiaorg/celestia-app/v13/app/params"
 	"github.com/celestiaorg/celestia-app/v13/pkg/user"
+	"github.com/celestiaorg/celestia-app/v13/test/util/genesis"
 	"github.com/celestiaorg/celestia-app/v13/test/util/testfactory"
 	"github.com/celestiaorg/celestia-app/v13/test/util/testnode"
 	abci "github.com/cometbft/cometbft/abci/types"
-	"github.com/cosmos/cosmos-sdk/crypto/hd"
-	"github.com/cosmos/cosmos-sdk/crypto/keyring"
+	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	vestingtypes "github.com/cosmos/cosmos-sdk/x/auth/vesting/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestTimeInPrepareProposalContext checks for an edge case where the block time
-// needs to be included in the sdk.Context that is being used in the
-// antehandlers. If a time is not included in the context, then the second
-// transaction in this test will always be filtered out, resulting in vesting
-// accounts never being able to spend funds.
+// TestTimeInPrepareProposalContext checks that the block time is set in the
+// sdk.Context used by the ante handlers in PrepareProposal. Without it a
+// vesting account has no vested coins there, so its transactions are always
+// filtered out and it can never spend funds.
 func TestTimeInPrepareProposalContext(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping TestTimeInPrepareProposalContext test in short mode.")
 	}
-	sendAccName := "sending"
-	vestAccName := "vesting"
-	cfg := testnode.DefaultConfig().WithFundedAccounts(sendAccName)
+	const vestAccName = "vesting"
+	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
+	cfg := testnode.DefaultConfig().WithFundedAccounts(vestAccName)
+	vestAccAddr := testfactory.GetAddress(cfg.Genesis.Keyring(), vestAccName)
+	// The schedule starts in the past, so some coins have already vested by
+	// the time the transaction is included in a block.
+	cfg = cfg.WithModifiers(continuousVesting(t, enc.Codec, vestAccAddr, time.Now().Add(-time.Hour), time.Now().Add(time.Hour)))
 	cctx, _, _ := testnode.NewNetwork(t, cfg)
 	require.NoError(t, cctx.WaitForNextBlock())
-	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
 
-	type test struct {
-		name    string
-		msgFunc func() (msgs []sdk.Msg, signer string)
-	}
-	tests := []test{
-		{
-			name: "create continuous vesting account that has already started vesting",
-			msgFunc: func() (msgs []sdk.Msg, signer string) {
-				_, _, err := cctx.Keyring.NewMnemonic(vestAccName, keyring.English, "", "", hd.Secp256k1)
-				require.NoError(t, err)
-				sendingAccAddr := testfactory.GetAddress(cctx.Keyring, sendAccName)
-				vestAccAddr := testfactory.GetAddress(cctx.Keyring, vestAccName)
-				// Start vesting in the past so that some coins have already
-				// vested (and are therefore spendable) by the time the second
-				// transaction is included in a block. Continuous vesting
-				// returns zero vested coins while blockTime <= startTime, so
-				// using time.Now() as the start time made this test flaky: if
-				// the send tx landed in a block whose timestamp (truncated to
-				// whole seconds) equalled the start time, the vesting account
-				// had zero spendable balance and could not pay the fee.
-				startTime := time.Now().Add(-time.Minute)
-				endTime := time.Now().Add(time.Second * 100)
-				msg := vestingtypes.NewMsgCreateVestingAccount(
-					sendingAccAddr,
-					vestAccAddr,
-					sdk.NewCoins(sdk.NewCoin(params.BondDenom, math.NewInt(1000000))),
-					startTime.Unix(),
-					endTime.Unix(),
-					false,
-				)
-				return []sdk.Msg{msg}, sendAccName
-			},
-		},
-		{
-			name: "send funds from the vesting account after it has been created",
-			msgFunc: func() (msgs []sdk.Msg, signer string) {
-				sendingAccAddr := testfactory.GetAddress(cctx.Keyring, sendAccName)
-				vestAccAddr := testfactory.GetAddress(cctx.Keyring, vestAccName)
-				msg := banktypes.NewMsgSend(
-					vestAccAddr,
-					sendingAccAddr,
-					sdk.NewCoins(sdk.NewCoin(params.BondDenom, math.NewInt(1))),
-				)
-				return []sdk.Msg{msg}, vestAccName
-			},
-		},
-	}
+	txClient, err := user.SetupTxClient(cctx.GoContext(), cctx.Keyring, cctx.GRPCClient, enc)
+	require.NoError(t, err)
+	msg := banktypes.NewMsgSend(vestAccAddr, testnode.RandomAddress().(sdk.AccAddress), sdk.NewCoins(sdk.NewCoin(params.BondDenom, math.NewInt(1))))
+	res, err := txClient.SubmitTx(cctx.GoContext(), []sdk.Msg{msg}, user.SetGasLimit(1000000), user.SetFee(4000))
+	require.NoError(t, err)
+	require.Equal(t, abci.CodeTypeOK, res.Code)
+}
 
-	// sign and submit the transactions
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			txClient, err := user.SetupTxClient(cctx.GoContext(), cctx.Keyring, cctx.GRPCClient, enc)
+// continuousVesting locks the whole genesis balance of addr in a continuous
+// vesting account.
+func continuousVesting(t *testing.T, cdc codec.Codec, addr sdk.AccAddress, start, end time.Time) genesis.Modifier {
+	return func(state map[string]json.RawMessage) map[string]json.RawMessage {
+		balance := sdk.NewCoins(sdk.NewInt64Coin(params.BondDenom, testnode.DefaultInitialBalance+1))
+		var authGenState authtypes.GenesisState
+		cdc.MustUnmarshalJSON(state[authtypes.ModuleName], &authGenState)
+		accounts, err := authtypes.UnpackAccounts(authGenState.Accounts)
+		require.NoError(t, err)
+		for i, acc := range accounts {
+			if !acc.GetAddress().Equals(addr) {
+				continue
+			}
+			accounts[i], err = vestingtypes.NewContinuousVestingAccount(acc.(*authtypes.BaseAccount), balance, start.Unix(), end.Unix())
 			require.NoError(t, err)
-			msgs, _ := tt.msgFunc()
-			// SubmitTx polls TxStatus until the tx is committed and returns an
-			// error if the execution code is not OK, so a successful response
-			// already confirms inclusion. Querying GetTx here would be flaky
-			// because the tx indexer can lag behind the TxStatus commit signal,
-			// producing intermittent "tx not found" errors.
-			res, err := txClient.SubmitTx(cctx.GoContext(), msgs, user.SetGasLimit(1000000), user.SetFee(4000))
-			require.NoError(t, err)
-			require.NotNil(t, res)
-			assert.Equal(t, abci.CodeTypeOK, res.Code)
-		})
+		}
+		authGenState.Accounts, err = authtypes.PackAccounts(accounts)
+		require.NoError(t, err)
+		state[authtypes.ModuleName] = cdc.MustMarshalJSON(&authGenState)
+		return state
 	}
 }
