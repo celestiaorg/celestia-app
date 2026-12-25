@@ -12,6 +12,7 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	vestingtypes "github.com/cosmos/cosmos-sdk/x/auth/vesting/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -70,6 +71,8 @@ func checkDeterministicMsg(msg sdk.Msg) error {
 		if p := m.Params.MaxDepositPeriod; p != nil && *p <= 0 {
 			return sdkerrors.ErrInvalidRequest.Wrap("gov max_deposit_period must be positive")
 		}
+	case *vestingtypes.MsgCreateVestingAccount:
+		return sdkerrors.ErrNotSupported.Wrapf("%s is not supported", sdk.MsgTypeURL(msg))
 	case *distrtypes.MsgFundCommunityPool:
 		return checkDepositDenoms(msg, m.Amount)
 	case *distrtypes.MsgDepositValidatorRewardsPool:
