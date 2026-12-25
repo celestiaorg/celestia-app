@@ -12,12 +12,16 @@ jobs:
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
+      - name: Check the release tag and set GORELEASER_CURRENT_TAG
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]
+          echo "GORELEASER_CURRENT_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
         with:
           fetch-depth: 0
       - run: git fetch --force --tags
-      - name: Set GORELEASER_CURRENT_TAG in GitHub env
-        run: echo "GORELEASER_CURRENT_TAG=${{ github.event.release.tag_name }}" >> $GITHUB_ENV
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 #v7.1.0
         with:
           go-version-file: 'go.mod'
@@ -42,6 +46,12 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Check the release tag and set GORELEASER_CURRENT_TAG
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]
+          echo "GORELEASER_CURRENT_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
       - name: Free disk space
         run: |
           set -euxo pipefail
@@ -51,8 +61,6 @@ jobs:
         with:
           fetch-depth: 0
       - run: git fetch --force --tags
-      - name: Set GORELEASER_CURRENT_TAG in GitHub env
-        run: echo "GORELEASER_CURRENT_TAG=${{ github.event.release.tag_name }}" >> $GITHUB_ENV
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 #v7.1.0
         with:
           go-version-file: 'go.mod'
