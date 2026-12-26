@@ -158,19 +158,27 @@ Relayers point Hermes at the new chain-id: rename the chain in the Hermes config
 
 Hyperlane state does not depend on the chain-id and carries over: mailboxes, the delivered set and collateral. A message delivered before the halt can't be delivered again.
 
+### Old node at height E
+
+Agents read the old chain only from a node that stays at height E. A node that has stored block E+1 executes it when it starts, and an agent that reads it can sign or deliver a message that is not on the new chain.
+
+For a planned restart, prepare the node before the halt: see item 3 of [Planned restart](#planned-restart). Otherwise:
+
+1. Isolate the node in `config/config.toml` as in item 5 of [Before the restart](#before-the-restart) and restart it. Compare the block height in `status` and the app height in `abci_info`. Then stop the node.
+2. If both heights are E, go to item 5. If the RPC does not answer, or if a height is below E, do not use the node.
+3. If the app height is above E, run `celestia-appd rollback --home <NODE_HOME> --height <E>`. Do not use `recovery.sh rollback`: it starts the node, which then executes block E+1 again.
+4. Run `celestia-appd rollback --home <NODE_HOME> --height <E> --hard`. It deletes block E+1.
+5. Start the node and check that `status` and `abci_info` both show E. If one does not, do not connect an agent.
+
+The transaction index keeps results above E after a rollback, so do not use `tx_search` for heights above E. The rollback was tested on a local network, without agents.
+
+### Hyperlane agents
+
 Relayer operators run these steps; we tell them when. Hyperlane validators that sign for Celestia read the old chain from their own old node, never from ours: an archive can make a validator sign a forged checkpoint.
 
 When E is the tip, the relayer keeps its database:
 
-1. Point the relayer's Celestia endpoints (`rpcUrls`, `grpcUrls`, `restUrls`) at an archive node, set `reorgPeriod` of the Celestia chain to 0 and restart it. An agent indexes only up to `reorgPeriod` blocks below the tip, and the public Hyperlane registry lists 1 for Celestia, so on a halted chain it otherwise stops below E. The value 0 is not tested. The relayer delivers the messages sent before the halt. If C is above E, use an archive trimmed to E, prepared like this:
-   - do not use `recovery.sh rollback` for it. It keeps block E+1, which the node executes again when it starts, and the relayer would then read messages that are not on the new chain;
-   - isolate the archive in `config/config.toml` as in item 5 of [Before the restart](#before-the-restart), and stop it;
-   - if C is above E+1, run `celestia-appd rollback --home <NODE_HOME> --height <E>`;
-   - then run `celestia-appd rollback --home <NODE_HOME> --height <E> --hard`, which also deletes block E+1;
-   - start the archive and check that `status` and `abci_info` both show height E. Check it again before item 3. If one shows a higher height, do not connect the relayer. If it was connected, do not use its database on the new chain;
-   - the transaction index still has results above E. Do not use `tx_search` on this archive for heights above E.
-
-   The rollback was tested on a local network, without a relayer.
+1. Point the relayer's Celestia endpoints (`rpcUrls`, `grpcUrls`, `restUrls`) at an archive node, set `reorgPeriod` of the Celestia chain to 0 and restart it. An agent indexes only up to `reorgPeriod` blocks below the tip, and the public Hyperlane registry lists 1 for Celestia, so on a halted chain it otherwise stops below E. The value 0 is not tested. The relayer delivers the messages sent before the halt. The archive must be [prepared at height E](#old-node-at-height-e). Check its heights again before item 3. If one was above E while the relayer was connected, do not use the relayer's database on the new chain.
 2. Wait until `hyperlane_contract_sync_block_height` reaches E for every Celestia data type. Switching earlier silently drops events.
 3. Point the endpoints at the new chain, set `reorgPeriod` back, set `index.from` of the Celestia chain to I, and restart the relayer.
 
@@ -185,8 +193,8 @@ Validator operators that sign Celestia checkpoints run their own steps; we tell 
 When E is the tip, the validator keeps its database and checkpoints:
 
 1. Do not move the validator's own old node to the new chain yet, or first keep a copy of its data from which it can run isolated, as in item 5 of [Before the restart](#before-the-restart) and without a validator key. With `index.from` set to I, the validator can't read an older message again, so a message it has not signed stays undeliverable. The old node must still hold the blocks that the validator has not indexed, and must have run with `discard_abci_responses = false` and `indexer = "kv"`. Changing these settings after the halt does not bring the events back. If the node does not meet this, the operator needs another node of the old chain that does and that the operator runs: a validator must not sign from a node of someone else. Without one, do not continue.
-2. Check that the app height of that old node is E. If it executed a block above E, do not use it: the validator would sign messages that are not on the new chain. For a planned restart, prepare this node before the halt as in item 3 of [Planned restart](#planned-restart), because a node that has stored block U can't start again at E. Then set `reorgPeriod` of the Celestia chain to 0, as for the relayer, and restart the validator against that node. Run it until `hyperlane_contract_sync_block_height` reaches E for every Celestia data type. Without this change it does not sign a message in block E.
-3. Check that its checkpoint storage has a checkpoint for every message up to E: the latest-index pointer (`index.json` in a local storage) is the merkle tree hook's count at E minus 1, and no index below it that the validator had to sign is missing. If one is missing, do not continue.
+2. [Prepare that old node at height E](#old-node-at-height-e), without a consensus validator key. For a planned restart, do this before the halt. Then set `reorgPeriod` of the Celestia chain to 0, as for the relayer, and restart the validator against that node. Run it until `hyperlane_contract_sync_block_height` reaches E for every Celestia data type. Without this change it does not sign a message in block E.
+3. Check the heights of the old node again. Then check that its checkpoint storage has a checkpoint for every message up to E: the latest-index pointer (`index.json` in a local storage) is the merkle tree hook's count at E minus 1, and no index below it that the validator had to sign is missing. If one is missing, or if there is a checkpoint for a message above E, do not continue and tell the protocol team.
 4. Point its Celestia endpoints at its own node on the new chain, set `reorgPeriod` back, set `index.from` of the Celestia chain to I, and restart it. It signs the new messages and reports no reorg.
 
 The e2e test signs the last message before the halt; a validator that is behind at the halt is not tested.
