@@ -5,6 +5,7 @@ import (
 
 	errorsmod "cosmossdk.io/errors"
 	"cosmossdk.io/math"
+	storetypes "cosmossdk.io/store/types"
 	"github.com/celestiaorg/celestia-app/v13/fibre"
 	"github.com/celestiaorg/celestia-app/v13/fibre/validator"
 	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
@@ -144,41 +145,10 @@ func (ms msgServer) PayForFibre(goCtx context.Context, msg *types.MsgPayForFibre
 		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "payment promise validation failed: %s", err)
 	}
 
-	// Perform stateful verification (escrow account, balance, not already processed)
-	_, err := ms.ValidatePaymentPromiseStateful(ctx, &msg.PaymentPromise)
+	signerAddr, err := ms.settlePromise(ctx, &msg.PaymentPromise, &pp)
 	if err != nil {
-		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "payment promise stateful verification failed: %s", err)
-	}
-
-	promiseHash, err := pp.Hash()
-	if err != nil {
-		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "failed to hash payment promise: %s", err)
-	}
-
-	// Get escrow account for the payment promise signer
-	signerPubKey := msg.PaymentPromise.SignerPublicKey
-	signerAddr := sdk.AccAddress(signerPubKey.Address()).String()
-
-	escrowAccount, found := ms.GetEscrowAccount(ctx, signerAddr)
-	if !found {
-		return nil, errorsmod.Wrapf(sdkerrors.ErrNotFound, "escrow account not found for signer: %s", signerAddr)
-	}
-
-	// Calculate payment amount based on blob size and gas per byte
-	paymentAmount := ms.calculatePaymentAmount(ctx, msg.PaymentPromise.BlobSize)
-
-	// Deduct payment from escrow account (may reduce pending withdrawals if needed)
-	if err := ms.deductPaymentFromEscrow(ctx, &escrowAccount, paymentAmount); err != nil {
 		return nil, err
 	}
-
-	// Record processed payment
-	processedPayment := types.ProcessedPayment{
-		PaymentPromiseHash: promiseHash,
-		ProcessedAt:        ctx.BlockTime(),
-		CreationTimestamp:  msg.PaymentPromise.CreationTimestamp,
-	}
-	ms.SetProcessedPayment(ctx, processedPayment)
 
 	// ProcessProposal returns only ACCEPT or REJECT, and its per-transaction
 	// event manager is discarded. FinalizeBlock still emits the payment event.
@@ -194,6 +164,79 @@ func (ms msgServer) PayForFibre(goCtx context.Context, msg *types.MsgPayForFibre
 	}
 
 	return &types.MsgPayForFibreResponse{}, nil
+}
+
+// settlePromise charges the escrow account of the promise signer and records the
+// promise as processed. pp is the internal format of promise; the caller
+// validates it statelessly. It returns the address of the promise signer.
+func (ms msgServer) settlePromise(ctx sdk.Context, promise *types.PaymentPromise, pp *fibre.PaymentPromise) (string, error) {
+	// Perform stateful verification (escrow account, balance, not already processed)
+	_, err := ms.ValidatePaymentPromiseStateful(ctx, promise)
+	if err != nil {
+		return "", errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "payment promise stateful verification failed: %s", err)
+	}
+
+	promiseHash, err := pp.Hash()
+	if err != nil {
+		return "", errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "failed to hash payment promise: %s", err)
+	}
+
+	// Get escrow account for the payment promise signer
+	signerPubKey := promise.SignerPublicKey
+	signerAddr := sdk.AccAddress(signerPubKey.Address()).String()
+
+	escrowAccount, found := ms.GetEscrowAccount(ctx, signerAddr)
+	if !found {
+		return "", errorsmod.Wrapf(sdkerrors.ErrNotFound, "escrow account not found for signer: %s", signerAddr)
+	}
+
+	// Calculate payment amount based on blob size and gas per byte
+	paymentAmount := ms.calculatePaymentAmount(ctx, promise.BlobSize)
+
+	// Deduct payment from escrow account (may reduce pending withdrawals if needed)
+	if err := ms.deductPaymentFromEscrow(ctx, &escrowAccount, paymentAmount); err != nil {
+		return "", err
+	}
+
+	// Record processed payment
+	processedPayment := types.ProcessedPayment{
+		PaymentPromiseHash: promiseHash,
+		ProcessedAt:        ctx.BlockTime(),
+		CreationTimestamp:  promise.CreationTimestamp,
+	}
+	ms.SetProcessedPayment(ctx, processedPayment)
+	return signerAddr, nil
+}
+
+// CheckSettlement returns an error if promise cannot settle, if it settles with
+// less than gasReserve left on the gas meter of ctx, or if it needs more than
+// CheckTxSettlementGasBudget gas. It changes neither the state nor the gas meter
+// of ctx. It does not validate promise statelessly.
+func (k Keeper) CheckSettlement(ctx sdk.Context, promise *types.PaymentPromise, gasReserve uint64) (err error) {
+	pp := fibre.PaymentPromise{}
+	if err := pp.FromProto(promise); err != nil {
+		return errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "failed to convert payment promise: %s", err)
+	}
+	remaining := ctx.GasMeter().GasRemaining()
+	available := min(remaining, types.CheckTxSettlementGasBudget)
+	defer func() {
+		if r := recover(); r != nil {
+			oog, ok := r.(storetypes.ErrorOutOfGas)
+			if !ok {
+				panic(r)
+			}
+			err = errorsmod.Wrapf(sdkerrors.ErrOutOfGas, "the settlement of the payment promise needs more than the available %d gas: %s", available, oog.Descriptor)
+		}
+	}()
+	meter := storetypes.NewGasMeter(available)
+	branch, _ := ctx.WithGasMeter(meter).CacheContext()
+	if _, err := (msgServer{Keeper: k}).settlePromise(branch, promise, &pp); err != nil {
+		return err
+	}
+	if left := remaining - meter.GasConsumed(); left < gasReserve {
+		return errorsmod.Wrapf(sdkerrors.ErrOutOfGas, "gas left after the settlement of the payment promise is %d, need %d", left, gasReserve)
+	}
+	return nil
 }
 
 // ValidatePayForFibreSignatures verifies the payment promise and validator signatures.
