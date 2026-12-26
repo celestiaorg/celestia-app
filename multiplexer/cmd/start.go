@@ -131,12 +131,12 @@ func getState(cfg *cmtcfg.Config) (chainId string, appVersion uint64, err error)
 }
 
 // previousAppVersion returns the app version of the last block, and true, if
-// that block switched to appVersion, another embedded binary serves appVersion,
-// and that binary has not committed a block yet.
+// an embedded binary ran that block, the block switched to appVersion, and the
+// app that serves appVersion has not committed a block yet.
 func previousAppVersion(cfg *cmtcfg.Config, appDBBackend db.BackendType, versions abci.Versions, appVersion uint64) (uint64, bool, error) {
 	next, err := versions.GetForAppVersion(appVersion)
-	if err != nil {
-		return 0, false, nil // served by the native app, or reported by the multiplexer
+	if err != nil && !errors.Is(err, abci.ErrNoVersionFound) { // ErrNoVersionFound means the native app
+		return 0, false, nil // reported by the multiplexer
 	}
 
 	stateDB, err := openDBM(cfg)

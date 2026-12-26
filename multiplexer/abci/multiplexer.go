@@ -297,11 +297,8 @@ func (m *Multiplexer) startApp() error {
 }
 
 // syncAppVersion switches to the app version in the app's committed state when
-// it is newer than the one from CometBFT state. This happens when the node
-// stopped after the app committed an upgrade but before CometBFT saved its state.
-// It also switches after StartWithPreviousApp. In both cases the running
-// embedded app wrote the last committed block, so its Info answer is kept until
-// the next app commits, as in Commit.
+// it is newer than the one from CometBFT state, and after StartWithPreviousApp.
+// It keeps the Info answer of the embedded app until the next app commits.
 func (m *Multiplexer) syncAppVersion() error {
 	app, err := m.getApp()
 	if err != nil {
@@ -315,6 +312,9 @@ func (m *Multiplexer) syncAppVersion() error {
 	if appVersion <= m.appVersion {
 		return nil
 	}
+
+	// The node stopped after the running app committed the upgrade block and
+	// before the next app committed a block.
 
 	m.logger.Info("switching to app version from committed app state", "from_app_version", m.appVersion, "to_app_version", appVersion)
 	m.appVersion = appVersion
