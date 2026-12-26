@@ -78,8 +78,8 @@ func NewAnteHandler(
 		// Reject fibre escrow deposits that would create legacy escrows in
 		// CheckTx, recheck, simulation and PrepareProposal only.
 		fibreante.NewFibreLegacyEscrowDecorator(),
-		// Reject governance votes from accounts without bonded stake in CheckTx,
-		// recheck, simulation and PrepareProposal only.
+		// Reject governance votes from accounts with too little bonded stake in
+		// CheckTx, recheck, simulation and PrepareProposal only.
 		NewVoterStakeDecorator(stakingKeeper),
 		// Charge deterministic gas for MsgPayForFibre checks.
 		fibreante.NewFibreSignatureGasDecorator(),
