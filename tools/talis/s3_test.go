@@ -113,3 +113,16 @@ func TestCopyFileSetsModeOfExistingFile(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "new", string(got))
 }
+
+func TestCopyFileKeepsNarrowerMode(t *testing.T) {
+	dir := t.TempDir()
+	src, dest := filepath.Join(dir, "src"), filepath.Join(dir, "dest")
+	require.NoError(t, os.WriteFile(src, []byte("new"), 0o600))
+	require.NoError(t, os.WriteFile(dest, []byte("old"), 0o600))
+
+	require.NoError(t, copyFile(src, dest, 0o755))
+
+	info, err := os.Stat(dest)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
