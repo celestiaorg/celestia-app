@@ -1,6 +1,7 @@
 package fibre
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -15,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	pebbledb "github.com/cockroachdb/pebble/v2"
+	gogoproto "github.com/cosmos/gogoproto/proto"
 )
 
 const (
@@ -41,10 +43,9 @@ const (
 	// a knob, so packing stays a single setting.
 	packedFlushDelay = 250 * time.Millisecond
 	// maxPackedPruneSpread bounds how far apart the prune times of the shards
-	// in one packed object may be. Each member's occupancy is released at its
-	// own prune, but the object stays until its last member's, so this bounds
-	// how long released bytes stay in the bucket: a late member cannot pin the
-	// bytes of early ones and let the bucket outgrow the storage budget.
+	// in one packed object may be. The object and the occupancy of its members
+	// stay until the last member expires, so this bounds how long a late member
+	// can hold the storage budget of early ones.
 	maxPackedPruneSpread = pruneInterval
 )
 
@@ -87,9 +88,13 @@ type packedBackend struct {
 	// minPruneAt and maxPruneAt span the prune times of the queued shards.
 	minPruneAt, maxPruneAt time.Time
 
-	// deleteMu serializes member-set updates during pruning. It is separate
-	// from mu so a slow object DELETE never blocks uploads.
+	// deleteMu serializes member-set updates during pruning and guards expired.
+	// It is separate from mu so a slow object DELETE never blocks new batches.
 	deleteMu sync.Mutex
+	// expired holds the members of each packed object that a prune pass found
+	// expired, until the object is deleted. After a restart, the next prune
+	// pass fills it again.
+	expired map[[packIDSize]byte]map[string]struct{}
 }
 
 // packedRequest is one shard awaiting packing. The caller blocks on done and
@@ -107,7 +112,7 @@ type packedRequest struct {
 }
 
 func newPackedBackend(object *objectBackend, db *pebbledb.DB, shardsPerObject int) *packedBackend {
-	return &packedBackend{object: object, db: db, shardsPerObject: shardsPerObject, flushDelay: packedFlushDelay}
+	return &packedBackend{object: object, db: db, shardsPerObject: shardsPerObject, flushDelay: packedFlushDelay, expired: make(map[[packIDSize]byte]map[string]struct{})}
 }
 
 func packMetaKey(packID [packIDSize]byte) []byte {
@@ -364,6 +369,7 @@ func (b *packedBackend) upload(requests []*packedRequest) error {
 	// A re-stored shard's old object is normally gone already; delete it in
 	// case it is not. A failure here only leaks the object, never a shard.
 	for _, oldID := range emptied {
+		delete(b.expired, oldID)
 		_ = b.deleteObject(context.Background(), oldID)
 	}
 	return nil
@@ -448,33 +454,125 @@ func (b *packedBackend) get(ctx context.Context, marker []byte) (*types.BlobShar
 	return b.object.getShard(ctx, b.packObjectKey(packID), &rng, size)
 }
 
-// delete removes the shard from its object's member set and deletes the object
-// once its last shard is gone. It is idempotent: removing a member already
-// absent is a no-op, so a retry after a crash never double-frees or drops an
-// object that still has live shards. It leaves the shard marker in place for
-// the caller (pruning) to delete.
-func (b *packedBackend) delete(ctx context.Context, marker, promiseHash []byte) error {
-	packID, _, _, err := decodePackedShardMarker(marker)
-	if err != nil {
-		return err
-	}
-
+// deleteExpired records that the shards at indices have expired and deletes each
+// object whose members have all expired. It returns the indices of the shards
+// that are gone. The shards of an object that still has a live member, or whose
+// DELETE failed, keep their markers and with them their occupancy, so the
+// occupancy never drops below the bytes in the bucket; the next prune pass
+// retries them. It leaves the markers of deleted shards for the caller (pruning)
+// to delete, and is idempotent, so a retry after a crash is safe.
+func (b *packedBackend) deleteExpired(ctx context.Context, shards []markedShard, indices []int) (deleted []int, err error) {
+	var packIDs [][packIDSize]byte
+	byPack := make(map[[packIDSize]byte][]int)
 	b.deleteMu.Lock()
-	defer b.deleteMu.Unlock()
-	batch := b.db.NewBatch()
-	defer batch.Close()
-	empty, err := b.removeMembers(batch, packID, [][]byte{promiseHash})
-	if err != nil {
-		return err
+	for _, i := range indices {
+		packID, _, _, decodeErr := decodePackedShardMarker(shards[i].marker)
+		if decodeErr != nil {
+			err = cmp.Or(err, decodeErr)
+			continue
+		}
+		if byPack[packID] == nil {
+			packIDs = append(packIDs, packID)
+		}
+		byPack[packID] = append(byPack[packID], i)
+		if b.expired[packID] == nil {
+			b.expired[packID] = make(map[string]struct{})
+		}
+		b.expired[packID][string(shards[i].id.promiseHash)] = struct{}{}
 	}
-	if empty {
-		// Delete the object before its member set, so a failed DELETE is
-		// retried at the next prune instead of leaking the object.
-		if err := b.deleteObject(ctx, packID); err != nil {
-			return err
+	b.deleteMu.Unlock()
+	for _, packID := range packIDs {
+		if ctx.Err() != nil {
+			return deleted, errors.Join(err, ctx.Err())
+		}
+		gone, deleteErr := b.deleteIfExpired(ctx, packID)
+		if deleteErr != nil {
+			err = cmp.Or(err, deleteErr)
+			continue
+		}
+		if gone {
+			deleted = append(deleted, byPack[packID]...)
 		}
 	}
-	return batch.Commit(pebbledb.Sync)
+	return deleted, err
+}
+
+// deleteIfExpired deletes a packed object and its member set if all members have
+// expired or are stored elsewhere, and reports whether the object is gone. It
+// holds deleteMu for one object only, so uploads can commit between deletions.
+func (b *packedBackend) deleteIfExpired(ctx context.Context, packID [packIDSize]byte) (bool, error) {
+	b.deleteMu.Lock()
+	defer b.deleteMu.Unlock()
+	metaData, closer, err := b.db.Get(packMetaKey(packID))
+	if errors.Is(err, pebbledb.ErrNotFound) {
+		delete(b.expired, packID)
+		return true, nil // already deleted
+	}
+	if err != nil {
+		return false, err
+	}
+	defer closer.Close()
+	members, err := decodePackMembers(metaData)
+	if err != nil {
+		return false, err
+	}
+	for _, hash := range members {
+		if _, ok := b.expired[packID][string(hash)]; ok {
+			continue
+		}
+		if live, err := b.isMember(packID, hash); err != nil || live {
+			return false, err
+		}
+	}
+	// Delete the object before its member set, so a failed DELETE is retried at
+	// the next prune instead of leaking the object.
+	if err := b.deleteObject(ctx, packID); err != nil {
+		return false, err
+	}
+	if err := b.db.Delete(packMetaKey(packID), pebbledb.Sync); err != nil {
+		return false, err
+	}
+	delete(b.expired, packID)
+	return true, nil
+}
+
+// isMember reports whether the current marker of a stored shard still points to
+// packID. The plain write path replaces a marker without a change to the member set.
+func (b *packedBackend) isMember(packID [packIDSize]byte, promiseHash []byte) (bool, error) {
+	ppData, closer, err := b.db.Get(promiseKey(promiseHash))
+	if errors.Is(err, pebbledb.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer closer.Close()
+	var promise types.PaymentPromise
+	if err := gogoproto.Unmarshal(ppData, &promise); err != nil {
+		return false, fmt.Errorf("unmarshaling payment promise: %w", err)
+	}
+	var commitment Commitment
+	if len(promise.Commitment) != len(commitment) {
+		return false, fmt.Errorf("%w: stored commitment has %d bytes", ErrStoreIntegrity, len(promise.Commitment))
+	}
+	copy(commitment[:], promise.Commitment)
+	marker, markerCloser, err := b.db.Get(shardKey(commitment, promiseHash))
+	if errors.Is(err, pebbledb.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer markerCloser.Close()
+	tag, _, err := decodeShardMarkerBackend(marker)
+	if err != nil {
+		return false, err
+	}
+	if tag != packedObjectBackendTag {
+		return false, nil
+	}
+	current, _, _, err := decodePackedShardMarker(marker)
+	return current == packID, err
 }
 
 // Close flushes any partial batch, uploading it, and waits for every in-flight
