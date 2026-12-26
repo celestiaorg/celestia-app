@@ -360,7 +360,7 @@ func (cfg Config) SaveFile(configFilePath string) (err error) {
 		return err
 	}
 
-	cfgFile, err := os.OpenFile(configFilePath, os.O_RDWR|os.O_CREATE|os.O_SYNC, 0o755)
+	cfgFile, err := os.OpenFile(configFilePath, os.O_RDWR|os.O_CREATE|os.O_SYNC, 0o600)
 	if err != nil {
 		return err
 	}
@@ -369,6 +369,12 @@ func (cfg Config) SaveFile(configFilePath string) (err error) {
 			err = errors.Join(err, fmt.Errorf("failed to close config file: %w", closeErr))
 		}
 	}()
+
+	// The config can hold credentials. The mode above does not apply to an
+	// existing file.
+	if err := cfgFile.Chmod(0o600); err != nil {
+		return err
+	}
 
 	// Write the config to the file
 	encoder := json.NewEncoder(cfgFile)
