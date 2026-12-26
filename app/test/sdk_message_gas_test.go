@@ -30,6 +30,7 @@ import (
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	icatypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
 	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
 	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
@@ -243,8 +244,14 @@ func TestSDKMessageGasFloorBelowCheapHonestMessages(t *testing.T) {
 		require.NoError(t, signers[i].IncrementSequence(accounts[i]))
 	}
 
-	// Setup: n proposals in voting period, n fee grants from each of 0 and 1,
-	// and authz grants from 1 to 2.
+	// Setup: bonded stake for the voters 0 and 1, n proposals in voting period,
+	// n fee grants from each of 0 and 1, and authz grants from 1 to 2.
+	validators, err := testApp.StakingKeeper.GetBondedValidatorsByPower(testApp.NewContext(true))
+	require.NoError(t, err)
+	for voter := range 2 {
+		stake := sdk.NewInt64Coin(appconsts.BondDenom, 1_000_000)
+		commit(voter, stakingtypes.NewMsgDelegate(addrs[voter].String(), validators[0].GetOperator(), stake))
+	}
 	props := make([]sdk.Msg, n)
 	deposit := sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, math.NewInt(10_000_000_000)))
 	govAddr := authtypes.NewModuleAddress(govtypes.ModuleName)
