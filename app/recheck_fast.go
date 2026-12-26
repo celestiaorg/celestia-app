@@ -267,8 +267,11 @@ func (f *fastRecheck) replay(ctx sdk.Context, rec *fastRecord) (*abci.ResponseCh
 		return nil, false
 	}
 	if rec.promise != nil {
-		ctx := ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
-		if _, err := f.app.FibreKeeper.ValidatePaymentPromiseStateful(ctx, rec.promise); err != nil {
+		// The settlement also reads and writes the fee collector's balance, here
+		// before the fee moves: leave gas for the digits that the fee adds to it.
+		reserve := fibretypes.CheckTxSettlementGasReserve + uint64(read+write)*uint64(len(fbNew)-len(fbRaw))
+		ctx := ctx.WithGasMeter(storetypes.NewGasMeter(rec.gasWanted - uint64(gasUsed)))
+		if err := f.app.FibreKeeper.CheckSettlement(ctx, rec.promise, reserve); err != nil {
 			return nil, false
 		}
 	}
@@ -332,4 +335,13 @@ func (k untracedPromises) ValidatePaymentPromiseStateful(ctx sdk.Context, p *fib
 		defer func() { tr.paused = false }()
 	}
 	return k.Keeper.ValidatePaymentPromiseStateful(ctx, p)
+}
+
+// CheckSettlement runs outside the trace for the same reason. It branches the
+// store, which a trace cannot follow.
+func (k untracedPromises) CheckSettlement(ctx sdk.Context, p *fibretypes.PaymentPromise, gasReserve uint64) error {
+	if ms, ok := ctx.MultiStore().(traceMS); ok {
+		ctx = ctx.WithMultiStore(ms.cms)
+	}
+	return k.Keeper.CheckSettlement(ctx, p, gasReserve)
 }
