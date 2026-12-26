@@ -25,6 +25,22 @@ func EstimateGasForPayForFibre(blobSize uint32) uint64 {
 	return appconsts.PFBFibreGasFixedCost + appconsts.PFBFibreGasPerChunk*chunks
 }
 
+// CheckTxSettlementGasReserve is the gas that a pay-for-fibre tx must have left
+// after CheckTx settles it on a discarded branch. It covers the circuit breaker
+// lookup of the message router (1,000 gas) and the bank balances that other txs
+// and the begin blockers change before FinalizeBlock runs the tx: up to 33 gas
+// more per digit for each of the four balances that the ante handler and the
+// settlement read and write, plus the write of a fee collector balance that was
+// zero.
+const CheckTxSettlementGasReserve uint64 = 7_500
+
+// CheckTxSettlementGasBudget is the most gas that CheckTx and recheck spend to
+// settle a promise on a discarded branch. A settlement without pending
+// withdrawals uses less than half of it. Each pending withdrawal that a
+// settlement reduces adds gas, so CheckTx rejects a pay-for-fibre tx for an
+// escrow whose settlement must reduce many of them.
+const CheckTxSettlementGasBudget uint64 = 100_000
+
 // EstimateGasForPayForFibreSignatureVerification returns fixed plus per signature ante gas.
 func EstimateGasForPayForFibreSignatureVerification(validatorSignatureCount uint64) uint64 {
 	return appconsts.PFFibreTxGasFixedCost +

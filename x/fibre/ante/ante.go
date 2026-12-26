@@ -13,6 +13,7 @@ var (
 	_ sdk.AnteDecorator = FibreSignatureGasDecorator{}
 	_ sdk.AnteDecorator = FibreSignatureVerificationDecorator{}
 	_ sdk.AnteDecorator = FibreStatefulValidationDecorator{}
+	_ sdk.AnteDecorator = FibreSettlementGasDecorator{}
 )
 
 // FibreSignatureGasDecorator charges gas for MsgPayForFibre signature checks.
@@ -146,6 +147,39 @@ func (d FibreStatefulValidationDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx,
 
 	// Read-only check; infinite gas so a low tx gas limit cannot bypass it.
 	if _, err := d.k.ValidatePaymentPromiseStateful(withInfiniteGasMeter(ctx), &msg.PaymentPromise); err != nil {
+		return ctx, err
+	}
+	return next(ctx, tx, simulate)
+}
+
+// FibreSettlementKeeper checks that a payment promise settles within the gas
+// left on ctx, without changing any state.
+type FibreSettlementKeeper interface {
+	CheckSettlement(ctx sdk.Context, promise *fibretypes.PaymentPromise, gasReserve uint64) error
+}
+
+// FibreSettlementGasDecorator keeps MsgPayForFibre txs whose gas limit does not
+// cover their settlement, or whose settlement costs more than CheckTx spends on
+// it, out of the mempool. It runs only in CheckTx and recheck, which do not run
+// messages.
+//
+// Contract: must be the last decorator, so that the gas left on the meter is
+// what the message has in FinalizeBlock.
+type FibreSettlementGasDecorator struct {
+	k FibreSettlementKeeper
+}
+
+// NewFibreSettlementGasDecorator returns a new FibreSettlementGasDecorator.
+func NewFibreSettlementGasDecorator(k FibreSettlementKeeper) FibreSettlementGasDecorator {
+	return FibreSettlementGasDecorator{k: k}
+}
+
+func (d FibreSettlementGasDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
+	msg := fibretypes.PayForFibreMsg(tx)
+	if msg == nil || simulate || !ctx.IsCheckTx() {
+		return next(ctx, tx, simulate)
+	}
+	if err := d.k.CheckSettlement(ctx, &msg.PaymentPromise, fibretypes.CheckTxSettlementGasReserve); err != nil {
 		return ctx, err
 	}
 	return next(ctx, tx, simulate)
