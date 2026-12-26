@@ -260,9 +260,8 @@ func (f *fastRecheck) replay(ctx sdk.Context, rec *fastRecord) (*abci.ResponseCh
 		read*int64(len(pbRaw)-rec.lens[0]) + write*int64(len(pbNew)-rec.lens[1]) +
 		read*int64(len(fbRaw)-rec.lens[2]) + write*int64(len(fbNew)-rec.lens[3])
 	// A blob tx must also have its blob gas left after the ante gas, which is
-	// what MinGasPFBDecorator checks. gasUsed is the gas at the end of the ante,
-	// slightly more than at that decorator, so a tx this close to its gas
-	// limit takes the full ante, which gives the exact answer.
+	// what MinGasPFBDecorator checks at the end of the ante. The full ante gives
+	// the error of a tx that does not.
 	if gasUsed+int64(rec.blobGas) > int64(rec.gasWanted) {
 		return nil, false
 	}
