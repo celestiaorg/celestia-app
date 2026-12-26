@@ -9,6 +9,7 @@ import (
 	testutil "github.com/celestiaorg/celestia-app/v12/test/util"
 	"github.com/celestiaorg/celestia-app/v12/test/util/testfactory"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
@@ -18,8 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestVoteRequiresBondedStake checks that only accounts with stake on a bonded
-// validator, and bonded validators, can vote on a proposal.
+// TestVoteRequiresBondedStake checks that only accounts with at least 1 TIA on
+// bonded validators, and bonded validators, can vote on a proposal.
 func TestVoteRequiresBondedStake(t *testing.T) {
 	accounts := testfactory.GenerateAccounts(1)
 	testApp, kr := testutil.SetupTestAppWithGenesisValSet(app.DefaultConsensusParams(), accounts...)
@@ -40,6 +41,17 @@ func TestVoteRequiresBondedStake(t *testing.T) {
 		require.NoError(t, err)
 	}
 
+	delegateToSecondValidator := func(ctx sdk.Context, amount int64) {
+		operator := sdk.ValAddress(ed25519.GenPrivKey().PubKey().Address())
+		second, err := stakingtypes.NewValidator(operator.String(), ed25519.GenPrivKey().PubKey(), stakingtypes.Description{})
+		require.NoError(t, err)
+		second.Status = stakingtypes.Bonded
+		require.NoError(t, testApp.StakingKeeper.SetValidator(ctx, second))
+		require.NoError(t, testApp.StakingKeeper.Hooks().AfterValidatorCreated(ctx, operator))
+		_, err = testApp.StakingKeeper.Delegate(ctx, account, math.NewInt(amount), stakingtypes.Unbonded, second, true)
+		require.NoError(t, err)
+	}
+
 	for _, tc := range []struct {
 		name  string
 		voter sdk.AccAddress
@@ -56,6 +68,25 @@ func TestVoteRequiresBondedStake(t *testing.T) {
 		}},
 		{name: "delegation to a bonded validator", voter: account, setup: func(ctx sdk.Context) {
 			delegate(ctx, 1_000_000)
+		}, valid: true},
+		{name: "delegation below the minimum", voter: account, setup: func(ctx sdk.Context) {
+			delegate(ctx, 999_999)
+		}},
+		{name: "delegations that reach the minimum together", voter: account, setup: func(ctx sdk.Context) {
+			delegate(ctx, 500_000)
+			delegateToSecondValidator(ctx, 500_000)
+		}, valid: true},
+		{name: "delegations that are below the minimum together", voter: account, setup: func(ctx sdk.Context) {
+			delegate(ctx, 500_000)
+			delegateToSecondValidator(ctx, 499_999)
+		}},
+		{name: "minimum delegation to a validator that was slashed before", voter: account, setup: func(ctx sdk.Context) {
+			val, err := testApp.StakingKeeper.GetValidator(ctx, valAddr)
+			require.NoError(t, err)
+			val.Tokens = val.Tokens.MulRaw(98).QuoRaw(100).SubRaw(1)
+			require.NoError(t, testApp.StakingKeeper.SetValidator(ctx, val))
+			_, err = testApp.StakingKeeper.Delegate(ctx, account, math.NewInt(1_000_000), stakingtypes.Unbonded, val, true)
+			require.NoError(t, err)
 		}, valid: true},
 		{name: "bonded validator without a self-delegation", voter: sdk.AccAddress(valAddr), setup: func(ctx sdk.Context) {
 			delegations, err := testApp.StakingKeeper.GetDelegatorDelegations(ctx, sdk.AccAddress(valAddr), 1)

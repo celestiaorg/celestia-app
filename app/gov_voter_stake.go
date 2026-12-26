@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
@@ -12,29 +13,32 @@ import (
 
 var _ govtypes.GovHooks = voterStakeHooks{}
 
-// voterStakeHooks rejects a governance vote from an account without bonded
-// stake. Such a vote adds no voting power. A hook covers every way to vote: a tx, a MsgExec and an ICA packet.
+// minVoterStake is the bonded stake in utia (1 TIA) that an account needs to vote.
+var minVoterStake = math.NewInt(1_000_000)
+
+// voterStakeHooks rejects a governance vote from an account with too little
+// bonded stake. A hook covers every way to vote: a tx, a MsgExec and an ICA packet.
 type voterStakeHooks struct {
 	govtypes.MultiGovHooks // no-op for the other hooks
 	stakingKeeper          *stakingkeeper.Keeper
 }
 
-// AfterProposalVote returns an error, which reverts the vote, if voter has no
-// bonded stake.
+// AfterProposalVote returns an error, which reverts the vote, if voter has too
+// little bonded stake.
 func (h voterStakeHooks) AfterProposalVote(ctx context.Context, _ uint64, voter sdk.AccAddress) error {
-	bonded, err := hasBondedStake(ctx, h.stakingKeeper, voter)
+	enough, err := hasVoterStake(ctx, h.stakingKeeper, voter)
 	if err != nil {
 		return err
 	}
-	if !bonded {
-		return govtypes.ErrInvalidVote.Wrapf("voter %s has no bonded stake", voter)
+	if !enough {
+		return govtypes.ErrInvalidVote.Wrapf("voter %s has less than %sutia of bonded stake", voter, minVoterStake)
 	}
 	return nil
 }
 
-// hasBondedStake returns true if addr operates a bonded validator, which votes
-// with the stake of its delegators, or has tokens delegated to one.
-func hasBondedStake(ctx context.Context, stakingKeeper *stakingkeeper.Keeper, addr sdk.AccAddress) (bool, error) {
+// hasVoterStake returns true if addr operates a bonded validator, which votes
+// with the stake of its delegators, or has minVoterStake on bonded validators.
+func hasVoterStake(ctx context.Context, stakingKeeper *stakingkeeper.Keeper, addr sdk.AccAddress) (bool, error) {
 	validator, err := stakingKeeper.GetValidator(ctx, sdk.ValAddress(addr))
 	if err != nil && !errors.Is(err, stakingtypes.ErrNoValidatorFound) {
 		return false, err
@@ -43,7 +47,8 @@ func hasBondedStake(ctx context.Context, stakingKeeper *stakingkeeper.Keeper, ad
 		return true, nil
 	}
 
-	var bonded bool
+	stake := math.LegacyZeroDec()
+	enough := false
 	var lookupErr error
 	err = stakingKeeper.IterateDelegations(ctx, addr, func(_ int64, delegation stakingtypes.DelegationI) bool {
 		valAddr, err := sdk.ValAddressFromBech32(delegation.GetValidatorAddr())
@@ -56,8 +61,12 @@ func hasBondedStake(ctx context.Context, stakingKeeper *stakingkeeper.Keeper, ad
 			lookupErr = err
 			return true
 		}
-		bonded = validator.IsBonded() && validator.TokensFromShares(delegation.GetShares()).TruncateInt().IsPositive()
-		return bonded
+		if validator.IsBonded() {
+			stake = stake.Add(validator.TokensFromShares(delegation.GetShares()))
+		}
+		// The conversion from shares can give slightly less than the delegated amount.
+		enough = stake.RoundInt().GTE(minVoterStake)
+		return enough
 	})
-	return bonded, errors.Join(err, lookupErr)
+	return enough, errors.Join(err, lookupErr)
 }
