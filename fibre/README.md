@@ -168,10 +168,11 @@ Raise the setting only when the object store rate-limits uploads.
 - **Failures.** A packed PUT gets the request timeout plus time to send the
   object at 8 MiB/s. If it fails, each shard in it is stored in its own object,
   so one slow upload never fails the others in its batch.
-- **Deletion.** A shard's accounted occupancy is released when it is pruned,
-  but the object's bytes stay until its last member is pruned. A batch only
-  packs shards whose prune times are within one minute of each other, so those
-  bytes outlive their occupancy by at most about a minute.
+- **Deletion.** A packed object is deleted when its last member expires. All
+  members hold their accounted occupancy until that DELETE succeeds, so the
+  occupancy never drops below the bytes in the bucket. A batch only packs
+  shards whose prune times are within one minute of each other, so a member
+  holds its occupancy at most about a minute longer than on its own.
 - **Compatibility.** Packed shards use an on-disk marker (`0x06`) that older
   binaries cannot read. The default never writes it.
 - **Rollback.** Setting `shards_per_object` back to `1` stops new packing.

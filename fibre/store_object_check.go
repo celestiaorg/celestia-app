@@ -37,6 +37,11 @@ type ObjectStorageCheckResult struct {
 	HeadBucketErr     error
 	PutCanaryErr      error
 	DeleteCanaryErr   error
+	// PackedCanaryKey is set only if the config packs shards and names the
+	// validator namespace. The canary tests the key prefix of packed objects.
+	PackedCanaryKey       string
+	PutPackedCanaryErr    error
+	DeletePackedCanaryErr error
 }
 
 // Err returns all failed checks.
@@ -50,6 +55,12 @@ func (r ObjectStorageCheckResult) Err() error {
 	}
 	if r.DeleteCanaryErr != nil {
 		err = errors.Join(err, fmt.Errorf("delete canary %q: %w", r.CanaryKey, r.DeleteCanaryErr))
+	}
+	if r.PutPackedCanaryErr != nil {
+		err = errors.Join(err, fmt.Errorf("put packed canary: %w", r.PutPackedCanaryErr))
+	}
+	if r.DeletePackedCanaryErr != nil {
+		err = errors.Join(err, fmt.Errorf("delete packed canary %q: %w", r.PackedCanaryKey, r.DeletePackedCanaryErr))
 	}
 	return err
 }
@@ -72,8 +83,8 @@ func CheckObjectStorage(ctx context.Context, cfg ObjectStorageConfig) (ObjectSto
 	if _, err := rand.Read(id[:]); err != nil {
 		return ObjectStorageCheckResult{}, fmt.Errorf("generating canary key: %w", err)
 	}
-	key := objectCheckKey(cfg, hex.EncodeToString(id[:]))
-	result := checkObjectStorage(ctx, client, cfg, key)
+	canaryID := hex.EncodeToString(id[:])
+	result := checkObjectStorage(ctx, client, cfg, objectCheckKey(cfg, canaryID), packedCheckKey(cfg, canaryID))
 	result.CredentialSource = credentials.Source
 	if result.CredentialSource == "" {
 		result.CredentialSource = "unknown"
@@ -89,6 +100,16 @@ func objectCheckKey(cfg ObjectStorageConfig, id string) string {
 		return path.Join(namespace.Prefix, objectCheckPrefix, id)
 	}
 	return path.Join(namespace.Prefix, namespace.ChainID, namespace.ValidatorAddress, shardsSubdir, objectCheckPrefix, id)
+}
+
+// packedCheckKey returns the canary key under the prefix of packed objects, or ""
+// if cfg does not pack shards or does not name the validator namespace.
+func packedCheckKey(cfg ObjectStorageConfig, id string) string {
+	namespace := cfg.canonical()
+	if cfg.ShardsPerObject <= 1 || namespace.ChainID == "" {
+		return ""
+	}
+	return path.Join(namespace.Prefix, namespace.ChainID, namespace.ValidatorAddress, packsSubdir, objectCheckPrefix, id)
 }
 
 func normalizeObjectCheckNamespace(cfg *ObjectStorageConfig) error {
@@ -133,14 +154,23 @@ func accessKeyIDSuffix(accessKeyID string) string {
 	return accessKeyID[len(accessKeyID)-suffixLength:]
 }
 
-func checkObjectStorage(ctx context.Context, client objectCheckClient, cfg ObjectStorageConfig, key string) ObjectStorageCheckResult {
-	result := ObjectStorageCheckResult{CanaryKey: key}
+func checkObjectStorage(ctx context.Context, client objectCheckClient, cfg ObjectStorageConfig, key, packedKey string) ObjectStorageCheckResult {
+	result := ObjectStorageCheckResult{CanaryKey: key, PackedCanaryKey: packedKey}
 	headCtx, cancel := context.WithTimeout(ctx, cfg.RequestTimeout)
 	_, result.HeadBucketErr = client.HeadBucket(headCtx, &s3.HeadBucketInput{Bucket: aws.String(cfg.Bucket)})
 	cancel()
 
+	result.PutCanaryErr, result.DeleteCanaryErr = checkObjectCanary(ctx, client, cfg, key)
+	if packedKey != "" {
+		result.PutPackedCanaryErr, result.DeletePackedCanaryErr = checkObjectCanary(ctx, client, cfg, packedKey)
+	}
+	return result
+}
+
+// checkObjectCanary writes and deletes an empty object at key.
+func checkObjectCanary(ctx context.Context, client objectCheckClient, cfg ObjectStorageConfig, key string) (putErr, deleteErr error) {
 	putCtx, cancel := context.WithTimeout(ctx, cfg.RequestTimeout)
-	_, result.PutCanaryErr = client.PutObject(putCtx, &s3.PutObjectInput{
+	_, putErr = client.PutObject(putCtx, &s3.PutObjectInput{
 		Bucket:        aws.String(cfg.Bucket),
 		Key:           aws.String(key),
 		Body:          bytes.NewReader(nil),
@@ -149,10 +179,10 @@ func checkObjectStorage(ctx context.Context, client objectCheckClient, cfg Objec
 	}, objectPutOptions)
 	cancel()
 	deleteCtx, cancel := context.WithTimeout(ctx, cfg.RequestTimeout)
-	_, result.DeleteCanaryErr = client.DeleteObject(deleteCtx, &s3.DeleteObjectInput{
+	_, deleteErr = client.DeleteObject(deleteCtx, &s3.DeleteObjectInput{
 		Bucket: aws.String(cfg.Bucket),
 		Key:    aws.String(key),
 	})
 	cancel()
-	return result
+	return putErr, deleteErr
 }

@@ -75,7 +75,14 @@ func writeObjectStorageCheck(out io.Writer, result fibre.ObjectStorageCheckResul
 	writeCheckResult(w, "head bucket", result.HeadBucketErr)
 	writeCheckResult(w, "put canary", result.PutCanaryErr)
 	writeCheckResult(w, "delete canary", result.DeleteCanaryErr)
+	if result.PackedCanaryKey != "" {
+		writeCheckResult(w, "put packed canary", result.PutPackedCanaryErr)
+		writeCheckResult(w, "delete packed canary", result.DeletePackedCanaryErr)
+	}
 	fmt.Fprintf(w, "\ncanary key: %s\n", result.CanaryKey)
+	if result.PackedCanaryKey != "" {
+		fmt.Fprintf(w, "packed canary key: %s\n", result.PackedCanaryKey)
+	}
 	fmt.Fprintf(w, "credential source: %s\n", result.CredentialSource)
 	fmt.Fprintf(w, "access key ID suffix: %s\n", result.AccessKeyIDSuffix)
 	if !result.NamespaceScoped && hasObjectStorageErrorCode(result.PutCanaryErr, "AccessDenied") {
