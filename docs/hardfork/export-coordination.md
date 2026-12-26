@@ -162,7 +162,15 @@ Relayer operators run these steps; we tell them when. Hyperlane validators that 
 
 When E is the tip, the relayer keeps its database:
 
-1. Point the relayer's Celestia endpoints (`rpcUrls`, `grpcUrls`, `restUrls`) at an archive node, set `reorgPeriod` of the Celestia chain to 0 and restart it. An agent indexes only up to `reorgPeriod` blocks below the tip, and the public Hyperlane registry lists 1 for Celestia, so on a halted chain it otherwise stops below E. The value 0 is not tested. The relayer delivers the messages sent before the halt. If C is above E, use an archive trimmed to E: roll it back to E with [rollback.md](rollback.md), then isolate it again. This case is not tested.
+1. Point the relayer's Celestia endpoints (`rpcUrls`, `grpcUrls`, `restUrls`) at an archive node, set `reorgPeriod` of the Celestia chain to 0 and restart it. An agent indexes only up to `reorgPeriod` blocks below the tip, and the public Hyperlane registry lists 1 for Celestia, so on a halted chain it otherwise stops below E. The value 0 is not tested. The relayer delivers the messages sent before the halt. If C is above E, use an archive trimmed to E, prepared like this:
+   - do not use `recovery.sh rollback` for it. It keeps block E+1, which the node executes again when it starts, and the relayer would then read messages that are not on the new chain;
+   - isolate the archive in `config/config.toml` as in item 5 of [Before the restart](#before-the-restart), and stop it;
+   - if C is above E+1, run `celestia-appd rollback --home <NODE_HOME> --height <E>`;
+   - then run `celestia-appd rollback --home <NODE_HOME> --height <E> --hard`, which also deletes block E+1;
+   - start the archive and check that `status` and `abci_info` both show height E. Check it again before item 3. If one shows a higher height, do not connect the relayer. If it was connected, do not use its database on the new chain;
+   - the transaction index still has results above E. Do not use `tx_search` on this archive for heights above E.
+
+   The rollback was tested on a local network, without a relayer.
 2. Wait until `hyperlane_contract_sync_block_height` reaches E for every Celestia data type. Switching earlier silently drops events.
 3. Point the endpoints at the new chain, set `reorgPeriod` back, set `index.from` of the Celestia chain to I, and restart the relayer.
 
