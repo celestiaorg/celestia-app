@@ -31,6 +31,7 @@ jobs:
           bash scripts/check_build_info_test.sh
           bash scripts/report_flaky_tests_test.sh
           bash scripts/ci_runner_test.sh
+          bash scripts/workflow_refs_test.sh
         timeout-minutes: 10
 
   test-e2e-compile:
@@ -275,10 +276,10 @@ jobs:
             prepull: ghcr.io/celestiaorg/celestia-node:v0.34.1-corto
           - testcase: TestIBC
             entrypoint: TestIBCTestSuite
-            prepull: ghcr.io/informalsystems/hermes:1.13.1 ghcr.io/chatton/ibc-go-simd:v8.5.0
+            prepull: ghcr.io/informalsystems/hermes:1.13.1 ghcr.io/damiannolan/ibc-go-simd:v8.5.0-cometbft-v0.38.26
           - testcase: TestICA
             entrypoint: TestIBCTestSuite
-            prepull: ghcr.io/informalsystems/hermes:1.13.1 ghcr.io/chatton/ibc-go-simd:v8.5.0
+            prepull: ghcr.io/informalsystems/hermes:1.13.1 ghcr.io/damiannolan/ibc-go-simd:v8.5.0-cometbft-v0.38.26
           - testcase: TestStateSyncWithAppUpgrade
             prepull: ghcr.io/celestiaorg/txsim:v9.0.4
           - testcase: TestUpgradeLatest

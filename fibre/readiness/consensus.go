@@ -18,7 +18,8 @@ import (
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	abci "github.com/cometbft/cometbft/abci/types"
-	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	core "github.com/cometbft/cometbft/types"
 	"github.com/cosmos/cosmos-sdk/baseapp"
@@ -29,7 +30,10 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-const benchValidators = 100
+const (
+	benchValidators = 100
+	benchQuorum     = benchValidators*2/3 + 1
+)
 
 // blockCheck is the PFF app processing time of a block under local Fibre load.
 type blockCheck struct {
@@ -48,16 +52,12 @@ type consensusBench struct {
 	lastCommit abci.CommitInfo
 }
 
-func newConsensusBench(ctx context.Context, blocks int) (*consensusBench, error) {
-	// Equal power, so a certificate takes 67 signatures. Mainnet is top-heavy
-	// and reaches the 2/3 quorum with fewer: this is the upper bound.
+func newConsensusBench(ctx context.Context, blocks int, w workload) (*consensusBench, error) {
+	// Model an equal-power set independently of the local store's stake.
 	b := &consensusBench{blocks: make([][][]byte, blocks)}
-	keys := make([]ed25519.PrivKey, benchValidators)
-	for i := range keys {
-		keys[i] = ed25519.GenPrivKey()
-	}
+	keys := slices.Clone(w.keys)
 	// Certificate signatures are positional: at equal power, by address.
-	slices.SortFunc(keys, func(x, y ed25519.PrivKey) int { return bytes.Compare(x.PubKey().Address(), y.PubKey().Address()) })
+	slices.SortFunc(keys, func(x, y crypto.PrivKey) int { return bytes.Compare(x.PubKey().Address(), y.PubKey().Address()) })
 	validators := make([]*core.Validator, benchValidators)
 	for i, key := range keys {
 		validators[i] = core.NewValidator(key.PubKey(), 1)
@@ -68,10 +68,14 @@ func newConsensusBench(ctx context.Context, blocks int) (*consensusBench, error)
 	}
 	valSet := core.NewValidatorSet(validators)
 
-	names := testfactory.GenerateAccounts(appconsts.MaxPayForFibreMessages)
+	names := testfactory.GenerateAccounts(w.pffsPerBlock)
 	a := testutil.NewTestApp(baseapp.SetInterBlockCache(storecache.NewCommitKVStoreCacheManager(20_000)))
 	genesis, kr := testutil.GenesisStateWithValidatorSet(a, valSet, names...)
-	b.app = testutil.InitialiseTestAppWithGenesis(a, app.DefaultConsensusParams(), genesis)
+	params := app.DefaultConsensusParams()
+	if keys[0].Type() == mldsa65.KeyType {
+		params.Validator.PubKeyTypes = append(params.Validator.PubKeyTypes, mldsa65.KeyType)
+	}
+	b.app = testutil.InitialiseTestAppWithGenesis(a, params, genesis)
 	if _, err := a.FinalizeBlock(&abci.RequestFinalizeBlock{Time: time.Now(), Height: 1, NextValidatorsHash: valSet.Hash()}); err != nil {
 		return nil, err
 	}
@@ -79,7 +83,7 @@ func newConsensusBench(ctx context.Context, blocks int) (*consensusBench, error)
 		return nil, err
 	}
 
-	quorum := keys[:benchValidators*2/3+1]
+	quorum := keys[:benchQuorum]
 	sdkCtx := a.NewUncachedContext(false, cmtproto.Header{ChainID: testutil.ChainID, Height: 1, Time: time.Now()})
 	// The test genesis has no signing infos, which a block with votes needs.
 	for _, v := range validators {
@@ -128,7 +132,7 @@ func newConsensusBench(ctx context.Context, blocks int) (*consensusBench, error)
 	return b, g.Wait()
 }
 
-func signedPayForFibre(signer *user.Signer, name string, height int64, quorum []ed25519.PrivKey) ([]byte, error) {
+func signedPayForFibre(signer *user.Signer, name string, height int64, quorum []crypto.PrivKey) ([]byte, error) {
 	pubKey := signer.Account(name).PubKey().(*secp256k1.PubKey)
 	commitment := make([]byte, share.FibreCommitmentSize)
 	_, _ = rand.Read(commitment)
@@ -159,9 +163,17 @@ func signedPayForFibre(signer *user.Signer, name string, height int64, quorum []
 	// As the client sends it: an entry per validator, empty for those absent.
 	msg.ValidatorSignatures = make([][]byte, benchValidators)
 	for i, key := range quorum {
-		msg.ValidatorSignatures[i], _ = key.Sign(signBytes)
+		msg.ValidatorSignatures[i], err = key.Sign(signBytes)
+		if err != nil {
+			return nil, err
+		}
 	}
-	tx, _, err := signer.CreateTx([]sdk.Msg{msg}, user.SetGasLimit(1_000_000), user.SetFee(4_000))
+	gas := uint64(1_000_000)
+	if quorum[0].Type() == mldsa65.KeyType {
+		// Account for the larger signed transaction in the SDK byte gas charge.
+		gas = 3_000_000
+	}
+	tx, _, err := signer.CreateTx([]sdk.Msg{msg}, user.SetGasLimit(gas), user.SetFee(gas/250))
 	return tx, err
 }
 

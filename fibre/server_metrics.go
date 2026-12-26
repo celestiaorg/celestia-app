@@ -61,6 +61,7 @@ type serverMetrics struct {
 	// Store operations
 	storePutDuration   metric.Float64Histogram
 	storeGetDuration   metric.Float64Histogram
+	backendGetSlotWait metric.Float64Histogram
 	backendGetDuration metric.Float64Histogram
 	backendGetInFlight metric.Int64UpDownCounter
 	backendGetBytes    metric.Int64Counter
@@ -215,6 +216,14 @@ func newServerMetrics(m metric.Meter, occ *occupancy) (*serverMetrics, error) {
 		return nil, fmt.Errorf("creating store get duration histogram: %w", err)
 	}
 
+	sm.backendGetSlotWait, err = m.Float64Histogram("fibre.server.backend.get.slot_wait",
+		metric.WithDescription("Time spent waiting for an object storage GET slot before admission"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(storeDurationBuckets...),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("creating backend get slot wait histogram: %w", err)
+	}
 	sm.backendGetDuration, err = m.Float64Histogram("fibre.server.backend.get.duration",
 		metric.WithDescription("Duration of backend GET calls through payload reading, decoding and closing"),
 		metric.WithUnit("s"),

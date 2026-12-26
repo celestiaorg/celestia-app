@@ -24,6 +24,7 @@ import (
 	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/codec"
@@ -729,4 +730,95 @@ func TestPreverifyCapsAtCandidateBound(t *testing.T) {
 	// Being left out of the pass changes nothing: the sequential verifier still
 	// accepts it, which is the only thing that decides.
 	require.NoError(t, f.keeper.ValidatePayForFibreSignatures(f.ctx, decoded[limit].Msg))
+}
+
+func TestMixedCertificateVerification(t *testing.T) {
+	// One worker puts the ML-DSA item and Ed25519 batch in the same chunk.
+	// Success of the batch may not mask a bad ML-DSA signature.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	f := newPreverifyFixture(t)
+	h := f.msg.PaymentPromise.Height
+	f.ctx = f.ctx.WithBlockHeight(h + 2)
+	info := f.stakingKeeper.historicalInfo[h-1]
+	// The following height has different keys after a rotation.
+	f.stakingKeeper.historicalInfo[h] = stakingtypes.HistoricalInfo{Valset: append([]stakingtypes.Validator(nil), info.Valset...)}
+	decoded := f.decodedMessage(t, f.msg)
+	for _, i := range []int{1, 3} {
+		f.msg.ValidatorSignatures[i] = signWithMLDSA(t, &info.Valset[i], decoded.PromiseSignBytes)
+	}
+	for _, tc := range []struct {
+		name        string
+		index       int
+		replacement []byte
+		valid       bool
+	}{
+		{"historical mixed set", -1, nil, true},
+		{"empty ML-DSA slot", 1, nil, true},
+		{"invalid ML-DSA", 1, make([]byte, mldsa65.SignatureSize), false},
+		{"invalid Ed25519", 0, make([]byte, ed25519.SignatureSize), false},
+		{"Ed25519 size at ML-DSA slot", 1, f.msg.ValidatorSignatures[0], false},
+		{"ML-DSA size at Ed25519 slot", 0, f.msg.ValidatorSignatures[1], false},
+		{"wrong size beyond quorum", 3, f.msg.ValidatorSignatures[0], false},
+		{"right size beyond quorum", 3, make([]byte, mldsa65.SignatureSize), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := *f.msg
+			msg.ValidatorSignatures = append([][]byte(nil), f.msg.ValidatorSignatures...)
+			if tc.index >= 0 {
+				msg.ValidatorSignatures[tc.index] = tc.replacement
+			}
+			key, err := msg.SigCacheKey()
+			require.NoError(t, err)
+			fresh := f.withFreshCache(t)
+			fresh.keeper.PreverifyPayForFibreMsg(f.ctx, &msg, key)
+			require.Equal(t, tc.valid, fresh.cache.Has(key))
+			require.Equal(t, tc.valid, fresh.cache.Has(f.promiseKey))
+			err = f.keeper.ValidatePayForFibreSignatures(f.ctx, &msg)
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
+func signWithMLDSA(t *testing.T, val *stakingtypes.Validator, signBytes []byte) []byte {
+	t.Helper()
+	priv, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	pk, err := cryptocodec.FromCmtPubKeyInterface(priv.PubKey())
+	require.NoError(t, err)
+	val.ConsensusPubkey, err = codectypes.NewAnyWithValue(pk)
+	require.NoError(t, err)
+	sig, err := priv.Sign(signBytes)
+	require.NoError(t, err)
+	return sig
+}
+
+func TestMLDSA100ValidatorCertificate(t *testing.T) {
+	f := newPreverifyFixtureWithValidators(t, 100)
+	f.msg.Signer = sdk.AccAddress(f.signerPrivKey.PubKey().Address()).String()
+	info := f.stakingKeeper.historicalInfo[f.msg.PaymentPromise.Height-1]
+	signBytes := f.decodedMessage(t, f.msg).PromiseSignBytes
+	for i := range info.Valset {
+		f.msg.ValidatorSignatures[i] = signWithMLDSA(t, &info.Valset[i], signBytes)
+	}
+	clear(f.msg.ValidatorSignatures[67:])
+	require.NoError(t, f.msg.ValidateBasic())
+	bz, err := f.msg.Marshal()
+	require.NoError(t, err)
+	raw := f.txBytes(t)
+	t.Logf("67/100 ML-DSA-65: MsgPayForFibre %d bytes, minimal unsigned TxRaw %d bytes", len(bz), len(raw))
+	require.Greater(t, len(bz), 220_000)
+	require.Less(t, len(raw), appconsts.MaxTxSize)
+
+	f.refreshCertKey(t)
+	f.keeper.PreverifySignatures(f.ctx, [][]byte{raw}, keeper.PreverifyOptions{Certificates: true})
+	require.True(t, f.cache.Has(f.certKey))
+	require.True(t, f.cache.Has(f.promiseKey))
+	fresh := f.withFreshCache(t)
+	require.NoError(t, fresh.keeper.ValidatePayForFibreSignatures(f.ctx, f.msg))
+	f.msg.ValidatorSignatures[66] = nil
+	require.ErrorContains(t, fresh.keeper.ValidatePayForFibreSignatures(f.ctx, f.msg), "not enough voting power")
 }

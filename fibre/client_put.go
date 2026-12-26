@@ -21,7 +21,7 @@ import (
 type PutResult struct {
 	// BlobID uniquely identifies the uploaded blob.
 	BlobID BlobID
-	// ValidatorSignatures are ed25519 signatures over the [PaymentPromise] sign bytes.
+	// ValidatorSignatures are consensus key signatures over the [PaymentPromise] sign bytes.
 	ValidatorSignatures [][]byte
 	// TTL is the time-to-live for the [Blob].
 	TTL time.Time

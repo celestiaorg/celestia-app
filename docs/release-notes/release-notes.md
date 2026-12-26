@@ -6,11 +6,15 @@ This guide provides notes for major version releases. These notes may be helpful
 
 ### Node Operators (v13.0.0)
 
+The embedded `v12.0.0-corto` binary still accepts up to 500 PayForFibre messages per block at v12 heights. Before deploying to a network that uses the 200-message v12 cap, verify that the embedded v12 binary matches that network’s consensus rules.
+
 Do not state sync from a snapshot taken at the last height before the v13 upgrade. That snapshot still holds the `zkism` store, which the v13 app no longer mounts, so the restore aborts state sync. Use a snapshot from an earlier or a later height.
 
 The cause is that v13 removes the `zkism` store, as described in the next section.
 
 ### State Machine Changes (v13.0.0)
+
+The v13 proposer includes at most 200 PayForFibre messages per block. Validators reject proposals with more than 200. This cap applies independently of the block interval and the validator key type.
 
 **`x/zkism` removed**: the v13 upgrade deletes the `zkism` store, so every zkism ISM and its state is gone. From v13, txs with `/celestia.zkism.v1.*` messages do not decode and are rejected. A Hyperlane mailbox or warp route that uses a zkism ISM cannot process inbound messages until its owner sets another ISM. The per-block ZK proof message cap (64) and error code 11148 (`ErrTxExceedsMaxZKProofMessages`) are removed with it; CheckTx no longer reports `ZkProofMessages` usage. A v13 node also cannot decode past zkism txs, so the tx gRPC queries (`GetTx`, `GetBlockWithTxs`, `GetTxsEvent`) fail for blocks that hold one. CometBFT RPC still returns their raw bytes.
 

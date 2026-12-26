@@ -142,7 +142,7 @@ func (s *Server) UploadShard(ctx context.Context, req *types.UploadShardRequest)
 
 	// sign the payment promise
 	signStart := time.Now()
-	signature, err := SignPaymentPromiseValidator(promise, s.signer)
+	signature, err := signPaymentPromiseValidator(promise, s.signer, s.signatureSize)
 	s.metrics.observeSign(ctx, signStart, err == nil)
 	if err != nil {
 		log.ErrorContext(ctx, "failed to sign payment promise", "error", err)
