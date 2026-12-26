@@ -1,7 +1,9 @@
 package app
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/celestiaorg/celestia-app/v11/app/encoding"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
@@ -50,16 +52,22 @@ func TestCheckRequestDepth(t *testing.T) {
 	// Malformed bytes are rejected.
 	require.Error(t, checkRequestDepth(registry, []byte{0x12, 0x05, 0x00}, modeInfo))
 
-	// Any values are followed when their type resolves.
+	// Any values are followed when their type resolves. The value nests levels
+	// messages: Tx, AuthInfo, SignerInfo, ModeInfo, Multi, ModeInfo, ...
 	anyChain := func(typeURL string, levels int) []byte {
-		bz := chain(levels)
+		bz := nestBytes(nestBytes(nestBytes(chain(max(levels-3, 1)), 2, 1), 1, 1), 2, 1)
 		anyBz, err := proto.Marshal(&codectypes.Any{TypeUrl: typeURL, Value: bz})
 		require.NoError(t, err)
 		return anyBz
 	}
 	anyDesc := descriptor("google.protobuf.Any")
-	require.NoError(t, checkRequestDepth(registry, anyChain("/cosmos.tx.v1beta1.ModeInfo", maxQueryRequestDepth-1), anyDesc))
-	require.ErrorIs(t, checkRequestDepth(registry, anyChain("/cosmos.tx.v1beta1.ModeInfo", maxQueryRequestDepth), anyDesc), errQueryTooDeep)
+	require.NoError(t, checkRequestDepth(registry, anyChain("/cosmos.tx.v1beta1.Tx", maxQueryRequestDepth-1), anyDesc))
+	require.ErrorIs(t, checkRequestDepth(registry, anyChain("/cosmos.tx.v1beta1.Tx", maxQueryRequestDepth), anyDesc), errQueryTooDeep)
+	// A long unknown type name costs no more than its length.
+	start := time.Now()
+	require.NoError(t, checkRequestDepth(registry, anyChain("/"+strings.Repeat("a.", 1<<19), 1), anyDesc))
+	require.Less(t, time.Since(start), 2*time.Second)
+
 	// An Any of a type that does not resolve cannot be unpacked, so it is not decoded.
 	require.NoError(t, checkRequestDepth(registry, anyChain("/unknown.Type", maxQueryRequestDepth), anyDesc))
 
@@ -86,5 +94,14 @@ func TestRequestDescriptor(t *testing.T) {
 	require.Equal(t, protoreflect.FullName("cosmos.tx.v1beta1.SimulateRequest"), md.FullName())
 	for _, path := range []string{"/app/simulate", "/store/bank/key", "custom/x", "/cosmos.tx.v1beta1.Service/Unknown", "/cosmos.tx.v1beta1.Tx/Simulate", ""} {
 		require.Nil(t, requestDescriptor(registry, path), path)
+	}
+}
+
+func TestTxBytesFields(t *testing.T) {
+	registry := encoding.MakeConfig(ModuleEncodingRegisters...).InterfaceRegistry
+	for name := range txBytesFields {
+		desc, err := registry.FindDescriptorByName(name)
+		require.NoError(t, err)
+		require.Equal(t, protoreflect.BytesKind, desc.(protoreflect.FieldDescriptor).Kind(), name)
 	}
 }
