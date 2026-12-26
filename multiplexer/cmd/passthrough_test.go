@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/celestiaorg/celestia-app/v13/multiplexer/abci"
@@ -55,6 +56,27 @@ func TestNewPassthroughCmd(t *testing.T) {
 				require.NoError(t, err)
 				require.Contains(t, output, tt.expectedOutput)
 			}
+		})
+	}
+}
+
+// TestPassthroughRejectsStart verifies that the start command is found also
+// after flags. The version has no binary, so nothing runs if it is not found.
+func TestPassthroughRejectsStart(t *testing.T) {
+	for _, args := range [][]string{
+		{"1", "start"},
+		{"1", "START"},
+		{"1", "--home", "/tmp/home", "start"},
+		{"1", "--home=/tmp/home", "start"},
+		{"1", "--trace", "start"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			root := &cobra.Command{Use: "celestia-appd", SilenceUsage: true, SilenceErrors: true}
+			root.PersistentFlags().String("home", "", "")
+			root.PersistentFlags().Bool("trace", false, "")
+			root.AddCommand(NewPassthroughCmd(abci.Versions{newVersion(1, nil)}), &cobra.Command{Use: "start", Run: func(*cobra.Command, []string) {}})
+			_, err := executeCommand(t, root, append([]string{"passthrough"}, args...)...)
+			require.ErrorContains(t, err, "cannot passthrough start command")
 		})
 	}
 }
