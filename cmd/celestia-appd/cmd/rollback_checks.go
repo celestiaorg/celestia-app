@@ -12,8 +12,10 @@ import (
 	cmtcfg "github.com/cometbft/cometbft/config"
 	cmtos "github.com/cometbft/cometbft/libs/os"
 	"github.com/cometbft/cometbft/state"
+	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/server"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
@@ -54,7 +56,7 @@ func checkRollbackAppVersion(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-// checkPassthroughRollback refuses "passthrough vN rollback" unless the node at home is on app version N.
+// checkPassthroughRollback refuses "passthrough vN rollback" unless the node is on app version N.
 // An older app rewrites the state without the stores it does not know, and the node can't start.
 func checkPassthroughRollback(rootCmd *cobra.Command, home string, args []string) error {
 	if len(args) < 2 {
@@ -70,7 +72,7 @@ func checkPassthroughRollback(rootCmd *cobra.Command, home string, args []string
 	if err != nil {
 		return nil // passthrough reports it
 	}
-	cfg, err := cometConfig(home)
+	cfg, err := cometConfig(homeFromArgs(args[1:], home))
 	if err != nil {
 		return err
 	}
@@ -82,6 +84,16 @@ func checkPassthroughRollback(rootCmd *cobra.Command, home string, args []string
 		return fmt.Errorf("node is on app version %d, not %d", version, want)
 	}
 	return nil
+}
+
+// homeFromArgs returns the value of the --home flag in args, or defaultHome if args do not set it.
+func homeFromArgs(args []string, defaultHome string) string {
+	fs := pflag.NewFlagSet("home", pflag.ContinueOnError)
+	fs.ParseErrorsAllowlist.UnknownFlags = true
+	fs.Usage = func() {}
+	home := fs.String(flags.FlagHome, defaultHome, "")
+	_ = fs.Parse(args) // the embedded binary reports a flag error
+	return *home
 }
 
 // cometConfig reads home/config/config.toml, or returns the defaults if it does not exist.
