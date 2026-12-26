@@ -139,6 +139,14 @@ func NewMultiplexer(svrCtx *server.Context, svrCfg serverconfig.Config, clientCt
 	return mp, nil
 }
 
+// StartWithPreviousApp makes Start run the app of version first, which wrote
+// the last committed block, and switch to the version passed to NewMultiplexer
+// once it has answered Info. Until the next app commits a block, only the
+// previous app can answer Info; see Commit.
+func (m *Multiplexer) StartWithPreviousApp(version uint64) {
+	m.appVersion = version
+}
+
 // isNativeApp checks if the native application is currently running.
 func (m *Multiplexer) isNativeApp() bool {
 	return m.nativeApp != nil
@@ -285,8 +293,8 @@ func (m *Multiplexer) startApp() error {
 }
 
 // syncAppVersion switches to the app version in the app's committed state when
-// it is newer than the one from CometBFT state. This happens when the node
-// stopped after the app committed an upgrade but before CometBFT saved its state.
+// it is newer than the one from CometBFT state, and after StartWithPreviousApp.
+// It keeps the Info answer of the embedded app until the next app commits.
 func (m *Multiplexer) syncAppVersion() error {
 	app, err := m.getApp()
 	if err != nil {
@@ -296,16 +304,21 @@ func (m *Multiplexer) syncAppVersion() error {
 	if err != nil {
 		return fmt.Errorf("failed to get app info: %w", err)
 	}
-	if info.AppVersion <= m.appVersion {
+	appVersion := max(info.AppVersion, m.nextAppVersion)
+	if appVersion <= m.appVersion {
 		return nil
 	}
 
-	m.logger.Info("switching to app version from committed app state", "from_app_version", m.appVersion, "to_app_version", info.AppVersion)
-	m.appVersion = info.AppVersion
-	m.nextAppVersion = info.AppVersion
+	// The node stopped after the running app committed the upgrade block and
+	// before the next app committed a block.
+
+	m.logger.Info("switching to app version from committed app state", "from_app_version", m.appVersion, "to_app_version", appVersion)
+	m.appVersion = appVersion
+	m.nextAppVersion = appVersion
 	if m.isNativeApp() {
 		return nil
 	}
+	m.switchInfo = info
 
 	if _, err := m.versions.GetForAppVersion(m.appVersion); errors.Is(err, ErrNoVersionFound) {
 		// Start enables the gRPC and API servers for the native app after the comet node starts.
@@ -659,10 +672,13 @@ func (m *Multiplexer) getAppLocked() (servertypes.ABCI, error) {
 				return nil, fmt.Errorf("failed to start latest app: %w", err)
 			}
 
-			// NOTE: we don't need to create a comet node as that will have been created when Start was called.
-
-			if err := m.enableGRPCAndAPIServers(app); err != nil {
-				return nil, fmt.Errorf("failed to enable gRPC and API servers: %w", err)
+			// The servers need the comet node. It does not exist yet when the
+			// handshake in startCmtNode replays the upgrade block; Start
+			// enables the servers after startCmtNode returns.
+			if m.cmNode != nil {
+				if err := m.enableGRPCAndAPIServers(app); err != nil {
+					return nil, fmt.Errorf("failed to enable gRPC and API servers: %w", err)
+				}
 			}
 		}
 
@@ -765,7 +781,9 @@ func (m *Multiplexer) startCmtNode() error {
 		return err
 	}
 
+	m.mu.Lock()
 	m.cmNode = cmNode
+	m.mu.Unlock()
 	return nil
 }
 
