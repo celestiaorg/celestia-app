@@ -1,6 +1,7 @@
 package fibre
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -125,9 +126,6 @@ func (s *routedStorage) Has(ctx context.Context, marker []byte, commitment Commi
 }
 
 func (s *routedStorage) Delete(ctx context.Context, marker []byte, commitment Commitment, promiseHash []byte) error {
-	if s.isPacked(marker) {
-		return s.packed.delete(ctx, marker, promiseHash)
-	}
 	backend, err := s.backendForMarker(marker)
 	if err != nil {
 		return err
@@ -141,18 +139,18 @@ type markedShard struct {
 }
 
 // DeleteBatch deletes payloads by marker and returns their successful input positions.
-// The caller keeps metadata for failed deletions and retries them in a later prune pass.
+// The caller keeps metadata for the others and retries them in a later prune pass. These
+// are failed deletions and packed shards whose object still has a live shard.
 // Object requests contain at most 1,000 keys.
 func (s *routedStorage) DeleteBatch(ctx context.Context, shards []markedShard) ([]int, error) {
-	var local, objects []int
+	var local, objects, packed []int
 	var object *objectBackend
 	for i, shard := range shards {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if s.isPacked(shard.marker) {
-			// Packed shards leave their object one member at a time, like local ones.
-			local = append(local, i)
+			packed = append(packed, i)
 			continue
 		}
 		backend, err := s.backendForMarker(shard.marker)
@@ -188,6 +186,16 @@ func (s *routedStorage) DeleteBatch(ctx context.Context, shards []markedShard) (
 			continue
 		}
 		successful = append(successful, i)
+	}
+	if len(packed) > 0 {
+		deleted, err := s.packed.deleteExpired(ctx, shards, packed)
+		successful = append(successful, deleted...)
+		if err != nil {
+			if ctx.Err() != nil {
+				return successful, errors.Join(deleteErr, err)
+			}
+			deleteErr = cmp.Or(deleteErr, err)
+		}
 	}
 	for indices := range slices.Chunk(objects, maxObjectDeleteBatchSize) {
 		ids := make([]shardID, len(indices))
