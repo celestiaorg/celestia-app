@@ -189,10 +189,15 @@ type FibreSettlementKeeper interface {
 	CheckSettlement(ctx sdk.Context, promise *fibretypes.PaymentPromise, gasReserve uint64) error
 }
 
+// simulatedCheckTxGas is the gas that a simulation adds for the fee check that
+// it skips (one param read, 1,063 gas), and for balances that change between the
+// simulation and CheckTx.
+const simulatedCheckTxGas = 2_000
+
 // FibreSettlementGasDecorator keeps MsgPayForFibre txs whose gas limit does not
 // cover their settlement, or whose settlement costs more than CheckTx spends on
 // it, out of the mempool. It runs only in CheckTx and recheck, which do not run
-// messages.
+// messages, and in a simulation, where it only consumes the gas reserve.
 //
 // Contract: must be the last decorator, so that the gas left on the meter is
 // what the message has in FinalizeBlock.
@@ -207,6 +212,10 @@ func NewFibreSettlementGasDecorator(k FibreSettlementKeeper) FibreSettlementGasD
 
 func (d FibreSettlementGasDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
 	msg := PayForFibreMessage(tx)
+	if msg != nil && simulate {
+		// The estimate must cover the reserve that CheckTx requires.
+		ctx.GasMeter().ConsumeGas(fibretypes.CheckTxSettlementGasReserve+simulatedCheckTxGas, "pay-for-fibre settlement reserve")
+	}
 	if msg == nil || simulate || !ctx.IsCheckTx() {
 		return next(ctx, tx, simulate)
 	}
