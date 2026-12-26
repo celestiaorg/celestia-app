@@ -193,7 +193,7 @@ func newCoordinatedUploadTest(t *testing.T) (*Server, func(int) *types.UploadSha
 	val := core.NewValidator(pub, 1)
 	set := validator.Set{ValidatorSet: core.NewValidatorSet([]*core.Validator{val}), Height: 100}
 	cfg := DefaultServerConfig()
-	occ := newOccupancy(0)
+	occ := newOccupancy(unlimitedBudget)
 	metrics, err := newServerMetrics(noop.NewMeterProvider().Meter("upload-test"), occ)
 	require.NoError(t, err)
 	server := &Server{Config: cfg, state: &uploadTestState{set: set}, signer: signer, signatureSize: types.ValidatorSignatureSize(pub), store: newMarkerTestStore(t), occ: occ, metrics: metrics, log: slog.Default(), tracer: tracenoop.NewTracerProvider().Tracer("upload-test"), verifiers: newVerifierPool(2)}

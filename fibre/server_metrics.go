@@ -154,7 +154,7 @@ func newServerMetrics(m metric.Meter, occ *occupancy) (*serverMetrics, error) {
 	}
 
 	if _, err := m.Int64ObservableGauge("fibre.server.upload_shard.budget_bytes",
-		metric.WithDescription("Current per-node storage budget of the limiter"),
+		metric.WithDescription("Current per-node storage budget of the limiter; negative means no limit"),
 		metric.WithUnit("By"),
 		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
 			o.Observe(occ.budgetBytes())

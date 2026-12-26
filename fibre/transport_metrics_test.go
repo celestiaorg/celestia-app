@@ -25,7 +25,7 @@ func TestClientMetricsObserveDial(t *testing.T) {
 
 func TestServerMetricsObserveAccept(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
-	m, err := newServerMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"), newOccupancy(0))
+	m, err := newServerMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"), newOccupancy(unlimitedBudget))
 	require.NoError(t, err)
 
 	m.observeAccept("plaintext")
