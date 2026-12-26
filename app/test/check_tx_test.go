@@ -36,7 +36,6 @@ import (
 	txtypes "github.com/cosmos/cosmos-sdk/types/tx"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
-	vestingtypes "github.com/cosmos/cosmos-sdk/x/auth/vesting/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	icahosttypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/host/types"
@@ -363,20 +362,15 @@ func TestCheckTx(t *testing.T) {
 			expectedABCICode: apperr.ErrTxExceedsMaxSize.ABCICode(),
 		},
 		{
-			// NOTE: this test is in place due to a regression where ledger via amino-json
-			// were not able to submit a MsgCreateVestingAccount transaction.
-			name:      "MsgCreateVestingAccount using amino-json",
+			name:      "MsgSend using amino-json",
 			checkType: abci.CheckTxType_New,
 			getTx: func() []byte {
 				signer := signers[13]
-				msg := &vestingtypes.MsgCreateVestingAccount{
-					FromAddress: signer.Account(accounts[13]).Address().String(),
-					ToAddress:   testutil.AccPubKeys[0].Address().String(),
-					Amount:      sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, sdkmath.NewInt(1000))),
-					Delayed:     true,
-					EndTime:     time.Now().Add(2 * time.Hour).Unix(),
-					StartTime:   time.Now().Add(1 * time.Hour).Unix(),
-				}
+				msg := banktypes.NewMsgSend(
+					signer.Account(accounts[13]).Address(),
+					testnode.RandomAddress().(sdk.AccAddress),
+					sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, sdkmath.NewInt(1000))),
+				)
 				tx, _, err := signer.
 					WithSignMode(signing.SignMode_SIGN_MODE_LEGACY_AMINO_JSON).
 					CreateTx([]sdk.Msg{msg}, user.SetGasLimitAndGasPrice(100000, appconsts.DefaultMinGasPrice))
