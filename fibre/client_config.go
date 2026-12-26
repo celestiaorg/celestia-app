@@ -38,10 +38,8 @@ type ClientConfig struct {
 	MaxMessageSize int
 
 	// ForceTLS makes the client always dial validators over TLS and never
-	// probe plaintext HTTP/2. The default (false) probes plaintext first for
-	// throughput and falls back to TLS per host; set true to require TLS, e.g.
-	// to keep blob data confidential from on-path observers before its
-	// MsgPayForFibre inclusion.
+	// probe plaintext HTTP/2. Enabled in [DefaultClientConfig]; set false to
+	// probe plaintext first for throughput and fall back to TLS per host.
 	// It applies only when [NewClientFn] is nil; a custom NewClientFn owns its
 	// transport and ignores this setting.
 	ForceTLS bool
@@ -138,6 +136,7 @@ func NewClientConfigFromParams(p ProtocolParams) ClientConfig {
 		HostRefreshInterval:     fibregrpc.DefaultRefreshInterval,
 		Escrow:                  defaultEscrowConfig(p),
 		DetachBackgroundUploads: true,
+		ForceTLS:                true,
 	}
 }
 

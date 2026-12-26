@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +13,10 @@ import (
 	"time"
 
 	"github.com/celestiaorg/celestia-app/v12/fibre"
+	"github.com/celestiaorg/celestia-app/v12/fibre/state"
+	"github.com/celestiaorg/celestia-app/v12/fibre/validator"
 	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	core "github.com/cometbft/cometbft/types"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 )
@@ -63,6 +68,40 @@ func TestClientConfigStateTLS(t *testing.T) {
 			require.EqualValues(t, 64, budget)
 		})
 	}
+}
+
+// TestDefaultClientDialsTLS checks that a client with the default config opens a
+// validator connection with a TLS record.
+func TestDefaultClientDialsTLS(t *testing.T) {
+	const tlsHandshakeRecord = 0x16
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	validators, _ := makeTestValidators(t, 1)
+	valSet := validator.Set{ValidatorSet: core.NewValidatorSet(validators), Height: 100}
+
+	cfg := fibre.DefaultClientConfig()
+	cfg.StateClientFn = func() (state.Client, error) {
+		return &mockStateClient{
+			SetGetter:    &mockValidatorSetGetter{set: valSet},
+			HostRegistry: &testHostRegistry{addresses: map[string]string{validators[0].Address.String(): listener.Addr().String()}},
+			chainID:      "celestia",
+		}, nil
+	}
+	client, err := fibre.NewClient(makeTestKeyring(t), cfg)
+	require.NoError(t, err)
+	require.NoError(t, client.Start(t.Context()))
+	t.Cleanup(func() { _ = client.Stop(context.Background()) })
+
+	require.NoError(t, listener.(*net.TCPListener).SetDeadline(time.Now().Add(5*time.Second)))
+	conn, err := listener.Accept()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	first := make([]byte, 1)
+	_, err = io.ReadFull(conn, first)
+	require.NoError(t, err)
+	require.EqualValues(t, tlsHandshakeRecord, first[0])
 }
 
 type tlsParamsServer struct {
