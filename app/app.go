@@ -440,6 +440,7 @@ func newApp(
 	)
 	// Set legacy router for backwards compatibility with gov v1beta1
 	app.GovKeeper.SetLegacyRouter(govv1beta1.NewRouter())
+	app.GovKeeper.SetHooks(voterStakeHooks{stakingKeeper: app.StakingKeeper})
 
 	// Create packet forward keeper
 	app.PacketForwardKeeper = packetforwardkeeper.NewKeeper(
