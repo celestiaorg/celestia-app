@@ -54,6 +54,9 @@ if [ "$response" != "y" ]; then
     exit 1
 fi
 
+# Check the trusted block first, so that a failure keeps the existing home directory.
+set_trusted_block
+
 echo "Deleting $CELESTIA_APP_HOME..."
 rm -rf "$CELESTIA_APP_HOME"
 
@@ -62,8 +65,6 @@ celestia-appd init ${NODE_NAME} --chain-id ${CHAIN_ID} > /dev/null 2>&1 # Hide o
 
 echo "Setting seeds in config.toml..."
 sed -i.bak -e "s/^seeds *=.*/seeds = \"$SEEDS\"/" $CELESTIA_APP_HOME/config/config.toml
-
-set_trusted_block
 
 echo "Block height: $BLOCK_HEIGHT"
 echo "Trust hash: $TRUST_HASH"

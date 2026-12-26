@@ -57,6 +57,7 @@ run() {
   export HOME="$FIXTURE_DIR/home"
   rm -rf "$HOME"
   mkdir -p "$HOME/.celestia-app"
+  touch "$HOME/.celestia-app/old-data"
   echo y | PATH="$FIXTURE_DIR/bin:$PATH" "$SCRIPT_DIR/$1" >"$FIXTURE_DIR/log" 2>&1
 }
 
@@ -78,6 +79,7 @@ for script in mainnet.sh:celestia:pops.one mocha.sh:mocha-5:itrocket; do
     if run "$name" || started; then
       fail "$name must stop when the second RPC answers '$bad'"
     fi
+    [ -e "$FIXTURE_DIR/home/.celestia-app/old-data" ] || fail "$name must check the trusted block before it deletes the home directory"
   done
 
   # Two identical answers without a block hash are not agreement.

@@ -54,6 +54,10 @@ setup_mocha_sync() {
         exit 1
     fi
 
+    # Check the trusted block first, so that a failure keeps the existing home directory.
+    echo "Querying network for latest height..."
+    set_trusted_block
+
     echo "Deleting $CELESTIA_APP_HOME..."
     rm -rf "$CELESTIA_APP_HOME"
 
@@ -65,9 +69,6 @@ setup_mocha_sync() {
 
     echo "Setting persistent peers in config.toml..."
     sed -i -e "/^\[p2p\]/,/^\[/{s/^[[:space:]]*persistent_peers *=.*/persistent_peers = \"$PEERS\"/;}" $CELESTIA_APP_HOME/config/config.toml
-
-    echo "Querying network for latest height..."
-    set_trusted_block
 
     echo "Latest height: $LATEST_HEIGHT"
     echo "Block height: $BLOCK_HEIGHT"
