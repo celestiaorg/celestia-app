@@ -11,7 +11,7 @@ Before starting, make sure:
 - [ ] The node's application gRPC endpoint is enabled (default `127.0.0.1:9090`).
 - [ ] The node's privval gRPC endpoint is enabled — see [Signing](#signing). If the consensus key lives in an external KMS, the KMS must support the privval `SignRawBytes` message; see the [release notes](../../docs/release-notes/release-notes.md) for the KMS policy.
 - [ ] The fibre listen port (default `7980`) is reachable by clients from outside your network.
-- [ ] Your validator is bonded. The server derives its storage budget from your stake; a validator outside the active set gets no budget and no traffic.
+- [ ] Your validator is bonded. The server derives its storage budget from your stake; a validator outside the active set gets no budget and no traffic, and its server rejects uploads until a budget can be derived.
 
 We recommend storing fibre server data and celestia-app data on separate disks. This prevents unexpected storage growth in either service from consuming the disk space available to the other. Use `--home` or `FIBRE_HOME` to place the fibre home directory on a separate disk (see [Start](#start)).
 
@@ -414,7 +414,7 @@ The server could not reach the node's privval gRPC endpoint at startup and exits
 
 ### Warning: `derived storage budget is 0 (validator not in the active set?)`
 
-The server started, but the app node reports no stake for your validator. Either the validator is not bonded, or `--app-grpc-address` points at a node that is still syncing (or at the wrong network). The server keeps running without a storage limit and re-derives the budget periodically.
+The server started, but the app node reports no stake for your validator. Either the validator is not bonded, or `--app-grpc-address` points at a node that is still syncing (or at the wrong network). The server rejects uploads with `fibre storage budget exceeded` and re-derives the budget every minute, so it accepts uploads at most a minute after the validator joins the active set.
 
 ### Server runs but no uploads arrive
 

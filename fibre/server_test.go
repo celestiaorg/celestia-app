@@ -87,8 +87,8 @@ type mockStateClient struct {
 	validator.SetGetter
 	validator.HostRegistry
 	chainID string
-	// budget is returned by FullStakeStorageBudget; zero means the limiter is
-	// disabled (unlimited), matching the on-chain semantics.
+	// budget is returned by FullStakeStorageBudget. The server rejects a value
+	// that is not positive, unless UnlimitedBudget is set.
 	budget int64
 }
 

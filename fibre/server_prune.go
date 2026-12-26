@@ -20,15 +20,18 @@ func (s *Server) startPruneLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.prune(ctx)
-			// A transient failure here is non-fatal: the previously derived
-			// budget (established at startup) is retained rather than dropping
-			// to unlimited.
-			if err := s.recomputeBudget(ctx); err != nil {
-				s.log.WarnContext(ctx, "budget recompute failed; keeping previous budget", "error", err)
-			}
+			s.refreshAndPrune(ctx)
 		}
 	}
+}
+
+// refreshAndPrune runs one tick of the prune loop. It refreshes the budget
+// first, because a prune pass can be slow and a budget of 0 rejects all uploads.
+func (s *Server) refreshAndPrune(ctx context.Context) {
+	if err := s.recomputeBudget(ctx); err != nil {
+		s.log.WarnContext(ctx, "budget recompute failed; keeping previous budget", "error", err)
+	}
+	s.prune(ctx)
 }
 
 func (s *Server) prune(ctx context.Context) {
