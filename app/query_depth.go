@@ -21,11 +21,8 @@ import (
 )
 
 // maxQueryRequestDepth is the deepest message nesting that the node decodes in
-// a query request. The generated gogoproto decoders have no depth limit, so a
-// request that nests a recursive message such as ModeInfo deeply enough
-// overflows the goroutine stack, and re-encoding a nested message costs time
-// quadratic in its depth. Honest requests nest far less: Any values unpack at
-// most 10 levels deep.
+// a query request. The generated gogoproto decoders set no limit of their own.
+// Honest requests nest far less: Any values unpack at most 10 levels deep.
 const maxQueryRequestDepth = 100
 
 var errQueryTooDeep = errors.Wrapf(sdkerrors.ErrInvalidRequest, "query request is nested too deeply: the limit is %d message levels", maxQueryRequestDepth)
@@ -86,26 +83,13 @@ func checkDepth(resolver codectypes.InterfaceRegistry, bz []byte, md protoreflec
 	isAny := md.FullName() == anyFullName
 	var typeURL, anyValue []byte
 	for len(bz) > 0 {
-		num, typ, n := protowire.ConsumeTag(bz)
-		if n < 0 {
-			return malformedRequest(n)
-		}
-		bz = bz[n:]
-		if typ != protowire.BytesType {
-			n = protowire.ConsumeFieldValue(num, typ, bz)
-			if n < 0 {
-				return malformedRequest(n)
-			}
-			bz = bz[n:]
-			continue
-		}
-		value, n := protowire.ConsumeBytes(bz)
+		num, typ, value, n := consumeField(bz)
 		if n < 0 {
 			return malformedRequest(n)
 		}
 		bz = bz[n:]
 		fd := md.Fields().ByNumber(num)
-		if fd == nil {
+		if typ != protowire.BytesType || fd == nil {
 			continue
 		}
 		if isAny {
@@ -129,22 +113,48 @@ func checkDepth(resolver codectypes.InterfaceRegistry, bz []byte, md protoreflec
 			return err
 		}
 	}
-	if isAny && len(typeURL) > 0 {
-		// A type that does not resolve cannot be unpacked, so it is not decoded.
-		// Resolve first: FindDescriptorByName also looks up each parent of an
-		// unknown name, so its cost is quadratic in the length of the name.
-		url := string(typeURL)
-		if _, err := resolver.Resolve(url); err != nil {
-			return nil
-		}
-		name := url[strings.LastIndexByte(url, '/')+1:]
-		if desc, err := resolver.FindDescriptorByName(protoreflect.FullName(name)); err == nil {
-			if child, ok := desc.(protoreflect.MessageDescriptor); ok {
-				return checkDepth(resolver, anyValue, child, depth+1)
-			}
-		}
+	return checkAnyDepth(resolver, string(typeURL), anyValue, depth)
+}
+
+// checkAnyDepth checks the message that an Any at the given depth holds.
+func checkAnyDepth(resolver codectypes.InterfaceRegistry, typeURL string, value []byte, depth int) error {
+	if typeURL == "" {
+		return nil
 	}
-	return nil
+	// A type that does not resolve cannot be unpacked, so it is not decoded.
+	// Resolve first: it is the cheaper lookup for an unknown name.
+	if _, err := resolver.Resolve(typeURL); err != nil {
+		return nil
+	}
+	name := typeURL[strings.LastIndexByte(typeURL, '/')+1:]
+	desc, err := resolver.FindDescriptorByName(protoreflect.FullName(name))
+	if err != nil {
+		return nil
+	}
+	child, ok := desc.(protoreflect.MessageDescriptor)
+	if !ok {
+		return nil
+	}
+	return checkDepth(resolver, value, child, depth+1)
+}
+
+// consumeField reads the first field of bz. It returns the value of a
+// length-delimited field only. A negative n is a protowire error code.
+func consumeField(bz []byte) (num protowire.Number, typ protowire.Type, value []byte, n int) {
+	num, typ, n = protowire.ConsumeTag(bz)
+	if n < 0 {
+		return num, typ, nil, n
+	}
+	var m int
+	if typ == protowire.BytesType {
+		value, m = protowire.ConsumeBytes(bz[n:])
+	} else {
+		m = protowire.ConsumeFieldValue(num, typ, bz[n:])
+	}
+	if m < 0 {
+		return num, typ, nil, m
+	}
+	return num, typ, value, n + m
 }
 
 // unwrapTx returns the encoded TxRaw that the tx decoder (see
