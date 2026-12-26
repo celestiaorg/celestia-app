@@ -4,7 +4,7 @@
 
 The following is an exhaustive list of supported Cosmos SDK Msgs for app version 12.
 
-The ante handler rejects these registered Msgs, which can never succeed in app version 12, also inside `MsgExec` or `MsgSubmitProposal`: `MsgSubmitEvidence`, `MsgExecLegacyContent`, gov v1beta1 `MsgSubmitProposal`, `MsgCreatePeriodicVestingAccount`, `MsgCreatePermanentLockedAccount`, `MsgChannelCloseInit` and `MsgChannelUpgradeInit`.
+The ante handler rejects these registered Msgs, which app version 12 does not support, also inside `MsgExec` or `MsgSubmitProposal`: `MsgSubmitEvidence`, `MsgExecLegacyContent`, gov v1beta1 `MsgSubmitProposal`, `MsgCreateVestingAccount`, `MsgCreatePeriodicVestingAccount`, `MsgCreatePermanentLockedAccount`, `MsgChannelCloseInit` and `MsgChannelUpgradeInit`.
 
 ```ascii
 /celestia.blob.v1.MsgPayForBlobs
@@ -68,7 +68,6 @@ The ante handler rejects these registered Msgs, which can never succeed in app v
 /cosmos.staking.v1beta1.MsgUpdateParams
 /cosmos.upgrade.v1beta1.MsgCancelUpgrade
 /cosmos.upgrade.v1beta1.MsgSoftwareUpgrade
-/cosmos.vesting.v1beta1.MsgCreateVestingAccount
 /hyperlane.core.interchain_security.v1.MsgAnnounceValidator
 /hyperlane.core.interchain_security.v1.MsgCreateMerkleRootMultisigIsm
 /hyperlane.core.interchain_security.v1.MsgCreateMessageIdMultisigIsm
