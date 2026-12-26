@@ -164,7 +164,7 @@ func (s *Server) Start(ctx context.Context) (err error) {
 	}
 	if !s.Config.UnlimitedBudget && s.occ.budgetBytes() <= 0 {
 		s.log.Warn("derived storage budget is 0 (validator not in the active set?); " +
-			"running without a storage limit until it is re-derived")
+			"rejecting uploads until it is re-derived")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -240,13 +240,12 @@ func (s *Server) Stop(ctx context.Context) (err error) {
 
 // recomputeBudget derives this node's occupancy budget from the governance
 // parameter and its current stake (FullStakeStorageBudget * assignedRows /
-// OriginalRows) and applies it to the counter. It applies an unlimited (zero)
-// budget when the limiter is disabled — via UnlimitedBudget or a non-positive
-// governance parameter — and returns an error when the parameter, validator
+// OriginalRows) and applies it to the counter. It applies unlimitedBudget when
+// UnlimitedBudget disables the limiter, and returns an error when the parameter, validator
 // set, or signer cannot be read.
 func (s *Server) recomputeBudget(ctx context.Context) error {
 	if s.Config.UnlimitedBudget {
-		s.occ.setBudget(0)
+		s.occ.setBudget(unlimitedBudget)
 		return nil
 	}
 
@@ -278,7 +277,7 @@ func (s *Server) recomputeBudget(ctx context.Context) error {
 		// already applied. During a periodic recompute that preserves the last
 		// derived budget, so promises from heights we were assigned to are still
 		// bounded; at startup nothing has been derived yet, so the budget stays 0
-		// and Start refuses to boot a node that cannot derive its budget.
+		// and uploads are rejected until a recompute finds us in the set.
 		return nil
 	}
 
@@ -303,7 +302,7 @@ func (s *Server) recomputeBudget(ctx context.Context) error {
 // deriveBudget returns fullStake * assignedRows / originalRows in bytes. The
 // product can exceed int64 for a large fullStake, so it is computed in 128 bits;
 // with assignedRows <= originalRows the result stays within [0, fullStake].
-// Non-positive inputs yield 0, which disables the limiter.
+// Non-positive inputs yield 0, which admits no uploads.
 func deriveBudget(fullStake int64, assignedRows, originalRows int) int64 {
 	if fullStake <= 0 || assignedRows <= 0 || originalRows <= 0 {
 		return 0
