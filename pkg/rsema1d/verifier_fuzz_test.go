@@ -3,6 +3,7 @@ package rsema1d
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/celestiaorg/celestia-app/v13/pkg/rsema1d/field"
@@ -303,7 +304,7 @@ func FuzzReconstructor(f *testing.F) {
 	f.Add([]byte("mixed"), byte(2), byte(0), false, seq(add(0, 6), add(2, 7, 0), reconstruct, add(5), reconstruct))
 	f.Add([]byte("poison"), byte(0), byte(0x02), false, seq(add(0, 2, 3), add(1), reconstruct, add(4), reconstruct))
 	f.Add([]byte("wide"), byte(1), byte(0x01), true, seq(add(1, 2, 3), add(0), add(4), reconstruct))
-	f.Add([]byte("reject"), byte(0), byte(0), false, seq(append(all, reject(1), reconstruct, add(1), reconstruct)...))
+	f.Add([]byte("reject"), byte(0), byte(0), false, seq(slices.Concat(all, [][]byte{reject(1), reconstruct, add(1), reconstruct})...))
 	f.Add([]byte("mutate"), byte(3), byte(0), false, seq(mutatedAdd([]byte{0, 1, 2, 3}, []byte{0, 1, 0, 7}, []byte{1, 0, 1, 0, 1}), add(1, 4), add(0, 2), reconstruct))
 
 	f.Fuzz(func(t *testing.T, data []byte, sizeSel, poison byte, wideGarbage bool, ops []byte) {

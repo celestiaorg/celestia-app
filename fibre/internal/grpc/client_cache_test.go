@@ -462,7 +462,11 @@ func TestClientCacheClose_WaitsForRetiredConnection(t *testing.T) {
 			}
 			close(stale.finish)
 			<-shutdownDone
-			<-requestDone
+			// The evicting request redials once the stale connection closed,
+			// which fails if shutdown has already closed the cache.
+			if err := <-requestDone; err != nil {
+				require.ErrorContains(t, err, "client cache is closed")
+			}
 			require.EqualValues(t, 1, stale.closes.Load())
 		})
 	}

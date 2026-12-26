@@ -187,14 +187,15 @@ func (settleOnceRouter) HandlerByTypeURL(string) baseapp.MsgServiceHandler { ret
 func TestFillSkipsSettledPromiseCopies(t *testing.T) {
 	txConfig := encoding.MakeConfig(ModuleEncodingRegisters...).TxConfig
 	msg := blobfactory.NewMsgPayForFibre(t, secp256k1.GenPrivKey().PubKey().(*secp256k1.PubKey), "test")
-	copies := make([][]byte, 2*appconsts.MaxPayForFibreCandidates)
-	for i := range copies {
+	numCopies := 2 * appconsts.MaxPayForFibreCandidates
+	copies := make([][]byte, 0, numCopies+1)
+	for i := range numCopies {
 		builder := txConfig.NewTxBuilder()
 		require.NoError(t, builder.SetMsgs(msg))
 		builder.SetMemo(strconv.Itoa(i))
 		raw, err := txConfig.TxEncoder()(builder.GetTx())
 		require.NoError(t, err)
-		copies[i] = raw
+		copies = append(copies, raw)
 	}
 	other := blobfactory.UnsignedPayForFibreTx(t, txConfig)
 
