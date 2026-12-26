@@ -56,7 +56,8 @@ func TestExitedFiresAfterStop(t *testing.T) {
 	require.True(t, a.IsStopped())
 
 	select {
-	case <-a.Exited():
+	case err := <-a.Exited():
+		require.Error(t, err, "the interrupted process did not exit cleanly")
 	case <-time.After(2 * time.Second):
 		t.Fatal("Exited should fire after Stop")
 	}
@@ -98,7 +99,8 @@ func TestStopOnAlreadyExitedProcess(t *testing.T) {
 	require.NoError(t, a.Start())
 
 	select {
-	case <-a.Exited():
+	case err := <-a.Exited():
+		require.NoError(t, err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for the process to exit")
 	}

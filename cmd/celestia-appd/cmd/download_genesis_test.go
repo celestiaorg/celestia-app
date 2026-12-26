@@ -120,11 +120,11 @@ func TestDownloadFileCancelsRequestWithContext(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		releaseHandler()
 		select {
-		case <-done:
+		case err := <-done:
+			t.Fatalf("downloadFile did not return after context cancellation, only after releasing HTTP handler: %v", err)
 		case <-time.After(5 * time.Second):
 			t.Fatal("downloadFile did not return after releasing HTTP handler")
 		}
-		t.Fatal("downloadFile did not return after context cancellation")
 	}
 }
 

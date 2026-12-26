@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -125,9 +126,10 @@ func runSimulation(t *testing.T, config simtypes.Config, name string) simResult 
 	// x/staking, ...), which the x/minfee network min gas price rejects, and
 	// SimulateFromSeed stops the run on any delivery error. The SDK modules
 	// still generate the random genesis.
-	ops := simulation.WeightedOperations{}
-	ops = append(ops, blobsim.WeightedOperations(txConfig, capp.AccountKeeper, capp.BankKeeper, capp.GovKeeper, capp.StakingKeeper)...)
-	ops = append(ops, signalsim.WeightedOperations(txConfig, capp.AccountKeeper, capp.BankKeeper, &capp.SignalKeeper, capp.StakingKeeper)...)
+	ops := slices.Concat(
+		blobsim.WeightedOperations(txConfig, capp.AccountKeeper, capp.BankKeeper, capp.GovKeeper, capp.StakingKeeper),
+		signalsim.WeightedOperations(txConfig, capp.AccountKeeper, capp.BankKeeper, &capp.SignalKeeper, capp.StakingKeeper),
+	)
 	counts := opCounts{}
 
 	t.Run(name, func(t *testing.T) {

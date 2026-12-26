@@ -358,7 +358,8 @@ func TestDelayedInfoDoesNotReachRestartedEmbeddedApp(t *testing.T) {
 	cancelWait()
 	close(release)
 	select {
-	case <-infoErr:
+	case err := <-infoErr:
+		require.Error(t, err, "the delayed Info call must be cancelled, not answered")
 	case <-time.After(10 * time.Second):
 		t.Fatal("the delayed Info call did not return")
 	}

@@ -30,7 +30,6 @@ func shareProofSeeds(tb testing.TB) []shareProofSeed {
 	single := validShareProof()
 	singleRaw, err := single.Marshal()
 	require.NoError(tb, err)
-	seeds := []shareProofSeed{{raw: singleRaw, root: shareProofRoot}}
 
 	txs := testfactory.GenerateRandomTxs(40, 500)
 	classified, err := fibretypes.ClassifyTxs(txs.ToSliceOfBytes())
@@ -49,7 +48,10 @@ func shareProofSeeds(tb testing.TB) []shareProofSeed {
 	require.NoError(tb, err)
 	multiRaw, err := multi.Marshal()
 	require.NoError(tb, err)
-	return append(seeds, shareProofSeed{raw: multiRaw, root: dah.Hash()})
+	return []shareProofSeed{
+		{raw: singleRaw, root: shareProofRoot},
+		{raw: multiRaw, root: dah.Hash()},
+	}
 }
 
 // checkShareProof decodes raw as a share proof and validates it against root

@@ -129,8 +129,8 @@ func testClientDownloadCancelDrainsInflight(t *testing.T) {
 
 	// Download must keep waiting for the in-flight worker to drain.
 	select {
-	case <-done:
-		t.Fatal("Download returned while a worker was still in flight")
+	case err := <-done:
+		t.Fatalf("Download returned while a worker was still in flight: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
 
