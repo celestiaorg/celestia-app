@@ -48,6 +48,7 @@ func (v *StateTransitionValues) Marshal() ([]byte, error) {
 // Unmarshal decodes a bincode-serialized PublicValues struct.
 // This function expects the input byte slice to be encoded using Rust bincode's
 // default configuration: (little-endian, fixed-width integers, length-prefixed slices).
+// Payloads with bytes after NewState are rejected.
 func (v *StateTransitionValues) Unmarshal(data []byte) error {
 	buf := bytes.NewReader(data)
 
@@ -81,6 +82,10 @@ func (v *StateTransitionValues) Unmarshal(data []byte) error {
 	v.NewState = make([]byte, newL)
 	if _, err := io.ReadFull(buf, v.NewState); err != nil {
 		return err
+	}
+
+	if buf.Len() != 0 {
+		return fmt.Errorf("invalid state transition values: %d trailing bytes", buf.Len())
 	}
 
 	return nil
