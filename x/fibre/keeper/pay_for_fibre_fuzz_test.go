@@ -219,7 +219,7 @@ func minimalPFFTx(t *testing.T, msg *types.MsgPayForFibre) []byte {
 // modelCertificate decides a certificate without the keeper: only the set
 // stored for pffServerHeight-1 signs, signatures are positional, empty ones
 // are skipped, an invalid one before the quorum is reached rejects, and
-// verification stops at 2/3 of the voting power (rounded down).
+// verification stops when it has more than 2/3 of the voting power.
 func modelCertificate(signBytes []byte, height int64, sigs [][]byte) bool {
 	if height != pffServerHeight || len(sigs) > len(pffServerValKeys) {
 		return false
@@ -228,7 +228,7 @@ func modelCertificate(signBytes []byte, height int64, sigs [][]byte) bool {
 	for _, p := range pffServerPowers {
 		total += p
 	}
-	required, power := total*2/3, int64(0)
+	required, power := total*2/3+1, int64(0)
 	for i, sig := range sigs {
 		if len(sig) == 0 {
 			continue

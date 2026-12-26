@@ -56,9 +56,9 @@ func TestSignatureSet(t *testing.T) {
 		s := setupSignatureSet(5, 10, twoThirds)
 
 		// 5 validators * 10 voting power = 50 total
-		// 2/3 of 50 = 33 requiredVotingPower
+		// more than 2/3 of 50 = 34 requiredVotingPower
 		// 2/3 of 5 = 3 requiredCount
-		// Add 3 signatures (30 voting power, meets count threshold of 3 but not voting power threshold of 33)
+		// Add 3 signatures (30 voting power, meets count threshold of 3 but not voting power threshold of 34)
 		for i := range 3 {
 			signature, err := s.privKeys[i].Sign(s.signBytes)
 			require.NoError(t, err)
@@ -82,7 +82,7 @@ func TestSignatureSet(t *testing.T) {
 		}
 		require.Equal(t, 3, nonNil)
 		require.Equal(t, int64(30), sigErr.CollectedPower)
-		require.Equal(t, int64(33), sigErr.RequiredPower)
+		require.Equal(t, int64(34), sigErr.RequiredPower)
 		require.Contains(t, err.Error(), "not enough voting power")
 	})
 
@@ -113,7 +113,7 @@ func TestSignatureSet(t *testing.T) {
 		}
 		require.Equal(t, 2, nonNil)
 		require.Equal(t, int64(20), sigErr.CollectedPower)
-		require.Equal(t, int64(33), sigErr.RequiredPower)
+		require.Equal(t, int64(34), sigErr.RequiredPower)
 		require.Contains(t, err.Error(), "not enough voting power")
 	})
 
@@ -196,7 +196,7 @@ func TestSignatureSet(t *testing.T) {
 		var sigErr *validator.NotEnoughSignaturesError
 		require.ErrorAs(t, err, &sigErr)
 		require.Equal(t, int64(10), sigErr.CollectedPower)
-		require.Equal(t, int64(15), sigErr.RequiredPower)
+		require.Equal(t, int64(16), sigErr.RequiredPower)
 		require.Nil(t, sigs)
 	})
 
@@ -247,4 +247,30 @@ func TestSignatureSet(t *testing.T) {
 		}
 		require.Equal(t, 3, nonNil)
 	})
+}
+
+// TestMinRequiredVotingPower checks that a target below one needs strictly more
+// than that fraction of the voting power and that a target of one needs all of it.
+func TestMinRequiredVotingPower(t *testing.T) {
+	twoThirds := cmtmath.Fraction{Numerator: 2, Denominator: 3}
+	all := cmtmath.Fraction{Numerator: 1, Denominator: 1}
+	for _, tc := range []struct {
+		total  int64
+		target cmtmath.Fraction
+		want   int64
+	}{
+		{1, twoThirds, 1},
+		{2, twoThirds, 2},
+		{3, twoThirds, 3},
+		{4, twoThirds, 3},
+		{100, twoThirds, 67},
+		{300, twoThirds, 201},
+		{core.MaxTotalVotingPower, twoThirds, core.MaxTotalVotingPower/3*2 + 1},
+		{1, all, 1},
+		{300, all, 300},
+	} {
+		val := core.NewValidator(ed25519.GenPrivKey().PubKey(), tc.total)
+		set := validator.Set{ValidatorSet: core.NewValidatorSet([]*core.Validator{val})}
+		require.Equal(t, tc.want, set.MinRequiredVotingPower(tc.target), "%d of %d", tc.target.Numerator, tc.total)
+	}
 }
