@@ -31,6 +31,7 @@ jobs:
           bash scripts/check_build_info_test.sh
           bash scripts/report_flaky_tests_test.sh
           bash scripts/ci_runner_test.sh
+          bash scripts/workflow_refs_test.sh
         timeout-minutes: 10
 
   test-e2e-compile:
