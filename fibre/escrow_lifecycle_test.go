@@ -44,7 +44,7 @@ func TestEscrowLedgerStartupGraceDefersSeeding(t *testing.T) {
 	l := newEscrowLedger("signer1", cfg, clk, q, d, nil)
 
 	// Within the grace window: no query, no admission, no deposit.
-	require.NoError(t, l.ensureSeeded(t.Context()))
+	require.ErrorContains(t, l.ensureSeeded(t.Context()), "startup grace period")
 	require.Equal(t, 0, q.queries())
 	require.Equal(t, int64(0), l.balanceOf().Int64())
 	ok, _ := l.admit(math.NewInt(1))
