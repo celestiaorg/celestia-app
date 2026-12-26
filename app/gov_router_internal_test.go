@@ -49,7 +49,8 @@ func TestGovMsgHandler(t *testing.T) {
 	require.ErrorIs(t, err, sdkerrors.ErrPanic)
 }
 
-// The same chain/version policy applies at submission and at queued execution.
+// The same chain/version policy applies at submission and, from v12 on, at
+// queued execution.
 func TestCortoGovernancePolicy(t *testing.T) {
 	for _, chain := range []string{appconsts.CortoChainID, appconsts.MochaChainID, appconsts.MainnetChainID, "other"} {
 		for _, version := range []uint64{11, 12} {
@@ -78,7 +79,7 @@ func TestCortoGovernancePolicy(t *testing.T) {
 						called := false
 						handler := govMsgHandler(func(sdk.Context, sdk.Msg) (*sdk.Result, error) { called = true; return &sdk.Result{}, nil })
 						_, err = handler(ctx.WithValue(govEndBlockKey{}, true), wrapped)
-						reject := active && !corto
+						reject := version >= 12 && corto != active
 						require.Equal(t, reject, err != nil)
 						require.Equal(t, !reject, called)
 						if reject {
