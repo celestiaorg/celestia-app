@@ -17,6 +17,7 @@ var (
 	_ sdk.AnteDecorator = FibreSignatureVerificationDecorator{}
 	_ sdk.AnteDecorator = FibreStatefulValidationDecorator{}
 	_ sdk.AnteDecorator = FibreLegacyEscrowDecorator{}
+	_ sdk.AnteDecorator = FibrePendingWithdrawalsDecorator{}
 )
 
 // FibreSignatureGasDecorator charges gas for MsgPayForFibre signature checks.
@@ -180,6 +181,49 @@ func validateCanonicalDeposit(msg *fibretypes.MsgDepositToEscrow) error {
 		return errorsmod.Wrapf(sdkerrors.ErrInvalidCoins, "escrow deposits must be in %s, got %s", appconsts.BondDenom, msg.Amount.Denom)
 	}
 	return nil
+}
+
+// FibreWithdrawalKeeper counts pending withdrawals.
+type FibreWithdrawalKeeper interface {
+	HasMaxPendingWithdrawals(ctx sdk.Context, signer string) bool
+}
+
+// FibrePendingWithdrawalsDecorator rejects MsgRequestWithdrawal from a signer
+// with MaxPendingWithdrawals pending withdrawals in CheckTx, recheck, simulation
+// and PrepareProposal. The ante handler rejects the message in a MsgExec.
+type FibrePendingWithdrawalsDecorator struct {
+	k FibreWithdrawalKeeper
+}
+
+// NewFibrePendingWithdrawalsDecorator returns a new FibrePendingWithdrawalsDecorator.
+func NewFibrePendingWithdrawalsDecorator(k FibreWithdrawalKeeper) FibrePendingWithdrawalsDecorator {
+	return FibrePendingWithdrawalsDecorator{k: k}
+}
+
+func (d FibrePendingWithdrawalsDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
+	switch ctx.ExecMode() {
+	case sdk.ExecModeCheck, sdk.ExecModeReCheck, sdk.ExecModeSimulate, sdk.ExecModePrepareProposal:
+	default:
+		return next(ctx, tx, simulate)
+	}
+	// Only one withdrawal per signer and block time succeeds, so check a signer
+	// once however many messages the tx has.
+	checked := make(map[string]struct{})
+	for _, msg := range tx.GetMsgs() {
+		withdrawal, ok := msg.(*fibretypes.MsgRequestWithdrawal)
+		if !ok {
+			continue
+		}
+		if _, ok := checked[withdrawal.Signer]; ok {
+			continue
+		}
+		checked[withdrawal.Signer] = struct{}{}
+		// Infinite gas: FinalizeBlock does not charge for this check.
+		if d.k.HasMaxPendingWithdrawals(withInfiniteGasMeter(ctx), withdrawal.Signer) {
+			return ctx, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "signer %s has the maximum of %d pending withdrawals", withdrawal.Signer, fibretypes.MaxPendingWithdrawals)
+		}
+	}
+	return next(ctx, tx, simulate)
 }
 
 // withInfiniteGasMeter returns ctx with an unlimited gas meter so verification
