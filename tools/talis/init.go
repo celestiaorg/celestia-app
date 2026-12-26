@@ -312,9 +312,16 @@ func copyFile(srcFile, destFile string, perm os.FileMode) error {
 	}
 	defer dest.Close()
 
-	// OpenFile sets the mode only of a file that it creates.
-	if err := dest.Chmod(perm); err != nil {
-		return fmt.Errorf("failed to set the mode of %s: %w", destFile, err)
+	// OpenFile sets the mode only of a file that it creates. Remove the
+	// permissions that perm does not have, but do not add any.
+	info, err := dest.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat %s: %w", destFile, err)
+	}
+	if mode := info.Mode().Perm(); mode&^perm != 0 {
+		if err := dest.Chmod(mode & perm); err != nil {
+			return fmt.Errorf("failed to set the mode of %s: %w", destFile, err)
+		}
 	}
 
 	if _, err = io.Copy(dest, src); err != nil {
