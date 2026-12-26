@@ -103,6 +103,10 @@ func (ms msgServer) RequestWithdrawal(goCtx context.Context, msg *types.MsgReque
 		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "withdrawal request already exists for signer %s at timestamp %v", signer, requestedTimestamp)
 	}
 
+	if ms.HasMaxPendingWithdrawals(ctx, signer) {
+		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "signer %s has the maximum of %d pending withdrawals", signer, types.MaxPendingWithdrawals)
+	}
+
 	availableTimestamp := requestedTimestamp.Add(params.WithdrawalDelay)
 
 	// Create withdrawal request with available timestamp
