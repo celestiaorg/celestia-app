@@ -133,7 +133,7 @@ func SimulateMsgUpdateBlobParamsProposal(
 			}
 			futureOps = append(futureOps, simtypes.FutureOperation{
 				BlockHeight: int(ctx.BlockHeight() + 1 + r.Int63n(voteBlocks)),
-				Op:          simulateYesVote(txGen, ak, bk, gk, voter, proposalID),
+				Op:          simulateYesVote(txGen, ak, bk, gk, sk, voter, proposalID),
 			})
 		}
 		return simtypes.NewOperationMsg(updateMsg, true, "proposal submitted"), futureOps, nil
@@ -146,6 +146,7 @@ func simulateYesVote(
 	ak simulation.AccountKeeper,
 	bk simulation.BankKeeper,
 	gk *govkeeper.Keeper,
+	sk *stakingkeeper.Keeper,
 	voter simtypes.Account,
 	proposalID uint64,
 ) simtypes.Operation {
@@ -158,6 +159,11 @@ func simulateYesVote(
 		}
 		if err != nil {
 			return simtypes.NoOpMsg(govtypes.ModuleName, sdk.MsgTypeURL(msg), "unable to get proposal"), nil, err
+		}
+		// The validator can leave the bonded set after the vote was scheduled.
+		validator, err := sk.GetValidator(ctx, sdk.ValAddress(voter.Address))
+		if err != nil || !validator.IsBonded() {
+			return simtypes.NoOpMsg(govtypes.ModuleName, sdk.MsgTypeURL(msg), "voter is not a bonded validator"), nil, nil
 		}
 		return deliver(r, app, txGen, ak, bk, ctx, chainID, voter, msg, nil)
 	}
