@@ -346,7 +346,7 @@ func stageEncoderPayload(rootDir, payloadDir, appBinaryPath, fibreTxsimBinaryPat
 	if err := copyFile(filepath.Join(payloadDir, "genesis.json"), filepath.Join(encPayload, "genesis.json"), 0o644); err != nil {
 		return fmt.Errorf("copy genesis.json: %w", err)
 	}
-	if err := copyFile(filepath.Join(payloadDir, "vars.sh"), filepath.Join(encPayload, "vars.sh"), 0o755); err != nil {
+	if err := copyFile(filepath.Join(payloadDir, "vars.sh"), filepath.Join(encPayload, "vars.sh"), 0o600); err != nil {
 		return fmt.Errorf("copy vars.sh: %w", err)
 	}
 
@@ -450,12 +450,17 @@ echo "Reader $(hostname) initialized"
 func writeAWSEnv(varsPath string, cfg Config) error {
 	f, err := os.OpenFile(varsPath,
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY,
-		0o755,
+		0o600,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to open vars.sh for append: %w", err)
 	}
 	defer f.Close()
+
+	// vars.sh comes from the scripts directory with its mode.
+	if err := f.Chmod(0o600); err != nil {
+		return fmt.Errorf("failed to set the mode of vars.sh: %w", err)
+	}
 
 	exports := []string{
 		fmt.Sprintf("export AWS_DEFAULT_REGION=%q\n", cfg.S3Config.Region),

@@ -357,11 +357,17 @@ func (cfg Config) Save(root string) error {
 	// Create the config file path
 	configFilePath := filepath.Join(root, "config.json")
 
-	cfgFile, err := os.OpenFile(configFilePath, os.O_RDWR|os.O_CREATE|os.O_SYNC, 0o755)
+	cfgFile, err := os.OpenFile(configFilePath, os.O_RDWR|os.O_CREATE|os.O_SYNC, 0o600)
 	if err != nil {
 		return err
 	}
 	defer cfgFile.Close()
+
+	// The config can hold credentials. The mode above does not apply to an
+	// existing file.
+	if err := cfgFile.Chmod(0o600); err != nil {
+		return err
+	}
 
 	// Write the config to the file
 	encoder := json.NewEncoder(cfgFile)
