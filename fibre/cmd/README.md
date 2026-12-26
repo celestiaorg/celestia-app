@@ -414,7 +414,7 @@ The server could not reach the node's privval gRPC endpoint at startup and exits
 
 ### Warning: `derived storage budget is 0 (validator not in the active set?)`
 
-The server started, but the app node reports no stake for your validator. Either the validator is not bonded, or `--app-grpc-address` points at a node that is still syncing (or at the wrong network). The server rejects uploads with `fibre storage budget exceeded` and re-derives the budget every minute, so it accepts uploads at most a minute after the validator joins the active set.
+The server started, but the app node reports no stake for your validator. Either the validator is not bonded, or `--app-grpc-address` points at a node that is still syncing (or at the wrong network). The server rejects uploads with `fibre storage budget exceeded` and re-derives the budget every minute, so it usually accepts uploads within a minute after the validator joins the active set. A long prune pass can delay this.
 
 ### Server runs but no uploads arrive
 

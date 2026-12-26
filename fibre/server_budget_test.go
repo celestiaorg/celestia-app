@@ -70,16 +70,16 @@ func TestUploadsNeedDerivedBudget(t *testing.T) {
 
 type refreshObserver struct {
 	budgetTestState
-	onRefresh func()
+	onRefresh func(context.Context)
 }
 
 func (s *refreshObserver) FullStakeStorageBudget(ctx context.Context) (int64, error) {
-	s.onRefresh()
+	s.onRefresh(ctx)
 	return s.budgetTestState.FullStakeStorageBudget(ctx)
 }
 
 // TestBudgetRefreshPrecedesPrune checks that a slow prune pass does not delay
-// the refresh of the budget.
+// the refresh of the budget, and that the refresh has a deadline.
 func TestBudgetRefreshPrecedesPrune(t *testing.T) {
 	server, _ := newCoordinatedUploadTest(t)
 	commitment, hash := generateCommitment(), []byte("expired")
@@ -90,7 +90,11 @@ func TestBudgetRefreshPrecedesPrune(t *testing.T) {
 	usageAtRefresh := int64(-1)
 	server.state = &refreshObserver{
 		budgetTestState: budgetTestState{uploadTestState: uploadTestState{set: own}, head: own},
-		onRefresh:       func() { usageAtRefresh = server.occ.usage() },
+		onRefresh: func(ctx context.Context) {
+			usageAtRefresh = server.occ.usage()
+			_, hasDeadline := ctx.Deadline()
+			require.True(t, hasDeadline)
+		},
 	}
 
 	server.refreshAndPrune(t.Context())
