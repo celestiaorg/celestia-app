@@ -67,9 +67,11 @@ func (e *fibreSettlementEnv) prepare(t *testing.T, txs ...[]byte) *abci.Response
 }
 
 // minGasLimit returns the lowest gas limit in a range of equally sized txs for
-// which accepts returns true.
-func minGasLimit(accepts func(gasLimit uint64) bool) uint64 {
+// which accepts returns true. It fails the test if there is none.
+func minGasLimit(t *testing.T, accepts func(gasLimit uint64) bool) uint64 {
+	t.Helper()
 	lo, hi := uint64(50_000), uint64(1_000_000)
+	require.True(t, accepts(hi), "gas limit %d is not accepted", hi)
 	for lo < hi {
 		mid := (lo + hi) / 2
 		if accepts(mid) {
@@ -101,12 +103,12 @@ func TestPayForFibreGasLimitCoversSettlement(t *testing.T) {
 				require.True(t, res.IsOK(), res.Log)
 			}
 
-			prepareMin := minGasLimit(func(gasLimit uint64) bool {
+			prepareMin := minGasLimit(t, func(gasLimit uint64) bool {
 				return len(env.prepare(t, env.pff(t, 0, gasLimit)).Txs) == 1
 			})
 			// CheckTx changes the check state of the tx it accepts, so check each limit
 			// on a rebuilt check state.
-			checkMin := minGasLimit(func(gasLimit uint64) bool {
+			checkMin := minGasLimit(t, func(gasLimit uint64) bool {
 				commitBlock(t, env.app)
 				resp, err := env.app.CheckTx(&abci.RequestCheckTx{Type: abci.CheckTxType_New, Tx: env.pff(t, 0, gasLimit)})
 				require.NoError(t, err)
@@ -119,6 +121,18 @@ func TestPayForFibreGasLimitCoversSettlement(t *testing.T) {
 			t.Logf("PrepareProposal keeps from %d, CheckTx accepts from %d, FinalizeBlock used %d", prepareMin, checkMin, res.GasUsed)
 		})
 	}
+}
+
+// TestSimulatedPayForFibreGasPassesCheckTx checks that CheckTx accepts a tx
+// whose gas limit is the gas that its simulation reports.
+func TestSimulatedPayForFibreGasPassesCheckTx(t *testing.T) {
+	env := newFibreSettlementEnv(t)
+	gasInfo, _, err := env.app.Simulate(env.pff(t, 0, 1_000_000))
+	require.NoError(t, err)
+
+	resp, err := env.app.CheckTx(&abci.RequestCheckTx{Type: abci.CheckTxType_New, Tx: env.pff(t, 0, gasInfo.GasUsed)})
+	require.NoError(t, err)
+	require.True(t, resp.IsOK(), resp.Log)
 }
 
 // TestRecheckRequiresSettlementGas checks that a tx leaves the mempool once a
@@ -144,7 +158,7 @@ func TestRecheckRequiresSettlementGas(t *testing.T) {
 		require.NoError(t, err)
 		return resp
 	}
-	checkMin := minGasLimit(func(gasLimit uint64) bool {
+	checkMin := minGasLimit(t, func(gasLimit uint64) bool {
 		commitBlock(t, env.app)
 		return check(abci.CheckTxType_New, pff(gasLimit)).IsOK()
 	})

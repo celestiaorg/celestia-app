@@ -123,7 +123,7 @@ func NewAnteHandler(
 		ibcante.NewRedundantRelayDecorator(channelKeeper),
 		// Reject MsgPayForFibre txs in CheckTx and recheck whose gas limit does not cover their settlement.
 		// Contract: must be the last decorator.
-		// Note: does not consume gas from the gas meter.
+		// Note: consumes gas from the gas meter only in a simulation.
 		fibreante.NewFibreSettlementGasDecorator(fibreKeeper),
 	)
 }
