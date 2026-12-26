@@ -49,9 +49,9 @@ The backend runs `checkStore` and omits the gateway's health dependencies. It sk
 `tlsid.BuildServerCert`, and endorsement signing. Its configured consensus key supplies the object namespace,
 assignment identity, and budget identity. [Startup][startup], [health dependencies][deps], [checks][health], [assignment][assignment], [budget][budget]
 
-Enable server-wide `ForceTLS` on the public gateway. Client defaults stay the
-same. For authenticated uploads and downloads, one `ClientConfig.ForceTLS`
-setting makes the default dialer require TLS and verify the expected chain ID
+Enable server-wide `ForceTLS` on the public gateway. For authenticated uploads
+and downloads, one `ClientConfig.ForceTLS` setting, on by default, makes the
+default dialer require TLS and verify the expected chain ID
 and consensus key. A custom `NewClientFn` ignores the flag and must enforce
 those checks itself on every dial. Pooled public connections can span private
 cutovers. [`Server.Start`][startup], [`ClientConfig.ForceTLS`][client-config],

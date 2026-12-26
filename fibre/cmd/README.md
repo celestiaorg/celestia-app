@@ -392,7 +392,7 @@ celestia-appd query valaddr provider <celestiavalcons-address>
 
 ## Transport security (TLS)
 
-Shards move over plaintext HTTP/2 by default, falling back to TLS automatically. Shard data is public and integrity comes from the payment-promise receipts (consensus key signatures checked against the validator set) and from row proofs against the commitment, so plaintext keeps integrity while trading away transport confidentiality and server authentication for the TLS CPU cost. Operators who need to close that gap set `force_tls` (see below). TLS stays fully automatic: there are no certificates to obtain, configure, or renew.
+Clients use TLS by default, and the server also accepts plaintext HTTP/2 from clients that turn TLS off. Shard data is public and integrity comes from the payment-promise receipts (consensus key signatures checked against the validator set) and from row proofs against the commitment, so plaintext keeps integrity while trading away transport confidentiality and server authentication for the TLS CPU cost. Operators who need to close that gap set `force_tls` (see below). TLS stays fully automatic: there are no certificates to obtain, configure, or renew.
 
 - Servers accept both plaintext and TLS on the same port, chosen by the first bytes of each connection. Clients try plaintext per validator and fall back to TLS for servers that only speak TLS, re-probing after 10 minutes. Old and new nodes interoperate with no configuration.
 - On startup the server generates its own certificate and has it endorsed once by your validator's consensus key (through the signer). Clients verify that endorsement against the validator set on the TLS path, so the connection proves it belongs to your validator — no certificate authority involved.
@@ -403,7 +403,7 @@ Shards move over plaintext HTTP/2 by default, falling back to TLS automatically.
 Two things to keep in mind:
 
 - The app link (`--app-grpc-address`) is not TLS-protected, so keep it on the same host or a trusted network. The signer link (`--signer-grpc-address`) uses plaintext only on loopback; remote connections require the mutual TLS configuration described in [Signing](#signing).
-- With plaintext shards, an on-path observer can see blob data shortly before its `MsgPayForFibre` inclusion makes it public anyway. If that window matters, set `force_tls = true` (or `--force-tls`) on the server to reject plaintext and serve TLS only, and `ForceTLS` on the client to never probe plaintext. Both sides can be forced independently; a forced client still interoperates with a plaintext-serving server.
+- Clients use TLS by default. A client that turns `ForceTLS` off uses plaintext shards when the server accepts them. With plaintext shards, an on-path observer can see blob data shortly before its `MsgPayForFibre` inclusion makes it public anyway. If that window matters, set `force_tls = true` (or `--force-tls`) on the server to reject plaintext and serve TLS only. Both sides can be forced independently; a forced client still interoperates with a plaintext-serving server.
 
 For the full design (endorsement scheme, certificate format, OIDs), see the [Fibre server spec](../../specs/src/fibre_server.md).
 
