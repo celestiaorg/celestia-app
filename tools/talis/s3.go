@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -73,6 +74,17 @@ credentials in it, then recursively downloads everything under
 
 // downloadS3Directory lists and downloads all objects under the given prefix.
 func downloadS3Directory(ctx context.Context, client *s3.Client, bucket, prefix, dest string) error {
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return err
+	}
+	// Object keys come from the bucket. The root refuses a path that leaves
+	// dest, also through a symlink.
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
 	transferClient := transfermanager.New(client)
 	paginator := s3.NewListObjectsV2Paginator(client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(bucket),
@@ -92,15 +104,14 @@ func downloadS3Directory(ctx context.Context, client *s3.Client, bucket, prefix,
 				// skip the "directory" marker itself
 				continue
 			}
-			localPath := filepath.Join(dest, relPath)
-			if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil {
-				return err
+			if err := root.MkdirAll(path.Dir(relPath), 0o755); err != nil {
+				return fmt.Errorf("create directory for %s: %w", *obj.Key, err)
 			}
 
 			// download each object
-			f, err := os.Create(localPath)
+			f, err := root.Create(relPath)
 			if err != nil {
-				return err
+				return fmt.Errorf("create file for %s: %w", *obj.Key, err)
 			}
 			defer f.Close()
 

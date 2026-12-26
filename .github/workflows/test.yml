@@ -29,6 +29,7 @@ jobs:
           bash scripts/e2e_dockerfile_test.sh
           bash scripts/check_test_results_test.sh
           bash scripts/check_build_info_test.sh
+          bash scripts/bootstrap_scripts_test.sh
           bash scripts/report_flaky_tests_test.sh
           bash scripts/ci_runner_test.sh
           bash scripts/workflow_refs_test.sh

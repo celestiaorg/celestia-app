@@ -52,6 +52,14 @@ func TestCheckRollbackAppVersion(t *testing.T) {
 
 func TestCheckPassthroughRollback(t *testing.T) {
 	v := appconsts.Version
+	rootCmd := &cobra.Command{Use: "celestia-appd"}
+	rootCmd.PersistentFlags().String("home", "", "")
+	rootCmd.PersistentFlags().String("log_level", "", "")
+	rootCmd.PersistentFlags().Bool("trace", false, "")
+	run := func(*cobra.Command, []string) {}
+	keysCmd := &cobra.Command{Use: "keys"}
+	keysCmd.AddCommand(&cobra.Command{Use: "show", Run: run})
+	rootCmd.AddCommand(&cobra.Command{Use: "rollback", Run: run}, &cobra.Command{Use: "status", Run: run}, keysCmd)
 	tests := []struct {
 		name    string
 		version uint64 // 0 means no state
@@ -62,6 +70,11 @@ func TestCheckPassthroughRollback(t *testing.T) {
 		{name: "same version", version: v - 1, args: []string{fmt.Sprintf("v%d", v-1), "rollback"}},
 		{name: "other version", version: v, args: []string{fmt.Sprintf("v%d", v-1), "rollback", "--height", "5"}, wantErr: fmt.Sprintf("node is on app version %d, not %d", v, v-1)},
 		{name: "no v prefix", version: v, args: []string{fmt.Sprint(v - 1), "rollback"}, wantErr: "not"},
+		{name: "flag with value first", version: v, args: []string{fmt.Sprintf("v%d", v-1), "--log_level", "info", "rollback"}, wantErr: "not"},
+		{name: "flag with = first", version: v, args: []string{fmt.Sprintf("v%d", v-1), "--log_level=info", "rollback"}, wantErr: "not"},
+		{name: "bool flag first", version: v, args: []string{fmt.Sprintf("v%d", v-1), "--trace", "rollback"}, wantErr: "not"},
+		{name: "rollback as an argument", version: v, args: []string{fmt.Sprintf("v%d", v-1), "keys", "show", "rollback"}},
+		{name: "rollback as a flag value", version: v, args: []string{fmt.Sprintf("v%d", v-1), "--home", "rollback", "status"}},
 		{name: "other command", version: v, args: []string{fmt.Sprintf("v%d", v-1), "status"}},
 	}
 	for _, tc := range tests {
@@ -72,7 +85,7 @@ func TestCheckPassthroughRollback(t *testing.T) {
 				saveStateAppVersion(t, cfg, tc.version)
 			}
 
-			err := checkPassthroughRollback(cfg.RootDir, tc.args)
+			err := checkPassthroughRollback(rootCmd, cfg.RootDir, tc.args)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
 				return
@@ -89,7 +102,21 @@ func TestCheckPassthroughRollback(t *testing.T) {
 		cmtcfg.WriteConfigFile(filepath.Join(cfg.RootDir, "config", "config.toml"), cfg)
 		saveStateAppVersion(t, cfg, v)
 
-		require.ErrorContains(t, checkPassthroughRollback(cfg.RootDir, []string{fmt.Sprintf("v%d", v-1), "rollback"}), "not")
+		require.ErrorContains(t, checkPassthroughRollback(rootCmd, cfg.RootDir, []string{fmt.Sprintf("v%d", v-1), "rollback"}), "not")
+	})
+
+	t.Run("home flag", func(t *testing.T) {
+		defaultCfg, otherCfg := cmtcfg.DefaultConfig(), cmtcfg.DefaultConfig()
+		defaultCfg.SetRoot(t.TempDir())
+		otherCfg.SetRoot(t.TempDir())
+		saveStateAppVersion(t, defaultCfg, v)
+		saveStateAppVersion(t, otherCfg, v-1)
+		defaultHome, otherHome := defaultCfg.RootDir, otherCfg.RootDir
+		current, old := fmt.Sprintf("v%d", v), fmt.Sprintf("v%d", v-1)
+
+		require.NoError(t, checkPassthroughRollback(rootCmd, defaultHome, []string{old, "--home", otherHome, "rollback"}))
+		require.NoError(t, checkPassthroughRollback(rootCmd, defaultHome, []string{old, "rollback", "--height", "5", "--home=" + otherHome}))
+		require.ErrorContains(t, checkPassthroughRollback(rootCmd, defaultHome, []string{current, "--trace", "--home", otherHome, "rollback"}), "not")
 	})
 }
 
