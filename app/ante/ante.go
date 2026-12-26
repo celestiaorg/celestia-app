@@ -77,6 +77,9 @@ func NewAnteHandler(
 		// Reject fibre escrow deposits that would create legacy escrows in
 		// CheckTx, recheck, simulation and PrepareProposal only.
 		fibreante.NewFibreLegacyEscrowDecorator(),
+		// Reject withdrawal requests from an escrow with too many pending
+		// withdrawals in CheckTx, recheck, simulation and PrepareProposal only.
+		fibreante.NewFibrePendingWithdrawalsDecorator(fibreKeeper),
 		// Charge deterministic gas for MsgPayForFibre checks.
 		fibreante.NewFibreSignatureGasDecorator(),
 		// Ensure that the tx's gas limit is > the gas consumed based on the blob size(s).
