@@ -3,15 +3,19 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"cosmossdk.io/log"
+	"cosmossdk.io/store/rootmulti"
 	"github.com/celestiaorg/celestia-app/v11/multiplexer/abci"
 	"github.com/celestiaorg/celestia-app/v11/multiplexer/appd"
 	"github.com/celestiaorg/celestia-app/v11/multiplexer/internal"
 	dbm "github.com/cometbft/cometbft-db"
 	cmtcfg "github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/node"
+	"github.com/cometbft/cometbft/state"
+	db "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/server"
 	serverconfig "github.com/cosmos/cosmos-sdk/server/config"
@@ -33,11 +37,22 @@ func start(versions abci.Versions, svrCtx *server.Context, clientCtx client.Cont
 	}
 
 	svrCtx.Logger.Info("initializing multiplexer", "app_version", appVersion, "chain_id", chainID)
-	pruneStaleBinaries(versions, appVersion, svrCtx.Logger)
+	previousVersion, startWithPrevious, err := previousAppVersion(svrCtx.Config, server.GetAppDBBackend(svrCtx.Viper), versions, appVersion)
+	if err != nil {
+		svrCtx.Logger.Warn("failed to check whether the last block switched the app version", "err", err)
+	}
+	oldestVersion := appVersion
+	if startWithPrevious {
+		oldestVersion = previousVersion
+	}
+	pruneStaleBinaries(versions, oldestVersion, svrCtx.Logger)
 
 	multiplexer, err := abci.NewMultiplexer(svrCtx, svrCfg, clientCtx, appCreator, versions, chainID, appVersion, startFlags)
 	if err != nil {
 		return err
+	}
+	if startWithPrevious {
+		multiplexer.StartWithPreviousApp(previousVersion)
 	}
 
 	defer func() {
@@ -113,6 +128,49 @@ func getState(cfg *cmtcfg.Config) (chainId string, appVersion uint64, err error)
 	}
 
 	return chainId, appVersion, nil
+}
+
+// previousAppVersion returns the app version of the last block, and true, if
+// that block switched to appVersion, another embedded binary serves appVersion,
+// and that binary has not committed a block yet.
+func previousAppVersion(cfg *cmtcfg.Config, appDBBackend db.BackendType, versions abci.Versions, appVersion uint64) (uint64, bool, error) {
+	next, err := versions.GetForAppVersion(appVersion)
+	if err != nil {
+		return 0, false, nil // served by the native app, or reported by the multiplexer
+	}
+
+	stateDB, err := openDBM(cfg)
+	if err != nil {
+		return 0, false, err
+	}
+	defer stateDB.Close()
+	stateStore := state.NewStore(stateDB, state.StoreOptions{})
+	st, err := stateStore.Load()
+	if err != nil {
+		return 0, false, fmt.Errorf("load CometBFT state: %w", err)
+	}
+	if st.LastBlockHeight == 0 {
+		return 0, false, nil
+	}
+	params, err := stateStore.LoadConsensusParams(st.LastBlockHeight)
+	if err != nil {
+		return 0, false, err
+	}
+	previous, err := versions.GetForAppVersion(params.Version.App)
+	if err != nil || previous.AppVersion >= appVersion || previous.Appd == nil || previous.Appd == next.Appd {
+		return 0, false, nil
+	}
+
+	// The app DB does not follow db_dir from config.toml.
+	appDB, err := db.NewDB("application", appDBBackend, filepath.Join(cfg.RootDir, "data"))
+	if err != nil {
+		return 0, false, err
+	}
+	defer appDB.Close()
+	if rootmulti.GetLatestVersion(appDB) != st.LastBlockHeight {
+		return 0, false, nil
+	}
+	return previous.AppVersion, true, nil
 }
 
 func getAndValidateConfig(svrCtx *server.Context) (serverconfig.Config, error) {
