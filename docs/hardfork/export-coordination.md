@@ -30,7 +30,7 @@ A new chain repairs nothing by itself: the genesis tool copies the state at E as
 2. Ask each validator for its block height, app height and app hash while its RPC answers, with the commands in item 2 of [Before the restart](rollback-coordination.md#before-the-restart). Take C and E from the answers.
 3. Ask every validator to stop its node and remote signer and send its signer height (steps 3 and 4 of [export.md](export.md#steps)). Publish a deadline. V is the highest height sent. An honest validator signs at most C + 1, so investigate any higher V before the start. After the deadline, continue without the missing validators: if they are honest and stopped, their signer state is at most C + 1, which I covers.
 4. Emergency restart: compute I = max(V, C, E) + 11. A planned restart uses the I fixed in its proposal; see [Planned restart](#planned-restart).
-5. Keep at least two archive nodes of the old chain. Use full nodes without a validator key that hold every block up to C and ran with `discard_abci_responses = false` and `indexer = "kv"`. Do not prune them, and do not move them to the new chain. Before G, isolate them in `config/config.toml` and restart them: `persistent_peers = ""`, `seeds = ""`, `pex = false`, `max_num_inbound_peers = 0` and `max_num_outbound_peers = 0`. Keep them up after the restart: Hermes and the Hyperlane relayer read old blocks from them. If C is above E, Hermes needs one with every block up to C, and the Hyperlane relayer one trimmed to E (see [Hyperlane](#hyperlane)). A planned restart sets up its archives differently.
+5. Keep at least two archive nodes of the old chain. Use full nodes without a validator key that hold every block up to C and ran with `discard_abci_responses = false` and `indexer = "kv"`. Do not prune them, and do not move them to the new chain. Before G, isolate them in `config/config.toml` and restart them: `persistent_peers = ""`, `seeds = ""`, `pex = false`, `max_num_inbound_peers = 0` and `max_num_outbound_peers = 0`. Keep them up after the restart: Hermes and the Hyperlane relayer read old blocks from them. If C is above E, Hermes needs one with every block up to C, and the Hyperlane relayer one trimmed to E (see [Hyperlane](#hyperlane)). A planned restart also needs two nodes that hold block U; see [Planned restart](#planned-restart).
 6. Choose the release and G. Leave time to publish the genesis, download it (about 2.6 GB for mainnet) and run the dry runs.
 7. Record what the export drops. On an archive at E, query the pending signal upgrade, the signal tally for the next app version and the x/upgrade plan, and post the output in `<incident channel>`. The export does not carry them and prints a warning for each (not merged yet):
 
@@ -176,7 +176,12 @@ Validator operators that sign Celestia checkpoints run their own steps; we tell 
 
 When E is the tip, the validator keeps its database and checkpoints:
 
-1. Point its Celestia endpoints at its own node on the new chain, set `index.from` of the Celestia chain to I, and restart it. It signs the new messages and reports no reorg.
+1. Do not move the validator's own old node to the new chain yet, or first keep a copy of its data from which it can run isolated, as in item 5 of [Before the restart](#before-the-restart) and without a validator key. With `index.from` set to I, the validator can't read an older message again, so a message it has not signed stays undeliverable.
+2. Run the validator against that old node until `hyperlane_contract_sync_block_height` reaches E for every Celestia data type.
+3. Check that its checkpoint storage has a checkpoint for every message up to E: the latest-index pointer (`index.json` in a local storage) is the merkle tree hook's count at E minus 1, and no index below it that the validator had to sign is missing. If one is missing, do not continue.
+4. Point its Celestia endpoints at its own node on the new chain, set `index.from` of the Celestia chain to I, and restart it. It signs the new messages and reports no reorg.
+
+The e2e test signs the last message before the halt; a validator that is behind at the halt is not tested.
 
 When E is below the tip, the new chain puts its next messages at the merkle tree indices of the lost ones, which the validator has already signed. It then signs a different message at the same index: two conflicting signatures from one validator. Moving or deleting checkpoints does not withdraw a signature that was already published. Decide with the warp route owners before the restart whether that is acceptable. To sign the new chain:
 
@@ -217,23 +222,27 @@ A planned restart moves IBC clients to a new revision of the chain-id, for examp
 2. Pass one governance proposal with three messages: `MsgResetCircuitBreaker` for `MsgIBCSoftwareUpgrade`, `MsgIBCSoftwareUpgrade` with U and the upgraded client state (the new chain-id, latest height (1, I)), and `MsgTripCircuitBreaker`. The circuit breaker blocks `MsgIBCSoftwareUpgrade` by default.
    The proposal must execute by the EndBlock of block U-2. The IBC module stores the upgraded consensus state only in the BeginBlock of U-1, and only if the upgrade is already scheduled. A proposal that executes in the EndBlock of U-1 still halts the chain at U, and the export still succeeds, but Hermes has no upgraded consensus state to prove. A proposal executes in the EndBlock of the first block whose time is at or after its `voting_end_time`. So choose U so that block U-2 comes well after that time, at least an hour of blocks at the current block time, and check that `celestia-appd query upgrade plan` shows U before the chain reaches U-2.
 3. The chain halts at U. Block U is committed but never executed, so its transactions are always dropped. Not every validator exits at U: in a nightly run of the test, 1 of 3 exited and the others waited one height below. Once one validator has exited, stop all of them.
-4. Before item 8 of [Before the restart](#before-the-restart), set up two archives of the old chain. `export.sh` reads header U from `--rpc`, and Hermes needs block U later:
-   - copy `data/` from a validator that exited at U, without `data/cs.wal` and keeping each archive's own `priv_validator_state.json`. Gossip may not deliver block U;
-   - peer the archives only with each other: `persistent_peers` set to the other archive, `seeds = ""`, `pex = false`. Hermes refuses a node that is catching up, and a node without peers stays catching up;
-   - start them with `--unsafe-skip-upgrades=<U>`, so they execute block U.
-5. Before item 14 of [Before the restart](#before-the-restart), check on an archive that the upgraded client state and the upgraded consensus state for U exist at height U-1. Hermes proves both at that height. Each line must print `present`:
+4. Before item 8 of [Before the restart](#before-the-restart), set up two more nodes of the old chain, the block U nodes, next to the archives from item 5. `export.sh` reads header U from `--rpc`, and Hermes needs block U later:
+   - use new node homes. Never replace the `data/` of an archive: a validator by default has no transaction index and no block results, and keeps only recent blocks, so the archive would lose the events that Hermes and the Hyperlane relayer read;
+   - copy `data/` from a validator that exited at U, without `data/cs.wal` and keeping each new node's own `priv_validator_state.json`. Gossip may not deliver block U;
+   - peer the block U nodes only with each other: `persistent_peers` set to the other node, `seeds = ""`, `pex = false`. Hermes refuses a node that is catching up, and a node without peers stays catching up;
+   - start them with `--unsafe-skip-upgrades=<U>`, so they execute block U;
+   - check that each archive still answers for old heights. Take the hash and height of an old transaction, and run the same queries before and after this item: `tx?hash=0x<hash>` and `block_results?height=<height>` on the archive RPC.
+
+   The e2e test copies the data into its archives. That is harmless there only because its validators also run with archive settings.
+5. Before item 14 of [Before the restart](#before-the-restart), check on a block U node that the upgraded client state and the upgraded consensus state for U exist at height U-1. Hermes proves both at that height. Each line must print `present`:
 
    ```sh
    for k in upgradedClient upgradedConsState; do
      key=$(printf 'upgradedIBCState/%s/%s' "$U" "$k" | od -An -v -tx1 | tr -d ' \n')
-     curl -s "$ARCHIVE_RPC/abci_query?path=%22/store/upgrade/key%22&data=0x$key&height=$((U - 1))" |
+     curl -s "$BLOCK_U_RPC/abci_query?path=%22/store/upgrade/key%22&data=0x$key&height=$((U - 1))" |
        jq -r --arg k "$k" '"\($k): \(if .result.response.value then "present" else "missing" end)"'
    done
    ```
 
 6. E is U-1 and C is U. The IBC upgrade trusts the next validators hash in header U-1, the validator set of block U. An export at U-1 (not merged yet, #8665) checks that its validator set matches that hash, which holds when block U-1 changed no validator power. Otherwise it fails, and `export.sh` shows `upgrade "<name>" is scheduled for height <U> and block <U-1> changed the validator set: export with --height <U-2> instead`. Then run item 8 of [Before the restart](#before-the-restart) again with `--height <U-2>` and an empty `--out`: the transactions of block U-1 are dropped too, and [Export below the tip](#export-below-the-tip) applies to them. The test covers only the export at U-1.
-7. Pass the new chain-id to `export.sh` with `--chain-id`.
-8. After the restart, wait until an archive serves the commit of U, its app height is U and it is not catching up. Relayers point the Celestia entry in Hermes at that archive and move each client with `hermes upgrade client --host-chain <counterparty-chain-id> --client <client-id> --upgrade-height <U>`. Then they point the entry back at a node of the new chain, rename it to the new chain-id as in [New chain-id without a proposal](#new-chain-id-without-a-proposal), and start Hermes. In the test, a transfer sent before the halt was delivered once and transfers worked both ways at revision 1.
+7. Pass the new chain-id to `export.sh` with `--chain-id`, and a block U node as `--rpc`.
+8. After the restart, wait until a block U node serves the commit of U, its app height is U and it is not catching up. Relayers point the Celestia entry in Hermes at that node and move each client with `hermes upgrade client --host-chain <counterparty-chain-id> --client <client-id> --upgrade-height <U>`. Then they point the entry back at a node of the new chain, rename it to the new chain-id as in [New chain-id without a proposal](#new-chain-id-without-a-proposal), and start Hermes. In the test, a transfer sent before the halt was delivered once and transfers worked both ways at revision 1.
 
 ## Known limitations
 
