@@ -318,6 +318,11 @@ func copyFile(srcFile, destFile string, perm os.FileMode) (err error) {
 		}
 	}()
 
+	// OpenFile sets the mode only of a file that it creates.
+	if err := dest.Chmod(perm); err != nil {
+		return fmt.Errorf("failed to set the mode of %s: %w", destFile, err)
+	}
+
 	if _, err = io.Copy(dest, src); err != nil {
 		return fmt.Errorf("failed to copy data: %w", err)
 	}
