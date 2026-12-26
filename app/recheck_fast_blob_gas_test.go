@@ -94,10 +94,10 @@ func (e *eqEnv) recheckOnBoth(raw []byte) (code uint32, fastHit bool) {
 	return full.Code, hitsAfter > hitsBefore
 }
 
-// TestFastRecheckBlobGas checks that fast recheck only replays a blob tx when
-// its blob gas still fits in the gas limit after the recomputed ante gas. A
-// blob tx with an exact gas limit has no margin, so it takes the full ante. A
-// blob tx with estimated gas is replayed.
+// TestFastRecheckBlobGas checks that fast recheck replays a blob tx when its
+// blob gas still fits in the gas limit after the recomputed ante gas, also when
+// the gas limit is exact. TestRecheckRejectsBlobTxShortOfBlobGas covers a blob
+// tx that no longer fits.
 func TestFastRecheckBlobGas(t *testing.T) {
 	e := newEqEnv(t, 61, 8)
 	defer e.full.Close()
@@ -111,7 +111,7 @@ func TestFastRecheckBlobGas(t *testing.T) {
 
 	code, fastHit := e.recheckOnBoth(exact)
 	require.Equal(t, abci.CodeTypeOK, code)
-	require.False(t, fastHit, "an exact-gas blob tx must take the full ante")
+	require.True(t, fastHit, "an exact-gas blob tx must be replayed")
 
 	code, fastHit = e.recheckOnBoth(estimated)
 	require.Equal(t, abci.CodeTypeOK, code)
