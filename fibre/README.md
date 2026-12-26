@@ -15,7 +15,7 @@ This package is the Go client. Depending on what you want to do:
 
 - A network running app version 10 or later, with bonded validators that have [registered fibre hosts](../x/valaddr/README.md) — the client discovers servers through that registry.
 - gRPC access to a `celestia-appd` node (default `127.0.0.1:9090`).
-- For uploads: a funded account in a local keyring, plus a funded fibre **escrow account** for that key (see [Escrow](#escrow)).
+- For uploads: a funded account in a local keyring, plus a funded fibre **escrow account** for that key (see [Escrow](#escrow)). Auto-funding the escrow needs app version 12 or later, because earlier versions charge more per blob.
 
 `Put` confirms PFF execution through `TxClient.ConfirmTxSubscription` on the same
 app gRPC connection. Current multiplexer and standalone nodes with in-process core
@@ -136,7 +136,7 @@ Fibre payments settle against a prepaid escrow account, not against your regular
 celestia-appd tx fibre deposit-to-escrow 1000000utia --from mykey
 ```
 
-The charge per blob is `650,000 + 45,000 × ⌈blob_size / 256 KiB⌉` utia (see [x/fibre](../x/fibre/README.md#abstract)). Alternatively, set `cfg.Escrow.AutoFund = true` to let `Put` track a local budget and broadcast deposit transactions automatically as needed — opt-in, because it spends from your account on its own.
+From app version 12, the charge per blob is `0.004 × (650,000 + 45,000 × ⌈blob_size / 256 KiB⌉)` utia, rounded up (see [x/fibre](../x/fibre/README.md#abstract)). Alternatively, set `cfg.Escrow.AutoFund = true` to let `Put` track a local budget and broadcast deposit transactions automatically as needed — opt-in, because it spends from your account on its own. `Put` returns an error with this option if the chain runs an app version below 12.
 
 ## Notes
 
