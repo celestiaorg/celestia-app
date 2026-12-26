@@ -27,6 +27,11 @@ func (app *App) Query(ctx context.Context, req *abci.RequestQuery) (*abci.Respon
 	if req.Path == validatePaymentPromisePath && req.Height != 0 {
 		return sdkerrors.QueryResult(errorsmod.Wrap(sdkerrors.ErrInvalidRequest, "query height is not supported for ValidatePaymentPromise"), false), nil
 	}
+	if isSimulateQueryPath(req.Path) {
+		if err := app.checkSimulateTx(req.Data); err != nil {
+			return sdkerrors.QueryResult(err, false), nil
+		}
+	}
 	return app.BaseApp.Query(ctx, req)
 }
 
