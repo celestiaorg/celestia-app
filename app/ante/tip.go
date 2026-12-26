@@ -9,8 +9,7 @@ import (
 var _ sdk.AnteDecorator = TipDecorator{}
 
 // TipDecorator rejects a tx with an AuthInfo.tip in CheckTx, recheck, simulation
-// and PrepareProposal. No module reads the tip. It is mempool and proposal policy
-// only, not a block validity rule.
+// and PrepareProposal. It does not change block validity.
 type TipDecorator struct{}
 
 // NewTipDecorator returns a new TipDecorator.
