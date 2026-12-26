@@ -42,6 +42,9 @@ func NewAnteHandler(
 		circuitante.NewCircuitBreakerDecorator(circuitkeeper),
 		// Ensure the tx does not contain any extension options.
 		ante.NewExtensionOptionsDecorator(nil),
+		// Reject a tx with an AuthInfo.tip in CheckTx, recheck, simulation and
+		// PrepareProposal only.
+		NewTipDecorator(),
 		// Ensure the tx passes ValidateBasic.
 		ante.NewValidateBasicDecorator(),
 		// Ensure the tx has not reached a height timeout.
