@@ -25,6 +25,12 @@ func EstimateGasForPayForFibre(blobSize uint32) uint64 {
 	return appconsts.PFBFibreGasFixedCost + appconsts.PFBFibreGasPerChunk*chunks
 }
 
+// SettlementTransferGas is the gas a settlement charges to move its payment
+// from the fibre module to the fee collector. The actual cost grows with both
+// balances, which other txs in the block change, so a fixed charge that covers
+// any balance lets a proposal know the gas FinalizeBlock will charge.
+const SettlementTransferGas uint64 = 23_000
+
 // EstimateGasForPayForFibreSignatureVerification returns fixed plus per signature ante gas.
 func EstimateGasForPayForFibreSignatureVerification(validatorSignatureCount uint64) uint64 {
 	return appconsts.PFFibreTxGasFixedCost +
