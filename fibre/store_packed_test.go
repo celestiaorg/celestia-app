@@ -28,6 +28,8 @@ type fakeS3 struct {
 	objects map[string][]byte
 	puts    int
 	deletes int // DELETE requests, not keys
+	// deleteErr fails every DeleteObject request.
+	deleteErr error
 }
 
 func newFakeS3() *fakeS3 { return &fakeS3{objects: map[string][]byte{}} }
@@ -71,6 +73,9 @@ func (f *fakeS3) DeleteObject(_ context.Context, in *s3.DeleteObjectInput, _ ...
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deletes++
+	if f.deleteErr != nil {
+		return nil, f.deleteErr
+	}
 	delete(f.objects, aws.ToString(in.Key))
 	return &s3.DeleteObjectOutput{}, nil
 }
@@ -235,7 +240,8 @@ func TestPackedFullBatchOnePutRangeReadAndPrune(t *testing.T) {
 }
 
 // TestPackedObjectRetainedUntilLastShardExpires checks delete granularity: a
-// packed object survives while any member is still live.
+// packed object survives while any member is still live, and so do the markers
+// and the occupancy of the members that have expired.
 func TestPackedObjectRetainedUntilLastShardExpires(t *testing.T) {
 	const n = 3
 	store, fake := newPackedStore(t, n)
@@ -259,10 +265,11 @@ func TestPackedObjectRetainedUntilLastShardExpires(t *testing.T) {
 	_, _, objects := fake.count()
 	require.Equal(t, 1, objects)
 
-	// Prune the first two members; the object must remain for the third.
-	pruned, _, err := store.PruneBefore(t.Context(), time.Unix(120, 0))
+	// The first two members expire; the object must remain for the third.
+	pruned, freed, err := store.PruneBefore(t.Context(), time.Unix(120, 0))
 	require.NoError(t, err)
-	require.Equal(t, 2, pruned)
+	require.Zero(t, pruned)
+	require.Zero(t, freed)
 	_, deletes, objects := fake.count()
 	require.Zero(t, deletes)
 	require.Equal(t, 1, objects)
@@ -270,11 +277,77 @@ func TestPackedObjectRetainedUntilLastShardExpires(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, shard, got)
 
-	// Prune the last member; now the object is deleted.
-	pruned, _, err = store.PruneBefore(t.Context(), time.Unix(1000, 0))
+	// The last member expires; now the object is deleted with all members.
+	pruned, freed, err = store.PruneBefore(t.Context(), time.Unix(1000, 0))
 	require.NoError(t, err)
-	require.Equal(t, 1, pruned)
+	require.Equal(t, n, pruned)
+	require.Equal(t, n*shardBinarySize(shard), freed)
 	_, deletes, objects = fake.count()
+	require.Equal(t, 1, deletes)
+	require.Zero(t, objects)
+}
+
+// TestPackedFailedObjectDeleteFreesNothing checks that the occupancy of every
+// member is held while the object cannot be deleted, that one pass sends one
+// DELETE for it, and that a later pass frees all members.
+func TestPackedFailedObjectDeleteFreesNothing(t *testing.T) {
+	const n = 3
+	store, fake := newPackedStore(t, n)
+	shard := packedTestShard(2)
+	promises := make([]*PaymentPromise, n)
+	for i := range promises {
+		promises[i], _ = packedTestPromise(t)
+	}
+	putConcurrently(t, store, promises, shard)
+
+	fake.deleteErr = &smithy.GenericAPIError{Code: "AccessDenied"}
+	for pass := range 2 {
+		pruned, freed, err := store.PruneBefore(t.Context(), time.Unix(100, 0))
+		require.ErrorContains(t, err, "AccessDenied")
+		require.Zero(t, pruned)
+		require.Zero(t, freed)
+		_, deletes, _ := fake.count()
+		require.Equal(t, pass+1, deletes)
+	}
+	size, err := store.Size(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, n*shardBinarySize(shard), size)
+
+	fake.deleteErr = nil
+	pruned, freed, err := store.PruneBefore(t.Context(), time.Unix(100, 0))
+	require.NoError(t, err)
+	require.Equal(t, n, pruned)
+	require.Equal(t, n*shardBinarySize(shard), freed)
+	_, _, objects := fake.count()
+	require.Zero(t, objects)
+	require.Empty(t, store.shards.packed.expired)
+}
+
+// TestPackedMembersExpireAcrossBatches checks that an object is deleted when the
+// members of it expire in separate delete batches, and that a member of an
+// object that is already gone is deleted.
+func TestPackedMembersExpireAcrossBatches(t *testing.T) {
+	store, fake := newPackedStore(t, 2)
+	promises := make([]*PaymentPromise, 2)
+	shards := make([]markedShard, 2)
+	hashes := make([][]byte, 2)
+	for i := range promises {
+		promises[i], hashes[i] = packedTestPromise(t)
+	}
+	putConcurrently(t, store, promises, packedTestShard(2))
+	for i, promise := range promises {
+		marker, closer, err := store.db.Get(shardKey(promise.Commitment, hashes[i]))
+		require.NoError(t, err)
+		shards[i] = markedShard{id: shardID{commitment: promise.Commitment, promiseHash: hashes[i]}, marker: bytes.Clone(marker)}
+		require.NoError(t, closer.Close())
+	}
+
+	for i, want := range [][]int{nil, {0}, {0}} {
+		successful, err := store.shards.DeleteBatch(t.Context(), shards[i%2:i%2+1])
+		require.NoError(t, err)
+		require.Equal(t, want, successful, "batch %d", i)
+	}
+	_, deletes, objects := fake.count()
 	require.Equal(t, 1, deletes)
 	require.Zero(t, objects)
 }
@@ -646,4 +719,72 @@ func (f *fakeBlockingS3) PutObject(ctx context.Context, in *s3.PutObjectInput, o
 	}
 	<-f.release
 	return f.fakeS3.PutObject(ctx, in, opts...)
+}
+
+// TestPackedMemberRestoredElsewhere checks that a shard stored again outside its
+// packed object no longer holds the markers and occupancy of the other members.
+func TestPackedMemberRestoredElsewhere(t *testing.T) {
+	store, fake := newPackedStore(t, 2)
+	shard := packedTestShard(2)
+	moved, _ := packedTestPromise(t)
+	kept, _ := packedTestPromise(t)
+	putConcurrently(t, store, []*PaymentPromise{moved, kept}, shard)
+
+	fake.mu.Lock()
+	clear(fake.objects)
+	fake.mu.Unlock()
+	store.shards.packed.shardsPerObject = 1
+	require.NoError(t, store.Put(t.Context(), moved, shard, time.Now().Add(time.Hour)))
+
+	_, _, err := store.PruneBefore(t.Context(), time.Now().Add(2*time.Hour))
+	require.NoError(t, err)
+	size, err := store.Size(t.Context())
+	require.NoError(t, err)
+	require.Zero(t, size)
+}
+
+// slowDeleteS3 delays each DELETE until uploaded is closed, for at most 50ms.
+type slowDeleteS3 struct {
+	*fakeS3
+	started  chan struct{}
+	once     sync.Once
+	uploaded chan struct{}
+}
+
+func (s *slowDeleteS3) DeleteObject(ctx context.Context, in *s3.DeleteObjectInput, opts ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	s.once.Do(func() { close(s.started) })
+	select {
+	case <-s.uploaded:
+	case <-time.After(50 * time.Millisecond):
+	}
+	return s.fakeS3.DeleteObject(ctx, in, opts...)
+}
+
+// TestPackedUploadDuringPrune checks that an upload does not wait for all the
+// object deletions of a prune batch.
+func TestPackedUploadDuringPrune(t *testing.T) {
+	store, fake := newPackedStore(t, 1)
+	store.shards.packed.shardsPerObject = 2
+	store.shards.packed.flushDelay = time.Millisecond
+	shard := packedTestShard(2)
+	const objects = 20
+	for range objects {
+		promise, _ := packedTestPromise(t)
+		require.NoError(t, store.Put(t.Context(), promise, shard, time.Unix(100, 0)))
+	}
+	slow := &slowDeleteS3{fakeS3: fake, started: make(chan struct{}), uploaded: make(chan struct{})}
+	store.shards.packed.object.client = slow
+
+	pruned := make(chan error, 1)
+	go func() {
+		_, _, err := store.PruneBefore(context.Background(), time.Unix(200, 0))
+		pruned <- err
+	}()
+	<-slow.started
+	promise, _ := packedTestPromise(t)
+	require.NoError(t, store.Put(t.Context(), promise, shard, time.Now().Add(time.Hour)))
+	_, deletes, _ := fake.count()
+	close(slow.uploaded)
+	require.NoError(t, <-pruned)
+	require.Less(t, deletes, objects)
 }
