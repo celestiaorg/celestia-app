@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -42,6 +44,12 @@ const simChainID = "simulation-app"
 // which this test package imports.
 var defaultSimSeeds = []int64{1, 42}
 
+// simParams replaces random genesis params when neither -Params nor -Genesis
+// is set. The random genesis has up to 299 validators, all marked bonded, but
+// only max_validators of them can vote. A random max_validators can be so low
+// that gov proposals never reach quorum, so use one that covers them all.
+const simParams = `{"max_validators": 300}`
+
 // TestAppStateDeterminism runs the simulation several times with the same
 // seed and checks that every run ends with the same app hash.
 //
@@ -57,6 +65,10 @@ func TestAppStateDeterminism(t *testing.T) {
 	config.AllInvariants = false
 	// Without commits the app hash never changes.
 	config.Commit = true
+	if config.ParamsFile == "" && config.GenesisFile == "" {
+		config.ParamsFile = filepath.Join(t.TempDir(), "params.json")
+		require.NoError(t, os.WriteFile(config.ParamsFile, []byte(simParams), 0o600))
+	}
 
 	seeds := defaultSimSeeds
 	if config.Seed != simcli.DefaultSeedValue {
