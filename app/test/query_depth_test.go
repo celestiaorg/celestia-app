@@ -8,6 +8,8 @@ import (
 
 	"github.com/celestiaorg/celestia-app/v11/app"
 	testutil "github.com/celestiaorg/celestia-app/v11/test/util"
+	"github.com/celestiaorg/go-square/v4/share"
+	squaretx "github.com/celestiaorg/go-square/v4/tx"
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/codec"
@@ -54,6 +56,20 @@ func txBytesWithModeInfo(t *testing.T, levels int) []byte {
 	return raw
 }
 
+func blobTx(t *testing.T, inner []byte) []byte {
+	blob, err := share.NewV0Blob(share.MustNewV0Namespace([]byte("ns")), []byte("data"))
+	require.NoError(t, err)
+	bz, err := squaretx.MarshalBlobTx(inner, blob)
+	require.NoError(t, err)
+	return bz
+}
+
+func indexWrapper(t *testing.T, inner []byte) []byte {
+	bz, err := squaretx.MarshalIndexWrapper(inner, 1)
+	require.NoError(t, err)
+	return bz
+}
+
 // txWithNestedExec returns a tx whose message is levels MsgExec wrapped
 // around a MsgSend. Each level adds an Any.
 func txWithNestedExec(t *testing.T, levels int) *txtypes.Tx {
@@ -84,6 +100,11 @@ func depthCases(t *testing.T) []depthCase {
 		{"Simulate deep mode info", "Simulate", &txtypes.SimulateRequest{Tx: txWithModeInfo(60)}, true},
 		{"TxDecode honest", "TxDecode", &txtypes.TxDecodeRequest{TxBytes: txBytesWithModeInfo(t, 3)}, false},
 		{"TxDecode deep mode info", "TxDecode", &txtypes.TxDecodeRequest{TxBytes: txBytesWithModeInfo(t, 60)}, true},
+		{"TxDecode honest blob tx", "TxDecode", &txtypes.TxDecodeRequest{TxBytes: blobTx(t, txBytesWithModeInfo(t, 3))}, false},
+		{"TxDecode deep mode info in blob tx", "TxDecode", &txtypes.TxDecodeRequest{TxBytes: blobTx(t, txBytesWithModeInfo(t, 60))}, true},
+		{"TxDecode deep mode info in index wrapper", "TxDecode", &txtypes.TxDecodeRequest{TxBytes: indexWrapper(t, txBytesWithModeInfo(t, 60))}, true},
+		{"Simulate deep mode info in tx bytes", "Simulate", &txtypes.SimulateRequest{TxBytes: txBytesWithModeInfo(t, 60)}, true},
+		{"TxDecode deep mode info in wrapped blob tx", "TxDecode", &txtypes.TxDecodeRequest{TxBytes: blobTx(t, indexWrapper(t, txBytesWithModeInfo(t, 60)))}, true},
 		{"TxEncode deep exec", "TxEncode", &txtypes.TxEncodeRequest{Tx: txWithNestedExec(t, 50)}, true},
 	}
 }
@@ -176,4 +197,15 @@ func nestRaw(inner []byte, num protowire.Number, levels int) []byte {
 		out = protowire.AppendVarint(out, uint64(sizes[i-1]))
 	}
 	return append(out, inner...)
+}
+
+// TestSimulateQueryRejectsDeeplyNestedTx checks the /app/simulate query, whose
+// data is an encoded tx.
+func TestSimulateQueryRejectsDeeplyNestedTx(t *testing.T) {
+	testApp := newDepthTestApp(t)
+	for _, tx := range [][]byte{txBytesWithModeInfo(t, 60), indexWrapper(t, txBytesWithModeInfo(t, 60))} {
+		res, err := testApp.Query(context.Background(), &abci.RequestQuery{Path: "/app/simulate", Data: tx})
+		require.NoError(t, err)
+		require.Contains(t, res.Log, "nested too deeply")
+	}
 }
