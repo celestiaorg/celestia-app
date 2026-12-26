@@ -96,3 +96,79 @@ func TestSyncAppVersionWithNativeApp(t *testing.T) {
 		})
 	}
 }
+
+// TestSyncAppVersionKeepsPreviousInfo verifies that after a restart right
+// after the last block of an embedded app, Info is answered with that app's
+// answer until the next app commits a block.
+func TestSyncAppVersionKeepsPreviousInfo(t *testing.T) {
+	testCases := []struct {
+		name string
+		// infoAppVersion is the app version that the previous app reports.
+		infoAppVersion uint64
+		setup          func(m *Multiplexer)
+	}{
+		{name: "app state is ahead of CometBFT state", infoAppVersion: 4, setup: func(*Multiplexer) {}},
+		{name: "started with the previous app", infoAppVersion: 4, setup: func(m *Multiplexer) {
+			m.appVersion, m.nextAppVersion = 4, 4
+			m.StartWithPreviousApp(3)
+		}},
+		{name: "previous app reports its own version", infoAppVersion: 3, setup: func(m *Multiplexer) {
+			m.appVersion, m.nextAppVersion = 4, 4
+			m.StartWithPreviousApp(3)
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			native := &freshApp{}
+			m := newSwitchTestMultiplexer(t, &upgradingServer{info: &abci.ResponseInfo{
+				AppVersion: tc.infoAppVersion, LastBlockHeight: 100, LastBlockAppHash: []byte("v3-app-hash"),
+			}}, native)
+			tc.setup(m)
+			m.nativeApp = nil
+			m.svrCtx = server.NewDefaultContext()
+			m.svrCtx.Config.RootDir = t.TempDir()
+			m.appCreator = func(log.Logger, db.DB, io.Writer, servertypes.AppOptions) servertypes.Application {
+				return native
+			}
+
+			require.NoError(t, m.syncAppVersion())
+			require.Equal(t, uint64(4), m.appVersion)
+			require.Equal(t, uint64(4), m.nextAppVersion)
+			info, err := m.Info(t.Context(), &abci.RequestInfo{})
+			require.NoError(t, err)
+			require.Equal(t, int64(100), info.LastBlockHeight)
+			require.Equal(t, []byte("v3-app-hash"), info.LastBlockAppHash)
+			require.Zero(t, native.infoCalls.Load(), "Info must not reach the next app before it commits")
+
+			_, err = m.FinalizeBlock(t.Context(), &abci.RequestFinalizeBlock{Height: 101})
+			require.NoError(t, err)
+			_, err = m.Commit(t.Context(), &abci.RequestCommit{})
+			require.NoError(t, err)
+			info, err = m.Info(t.Context(), &abci.RequestInfo{})
+			require.NoError(t, err)
+			require.Equal(t, int64(101), info.LastBlockHeight)
+		})
+	}
+}
+
+// TestGetAppBeforeCometNodeExists verifies that a switch to the native app
+// does not start the gRPC and API servers while the comet node is still being
+// created, as when its handshake replays the upgrade block.
+func TestGetAppBeforeCometNodeExists(t *testing.T) {
+	native := &fakeApp{}
+	m := newActivationTestMultiplexer(nil, 3)
+	m.nativeApp = nil
+	m.svrCtx = server.NewDefaultContext()
+	m.svrCtx.Config.RootDir = t.TempDir()
+	m.svrCfg.GRPC.Enable = true
+	m.svrCfg.API.Enable = true
+	m.appCreator = func(log.Logger, db.DB, io.Writer, servertypes.AppOptions) servertypes.Application {
+		return native
+	}
+
+	require.NotPanics(t, func() {
+		app, err := m.getApp()
+		require.NoError(t, err)
+		require.Same(t, native, app)
+	})
+}
