@@ -68,7 +68,9 @@ func TestPreviousAppVersion(t *testing.T) {
 		{name: "next app has committed", last: 3, next: 4, appHeight: 11},
 		{name: "no switch", last: 4, next: 4, appHeight: 10},
 		{name: "same binary", last: 2, next: 3, appHeight: 10},
-		{name: "next app is native", last: 4, next: 5, appHeight: 10},
+		{name: "next app is native", last: 4, next: 5, appHeight: 10, want: 4},
+		{name: "native app has committed", last: 4, next: 5, appHeight: 11},
+		{name: "native app on both sides", last: 5, next: 5, appHeight: 10},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
