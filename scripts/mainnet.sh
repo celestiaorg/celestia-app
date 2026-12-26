@@ -14,6 +14,30 @@ SEEDS="975237ec35350f0643bce6618654cd1c76bf1dc0@consensus-full-seed-1.celestia-b
 CELESTIA_APP_HOME="${HOME}/.celestia-app"
 CELESTIA_APP_VERSION=$(celestia-appd version 2>&1)
 RPC="https://celestia-rpc.polkachu.com:443"
+# RPC_2 must have another operator than RPC.
+RPC_2="https://rpc.celestia.pops.one:443"
+
+# Prints "<chain-id> <height> <block hash>" for a height, as an RPC reports it.
+get_block() {
+    curl -s "$1/block?height=$2" | jq -r '.result | "\(.block.header.chain_id) \(.block.header.height) \(.block_id.hash)"'
+}
+
+# Sets LATEST_HEIGHT, BLOCK_HEIGHT and TRUST_HASH. Exits unless both RPCs report
+# the same block, so that one RPC alone can't choose the trusted block.
+set_trusted_block() {
+    LATEST_HEIGHT=$(curl -s $RPC/block | jq -r .result.block.header.height)
+    BLOCK_HEIGHT=$((LATEST_HEIGHT - 2000))
+    BLOCK=$(get_block "$RPC" "$BLOCK_HEIGHT")
+    BLOCK_2=$(get_block "$RPC_2" "$BLOCK_HEIGHT")
+    TRUST_HASH=${BLOCK##* }
+    if [ -z "$TRUST_HASH" ] || [ "$TRUST_HASH" = "null" ] ||
+        [ "$BLOCK" != "$CHAIN_ID $BLOCK_HEIGHT $TRUST_HASH" ] || [ "$BLOCK_2" != "$BLOCK" ]; then
+        echo "The RPCs do not agree on block $BLOCK_HEIGHT of $CHAIN_ID:"
+        echo "  $RPC: $BLOCK"
+        echo "  $RPC_2: $BLOCK_2"
+        exit 1
+    fi
+}
 
 echo "celestia-app home: ${CELESTIA_APP_HOME}"
 echo "celestia-app version: ${CELESTIA_APP_VERSION}"
@@ -39,15 +63,13 @@ celestia-appd init ${NODE_NAME} --chain-id ${CHAIN_ID} > /dev/null 2>&1 # Hide o
 echo "Setting seeds in config.toml..."
 sed -i.bak -e "s/^seeds *=.*/seeds = \"$SEEDS\"/" $CELESTIA_APP_HOME/config/config.toml
 
-LATEST_HEIGHT=$(curl -s $RPC/block | jq -r .result.block.header.height);
-BLOCK_HEIGHT=$((LATEST_HEIGHT - 2000)); \
-TRUST_HASH=$(curl -s "$RPC/block?height=$BLOCK_HEIGHT" | jq -r .result.block_id.hash)
+set_trusted_block
 
 echo "Block height: $BLOCK_HEIGHT"
 echo "Trust hash: $TRUST_HASH"
 echo "Enabling state sync in config.toml..."
 sed -i.bak -E "s|^(enable[[:space:]]+=[[:space:]]+).*$|\1true| ; \
-s|^(rpc_servers[[:space:]]+=[[:space:]]+).*$|\1\"$RPC,$RPC\"| ; \
+s|^(rpc_servers[[:space:]]+=[[:space:]]+).*$|\1\"$RPC,$RPC_2\"| ; \
 s|^(trust_height[[:space:]]+=[[:space:]]+).*$|\1$BLOCK_HEIGHT| ; \
 s|^(trust_hash[[:space:]]+=[[:space:]]+).*$|\1\"$TRUST_HASH\"|" $CELESTIA_APP_HOME/config/config.toml
 
