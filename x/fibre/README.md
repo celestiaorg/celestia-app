@@ -24,7 +24,7 @@ The module is available starting from app version 10.
 - **Processed payments** — the hash, processing time and promise creation time (zero before v12) of every settled promise, kept to reject replays. Records are keyed by the promise's creation time and pruned once that leaves the retention window (`withdrawal_delay + 10min` clock skew), after which the promise itself can no longer validate.
 - **Promise freshness floor** — a single timestamp that only moves forward; promises created before it are rejected, so a governance increase of `withdrawal_delay` can never resurrect an already-pruned promise.
 
-Every block, the `BeginBlocker` advances the freshness floor, pays out withdrawal requests whose delay has elapsed, and prunes processed payments outside the retention window.
+Every block, the `BeginBlocker` advances the freshness floor, pays out withdrawal requests whose delay has elapsed (at most 1,000 per block, oldest first), and prunes processed payments outside the retention window.
 
 ## Messages
 
