@@ -11,7 +11,7 @@ Before starting, make sure:
 - [ ] The node's application gRPC endpoint is enabled in `app.toml` — see [Node connections](#node-connections).
 - [ ] The node's privval gRPC endpoint is enabled — see [Signing](#signing). If the consensus key lives in an external KMS, the KMS must support the privval `SignRawBytes` message; see the [release notes](../../docs/release-notes/release-notes.md) for the KMS policy.
 - [ ] The fibre listen port (default `7980`) is reachable by clients from outside your network.
-- [ ] Your validator is bonded. The server derives its storage budget from your stake; a validator outside the active set receives no assignments for new uploads. At startup, if no budget can be derived because the validator is absent, the current server warns and runs without a storage limit until a budget can be derived.
+- [ ] Your validator is bonded. The server derives its storage budget from your stake; a validator outside the active set receives no assignments for new uploads. At startup, if no budget can be derived because the validator is absent, the server warns and rejects uploads until a budget can be derived.
 
 We recommend storing fibre server data and celestia-app data on separate disks. This prevents unexpected storage growth in either service from consuming the disk space available to the other. Use `--home` or `FIBRE_HOME` to place the fibre home directory on a separate disk (see [Start](#start)).
 
@@ -543,7 +543,7 @@ Resource attributes exported with every trace: `service.name=fibre`, `service.ve
 | `fibre.server.connections.rejected` | Counter | `reason` | Connections rejected by the global (`global`) or per-IP (`per_ip`) cap |
 | `fibre.server.upload_shard.dupe_hits` | Counter | `stage` | UploadShard RPCs for an already stored shard |
 | `fibre.server.upload_shard.occupancy_bytes` | Gauge (By) | — | Shard bytes tracked by the storage limiter (on-disk plus reserved) |
-| `fibre.server.upload_shard.budget_bytes` | Gauge (By) | — | Current per-node storage budget |
+| `fibre.server.upload_shard.budget_bytes` | Gauge (By) | — | Current per-node storage budget; negative means no limit |
 | `fibre.server.upload_shard.last_success_timestamp` | Gauge (s) | — | Unix time of the last successful UploadShard RPC; not reported before the first one |
 | `fibre.server.download_shard.in_flight` | UpDownCounter | — | Concurrent DownloadShard RPCs |
 | `fibre.server.download_shard.duration` | Histogram (s) | `success`, `shard_size` | DownloadShard RPC latency |
@@ -653,7 +653,7 @@ The server could not reach the node's privval gRPC endpoint at startup and exits
 
 ### Warning: `derived storage budget is 0 (validator not in the active set?)`
 
-The server started, but the app node reports no stake for your validator. Either the validator is not bonded, or `--app-grpc-address` points at a node that is still syncing (or at the wrong network). The server keeps running without a storage limit and re-derives the budget periodically.
+The server started, but the app node reports no stake for your validator. Either the validator is not bonded, or `--app-grpc-address` points at a node that is still syncing (or at the wrong network). The server rejects uploads with `fibre storage budget exceeded` and re-derives the budget every minute, so it accepts uploads at most a minute after the validator joins the active set.
 
 ### Server runs but no uploads arrive
 

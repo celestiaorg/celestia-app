@@ -31,7 +31,7 @@ func TestObjectGetSlotWait(t *testing.T) {
 	backend := newObjectBackend(&s3ObjectClientStub{getObject: func(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
 		return nil, ErrStoreNotFound
 	}}, objectNamespace{Bucket: "bucket"})
-	metrics, err := newServerMetrics(provider.Meter("test"), newOccupancy(0))
+	metrics, err := newServerMetrics(provider.Meter("test"), newOccupancy(unlimitedBudget))
 	require.NoError(t, err)
 	backend.metrics = metrics
 	const wait = 250 * time.Millisecond
@@ -69,7 +69,7 @@ func TestBackendGetMetrics(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
-	metrics, err := newServerMetrics(provider.Meter("test"), newOccupancy(0))
+	metrics, err := newServerMetrics(provider.Meter("test"), newOccupancy(unlimitedBudget))
 	require.NoError(t, err)
 	done := metrics.observeBackendGet(t.Context(), storageBackendObject)
 	source := io.MultiReader(bytes.NewBufferString("data"), iotest.ErrReader(context.DeadlineExceeded))
@@ -115,7 +115,7 @@ func TestServerDurationBucketsCoverObjectTimeout(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
-	metrics, err := newServerMetrics(provider.Meter("test"), newOccupancy(0))
+	metrics, err := newServerMetrics(provider.Meter("test"), newOccupancy(unlimitedBudget))
 	require.NoError(t, err)
 	metrics.observeBackendGet(t.Context(), storageBackendObject)(nil)
 	metrics.observeUploadShard(t.Context())(0, nil)
@@ -202,7 +202,7 @@ func TestBackendGetOutcome(t *testing.T) {
 }
 
 func TestBackendMetricsDisabled(t *testing.T) {
-	disabled, err := newServerMetrics(noop.NewMeterProvider().Meter("test"), newOccupancy(0))
+	disabled, err := newServerMetrics(noop.NewMeterProvider().Meter("test"), newOccupancy(unlimitedBudget))
 	require.NoError(t, err)
 	for _, metrics := range []*serverMetrics{nil, disabled} {
 		r := bytes.NewReader([]byte("data"))
