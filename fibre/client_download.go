@@ -155,8 +155,8 @@ func (c *Client) downloadFrom(
 	}()
 
 	// The shard buffer goes back to the codec pool once nothing references its
-	// rows: right away for original rows, which store copies into the slab,
-	// and after reconstruction for parity rows, which are adopted by pointer.
+	// rows: right away if store copied the rows it needs, and after
+	// reconstruction if it adopted parity rows by pointer.
 	codec := fibregrpc.NewDownloadCodec(DefaultProtocolParams.MaxRowsPerValidator(), DefaultProtocolParams.MerkleProofDepth())
 	retained := false
 	defer func() {
@@ -209,7 +209,7 @@ func (c *Client) downloadFrom(
 			"got", len(proofs), "expected", from.ExpectedRows)
 	}
 
-	retained, err = addShard(state, from, proofs, rlc, codec.Release)
+	retained, err = state.AddShard(from, proofs, rlc, codec.Release)
 	if err != nil {
 		log.WarnContext(ctx, "invalid shard", "error", err)
 		span.RecordError(err)
@@ -300,31 +300,4 @@ func parseShard(shard *types.BlobShard, originalRows int) ([]*rsema1d.RowProof, 
 	}
 
 	return proofs, rlcs, nil
-}
-
-// addShard hands a shard to state and reports whether its buffer stays
-// retained until reconstruction, which parity rows need because they are
-// adopted by pointer. Retention is registered before [download.AddShard]
-// because a successful add frees the reservation, after which Blob may run. A
-// rejected shard stores nothing, so its buffer is released right away instead
-// of staying pinned for the rest of the download.
-func addShard(state *download, from validator.SelectedValidator, proofs []*rsema1d.RowProof, vec rlc.Vector, release func()) (bool, error) {
-	retained := hasParityRows(proofs, state.cfg.OriginalRows)
-	if retained {
-		state.retain(release)
-	}
-	if err := state.AddShard(from, proofs, vec); err != nil {
-		release()
-		return false, err
-	}
-	return retained, nil
-}
-
-func hasParityRows(proofs []*rsema1d.RowProof, originalRows int) bool {
-	for _, p := range proofs {
-		if p.Index >= originalRows {
-			return true
-		}
-	}
-	return false
 }
