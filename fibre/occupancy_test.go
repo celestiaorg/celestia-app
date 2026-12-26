@@ -26,7 +26,7 @@ func TestOccupancyReserveAtLimit(t *testing.T) {
 }
 
 func TestOccupancyNoLimit(t *testing.T) {
-	o := newOccupancy(0) // disabled
+	o := newOccupancy(unlimitedBudget) // disabled
 	require.True(t, o.reserve(1<<40))
 	require.True(t, o.reserve(1<<40))
 	require.Equal(t, int64(2)<<40, o.usage(), "usage is still tracked with no limit")
@@ -72,4 +72,15 @@ func TestOccupancyConcurrentReserve(t *testing.T) {
 	require.Equal(t, admitted*shardSize, o.usage(), "usage must equal exactly the admitted reservations")
 	require.LessOrEqual(t, admitted, int64(capacity), "cannot admit more than capacity")
 	require.Positive(t, admitted, "some reservations should succeed")
+}
+
+// TestOccupancyZeroBudgetAdmitsNothing checks that a node without a derived
+// budget has no capacity, and that it admits uploads once it gets a budget.
+func TestOccupancyZeroBudgetAdmitsNothing(t *testing.T) {
+	o := newOccupancy(0)
+	require.False(t, o.reserve(1))
+	require.Zero(t, o.usage())
+
+	o.setBudget(shardSize)
+	require.True(t, o.reserve(shardSize))
 }

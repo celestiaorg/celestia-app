@@ -44,7 +44,7 @@ func TestPruneObjectPartialFailureRecovery(t *testing.T) {
 	localHash := []byte{4}
 	localSize := writeMarkerTestShard(t, store, commitment, localHash)
 	setPruneEntry(t, store, pruneAt, commitment, localHash, encodeShardMarkerForBackend(localBackendTag, localSize))
-	occ := newOccupancy(0)
+	occ := newOccupancy(unlimitedBudget)
 	occ.seed(21 + localSize)
 	provider := sdkmetric.NewMeterProvider()
 	metrics, err := newServerMetrics(provider.Meter("prune-test"), occ)

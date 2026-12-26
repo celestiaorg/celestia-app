@@ -106,7 +106,7 @@ func newPackedStore(t *testing.T, shardsPerObject int) (*Store, *fakeS3) {
 	store := newMarkerTestStore(t)
 	fake := newFakeS3()
 	object := newObjectBackend(fake, objectNamespace{Bucket: "bucket", Prefix: "fibre", ChainID: "chain", ValidatorAddress: "validator"})
-	metrics, err := newServerMetrics(noop.NewMeterProvider().Meter("packed-test"), newOccupancy(0))
+	metrics, err := newServerMetrics(noop.NewMeterProvider().Meter("packed-test"), newOccupancy(unlimitedBudget))
 	require.NoError(t, err)
 	object.metrics = metrics
 	store.shards = newRoutedStorage(object, store.shards.primary)
