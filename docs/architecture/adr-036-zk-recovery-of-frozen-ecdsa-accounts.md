@@ -281,7 +281,7 @@ A legacy amino multisig address hashes the threshold and all member public keys.
   require K == M.pubkeys[i]
   ```
 
-  Outside the circuit, the verifier checks that `RIPEMD160(SHA256(M)) == frozen_address` (or `M` equals the stored public key), that every proof uses the same `M`, that the member indexes are distinct, and that their count is at least `M.threshold`.
+  Outside the circuit, the verifier checks that the first 20 bytes of `SHA256(M)` equal `frozen_address` (or `M` equals the stored public key), that every proof uses the same `M`, that the member indexes are distinct, and that their count is at least `M.threshold`.
 - The message carries `M` once and a list of `(i, proof)` pairs, up to the threshold. Each member proves locally; a coordinator bundles the proofs.
 - All proofs share the same destination, chain ID and frozen-account binding.
 - Proof size and verify gas scale with the threshold. Bound the number of proofs per message.
