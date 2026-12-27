@@ -26,12 +26,8 @@ func EstimateGasForPayForFibre(blobSize uint32) uint64 {
 }
 
 // CheckTxSettlementGasReserve is the gas that a pay-for-fibre tx must have left
-// after CheckTx settles it on a discarded branch. It covers the circuit breaker
-// lookup of the message router (1,000 gas) and the bank balances that other txs
-// and the begin blockers change before FinalizeBlock runs the tx: up to 33 gas
-// more per digit for each of the four balances that the ante handler and the
-// settlement read and write, plus the write of a fee collector balance that was
-// zero.
+// after CheckTx settles it on a discarded branch. It covers the gas that the
+// message router and later balance changes can add when FinalizeBlock runs it.
 const CheckTxSettlementGasReserve uint64 = 7_500
 
 // CheckTxSettlementGasBudget is the most gas that CheckTx and recheck spend to
