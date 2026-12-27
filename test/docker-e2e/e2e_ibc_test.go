@@ -71,6 +71,9 @@ func (s *IBCTestSuite) setupIBCInfrastructure(appVersion uint64, withTransferCha
 	tag, err := dockerchain.GetCelestiaTagStrict()
 	s.Require().NoError(err, "failed to get celestia tag")
 
+	// tastora pulls missing images without a retry, so pull them first.
+	s.Require().NoError(pullImageWithRetry(ctx, s.client, simappImage()), "failed to pre-pull simapp image")
+
 	// setup chains in parallel
 	s.celestiaCfg = dockerchain.DefaultConfig(s.client, s.network).WithTag(tag)
 	s.celestiaCfg.Genesis = s.celestiaCfg.Genesis.WithAppVersion(appVersion).WithModifiers(s.celestiaModifiers...)
@@ -124,6 +127,7 @@ func (s *IBCTestSuite) setupIBCInfrastructure(appVersion uint64, withTransferCha
 	// create and initialize hermes (but don't start it)
 	s.hermes, err = relayer.NewHermes(ctx, s.client, t.Name(), s.network, 0, s.logger)
 	s.Require().NoError(err, "failed to create hermes")
+	s.Require().NoError(pullImageWithRetry(ctx, s.client, s.hermes.Image), "failed to pre-pull hermes image")
 
 	err = s.hermes.Init(ctx, []tastoratypes.Chain{s.chainA, s.chainB}, s.hermesOpts...)
 	s.Require().NoError(err, "failed to initialize hermes")
@@ -450,21 +454,25 @@ func (s *IBCTestSuite) calculateIBCDenom(portID, channelID string, baseDenom str
 	return ibctransfertypes.ParseDenomTrace(prefixedDenom).IBCDenom()
 }
 
-// newSimappChainBuilder builds a standard simapp chain without token filters
-func (s *IBCTestSuite) newSimappChainBuilder(t *testing.T, cfg *dockerchain.Config) *cosmos.ChainBuilder {
-	encodingConfig := testutil.MakeTestEncodingConfig(app.ModuleEncodingRegisters...)
+// simappImage returns the image of the simapp chain.
+func simappImage() tastoracontainertypes.Image {
 	// Run as root (0:0) so simd's NewRootCmd can mkdir its default home
 	// ($HOME/.simapp) — uid 1000 has HOME=/ and panics on mkdir /.simapp
 	// before the --home flag is parsed. CometBFT is v0.38.26 rather than
 	// v8.5.0's v0.38.11 so the client can decode ML-DSA-65 validator keys.
-	image := tastoracontainertypes.NewImage("ghcr.io/damiannolan/ibc-go-simd", "v8.5.0-cometbft-v0.38.26", "0:0")
+	return tastoracontainertypes.NewImage("ghcr.io/damiannolan/ibc-go-simd", "v8.5.0-cometbft-v0.38.26", "0:0")
+}
+
+// newSimappChainBuilder builds a standard simapp chain without token filters
+func (s *IBCTestSuite) newSimappChainBuilder(t *testing.T, cfg *dockerchain.Config) *cosmos.ChainBuilder {
+	encodingConfig := testutil.MakeTestEncodingConfig(app.ModuleEncodingRegisters...)
 	return cosmos.NewChainBuilder(t).
 		WithEncodingConfig(&encodingConfig).
 		WithName("simapp").
 		WithChainID("chain-b").
 		// TODO: this is a custom built simapp that has the bech32prefix as "celestia" as a workaround for the global
 		// SDK config not being usable when 2 chains have a different bech32 prefix (e.g. "celestia" and "cosmos" ) because it is sealed.
-		WithImage(image).
+		WithImage(simappImage()).
 		WithBinaryName("simd").
 		WithBech32Prefix("celestia").
 		WithDenom("stake").
