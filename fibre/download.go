@@ -1,6 +1,7 @@
 package fibre
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -131,10 +132,19 @@ func (s *download) ready() bool {
 // [download.store] writes to disjoint slots without further locking. Callers
 // must invoke [download.SkipShard] on error; successful adds release the
 // reservation internally.
-func (s *download) AddShard(from validator.SelectedValidator, proofs []*rsema1d.RowProof, rlc rlc.Vector) error {
+//
+// release returns the buffer behind proofs to its pool; nil means there is none.
+// AddShard reports whether the buffer stays retained until [download.Blob] has
+// run reconstruction, which then calls release. Otherwise nothing references the
+// buffer when AddShard returns and the caller must release it.
+func (s *download) AddShard(from validator.SelectedValidator, proofs []*rsema1d.RowProof, rlc rlc.Vector, release func()) (retained bool, err error) {
+	if err := s.rejectRepeatedRows(proofs); err != nil {
+		return false, err
+	}
+	total := len(proofs)
 	novel, err := s.reconstructor.Add(proofs, rlc)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(novel) > 0 {
 		rowLn := len(novel[0].Row)
@@ -143,13 +153,56 @@ func (s *download) AddShard(from validator.SelectedValidator, proofs []*rsema1d.
 		// oversized row whose proof still verifies against the
 		// (attacker-chosen) commitment.
 		if s.cfg.MaxRowSize > 0 && rowLn > s.cfg.MaxRowSize {
-			return fmt.Errorf("row size %d exceeds maximum %d", rowLn, s.cfg.MaxRowSize)
+			return false, fmt.Errorf("row size %d exceeds maximum %d", rowLn, s.cfg.MaxRowSize)
 		}
 		s.acquireSlab(rowLn)
+		retained = s.keepsBuffer(novel, total) && release != nil
+		if retained {
+			// Before the reservation is released, after which Blob may run.
+			s.retain(release)
+		}
 		s.store(novel)
 	}
 	s.release(from)
+	return retained, nil
+}
+
+// rejectRepeatedRows returns an error if a row index occurs more than once, which
+// no server sends. It runs before the row proofs are verified.
+func (s *download) rejectRepeatedRows(proofs []*rsema1d.RowProof) error {
+	seen := make([]bool, len(s.rows))
+	for _, p := range proofs {
+		if p.Index < 0 || p.Index >= len(seen) {
+			return fmt.Errorf("row index %d out of range [0, %d)", p.Index, len(seen))
+		}
+		if seen[p.Index] {
+			return fmt.Errorf("row %d occurs more than once in the shard", p.Index)
+		}
+		seen[p.Index] = true
+	}
 	return nil
+}
+
+// keepsBuffer reports whether the novel parity rows of a shard of total rows
+// should keep its buffer. If they are less than half of the shard, it copies them
+// instead, so the buffers a download retains stay proportional to the parity rows
+// it uses.
+func (s *download) keepsBuffer(novel []*rsema1d.RowProof, total int) bool {
+	parity := 0
+	for _, p := range novel {
+		if p.Index >= s.cfg.OriginalRows {
+			parity++
+		}
+	}
+	if 2*parity >= total {
+		return parity > 0
+	}
+	for _, p := range novel {
+		if p.Index >= s.cfg.OriginalRows {
+			p.Row = bytes.Clone(p.Row)
+		}
+	}
+	return false
 }
 
 // SkipShard returns a worker's reservation without contributing rows. Must be
@@ -160,7 +213,7 @@ func (s *download) SkipShard(from validator.SelectedValidator) {
 
 // store writes novel proofs into the row buffer. Original-row slots (0..K)
 // are slab-backed at the wire rowSize, so the write is a single memcpy; parity
-// slots (K..K+N) remain nil and adopt the wire-allocated buffer by pointer.
+// slots (K..K+N) remain nil and adopt the row by pointer.
 // Concurrent stores write to disjoint indices by construction.
 func (s *download) store(proofs []*rsema1d.RowProof) {
 	for _, p := range proofs {
@@ -302,7 +355,7 @@ func (s *download) freeSlab() {
 }
 
 // retain defers release until [download.Blob] has run reconstruction. Must be
-// called before the worker's [download.AddShard].
+// called before the worker's reservation is released.
 func (s *download) retain(release func()) {
 	s.mu.Lock()
 	s.releases = append(s.releases, release)

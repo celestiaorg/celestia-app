@@ -155,7 +155,7 @@ func TestDownload_OversizedRowReturnsError(t *testing.T) {
 
 	from, ok := d.pick()
 	require.True(t, ok)
-	err = d.AddShard(from, proofs, rlcVec)
+	_, err = d.AddShard(from, proofs, rlcVec, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "row size")
 }
@@ -165,7 +165,8 @@ func TestDownload_OversizedRowReturnsError(t *testing.T) {
 func TestDownload_OverReservationGatesFurtherDispatch(t *testing.T) {
 	d, proofs, rlc := newTestDownload(t, testK+5, testK/2)
 	for from := range d.ShardSources(context.Background()) {
-		require.NoError(t, d.AddShard(from, proofs[:testK], rlc))
+		_, err := d.AddShard(from, proofs[:testK], rlc, nil)
+		require.NoError(t, err)
 	}
 	blob, err := d.Blob(context.Background())
 	require.NoError(t, err)
@@ -178,7 +179,8 @@ func TestDownload_OverReservationGatesFurtherDispatch(t *testing.T) {
 func TestDownload_DuplicateRowsDoNotDoubleCount(t *testing.T) {
 	d, proofs, rlc := newTestDownload(t, testK/2, testK/2)
 	for from := range d.ShardSources(context.Background()) {
-		require.NoError(t, d.AddShard(from, proofs[:testK/2], rlc))
+		_, err := d.AddShard(from, proofs[:testK/2], rlc, nil)
+		require.NoError(t, err)
 	}
 	_, err := d.Blob(context.Background())
 	require.ErrorIs(t, err, ErrNotEnoughShards)
@@ -219,7 +221,7 @@ func TestDownload_DispatchCount(t *testing.T) {
 				}
 				shard := proofs[delivered*chunk : delivered*chunk+chunk]
 				delivered++
-				go func() { _ = d.AddShard(from, shard, rlc) }()
+				go func() { _, _ = d.AddShard(from, shard, rlc, nil) }()
 			}
 			// ShardSources returns only once inflight==0 — every dispatched
 			// worker has stored and released — so Blob is safe to read s.rows
@@ -320,7 +322,8 @@ func TestDownload_RecoversFromPoisonedOriginalRow(t *testing.T) {
 	for {
 		for from := range d.ShardSources(ctx) {
 			d.retain(func() { released++ })
-			require.NoError(t, d.AddShard(from, shards[dispatched], vec))
+			_, err := d.AddShard(from, shards[dispatched], vec, nil)
+			require.NoError(t, err)
 			dispatched++
 		}
 		blob, err = d.Blob(ctx)
@@ -341,10 +344,10 @@ func TestDownload_RecoversFromPoisonedOriginalRow(t *testing.T) {
 	require.Equal(t, want, blob.Data())
 }
 
-// TestAddShard_ReleasesRejectedShard checks that a rejected shard's buffer is
-// released right away rather than staying retained for the whole download,
-// while an accepted shard with parity rows stays retained until Blob.
-func TestAddShard_ReleasesRejectedShard(t *testing.T) {
+// TestAddShard_DoesNotRetainRejectedShard checks that a rejected shard's buffer
+// does not stay retained for the whole download, while an accepted shard with
+// parity rows stays retained until Blob.
+func TestAddShard_DoesNotRetainRejectedShard(t *testing.T) {
 	d, proofs, vec := newTestDownload(t, 1, 1)
 
 	bad := *proofs[testK]
@@ -352,19 +355,78 @@ func TestAddShard_ReleasesRejectedShard(t *testing.T) {
 	released := 0
 	from, ok := d.pick()
 	require.True(t, ok)
-	retained, err := addShard(d, from, []*rsema1d.RowProof{&bad}, vec, func() { released++ })
+	retained, err := d.AddShard(from, []*rsema1d.RowProof{&bad}, vec, func() { released++ })
 	require.Error(t, err)
 	require.False(t, retained)
-	require.Equal(t, 1, released)
+	require.Empty(t, d.releases)
 	d.SkipShard(from)
 
-	released = 0
 	from, ok = d.pick()
 	require.True(t, ok)
-	retained, err = addShard(d, from, []*rsema1d.RowProof{proofs[testK]}, vec, func() { released++ })
+	retained, err = d.AddShard(from, []*rsema1d.RowProof{proofs[testK]}, vec, func() { released++ })
 	require.NoError(t, err)
 	require.True(t, retained)
 	require.Zero(t, released)
+}
+
+// TestAddShard_RejectsRepeatedRows checks that a shard may hold each row once.
+func TestAddShard_RejectsRepeatedRows(t *testing.T) {
+	d, proofs, vec := newTestDownload(t, 2)
+	from, ok := d.pick()
+	require.True(t, ok)
+
+	repeated := []*rsema1d.RowProof{proofs[testK], proofs[testK+1], proofs[testK]}
+	retained, err := d.AddShard(from, repeated, vec, func() {})
+	require.ErrorContains(t, err, "more than once")
+	require.False(t, retained)
+	require.Empty(t, d.releases)
+	require.Zero(t, d.RowsCount())
+	d.SkipShard(from)
+}
+
+// TestAddShard_RetainsBufferForNovelParityOnly checks that a shard buffer stays
+// retained only if new parity rows make up at least half of the shard. A smaller
+// number of new parity rows is copied, so the buffer is free for reuse.
+func TestAddShard_RetainsBufferForNovelParityOnly(t *testing.T) {
+	d, proofs, vec := newTestDownload(t, 1, 1, 1, 1)
+	for _, tc := range []struct {
+		name         string
+		first, last  int
+		wantRetained bool
+	}{
+		{"all parity rows are new", testK, testK + 4, true},
+		{"no row is new", testK, testK + 4, false},
+		{"one of four rows is new", testK + 1, testK + 5, false},
+		{"original rows only", 0, 4, false},
+	} {
+		from, ok := d.pick()
+		require.True(t, ok, tc.name)
+		shard := make([]*rsema1d.RowProof, 0, tc.last-tc.first)
+		for _, p := range proofs[tc.first:tc.last] {
+			shard = append(shard, &rsema1d.RowProof{Index: p.Index, Row: bytes.Clone(p.Row), RowProof: p.RowProof})
+		}
+		buffers := make([][]byte, len(shard))
+		for i, p := range shard {
+			buffers[i] = p.Row
+		}
+
+		retained, err := d.AddShard(from, shard, vec, func() {})
+		require.NoError(t, err, tc.name)
+		require.Equal(t, tc.wantRetained, retained, tc.name)
+		if !retained {
+			for _, buffer := range buffers { // the codec pool reuses the buffer
+				clear(buffer)
+			}
+		}
+	}
+	require.Len(t, d.releases, 1)
+
+	blob, err := d.Blob(context.Background())
+	require.NoError(t, err)
+	blob.Free()
+	for i := testK; i < testK+5; i++ {
+		require.Equal(t, proofs[i].Row, d.rows[i], "row %d", i)
+	}
 }
 
 // newParityOnlyDownload returns a download with a single reconstruct slot that
@@ -374,7 +436,8 @@ func newParityOnlyDownload(t *testing.T) *download {
 	d, proofs, rlc := newTestDownload(t, testK)
 	d.cfg.reconstructSlots = make(chan struct{}, 1)
 	for from := range d.ShardSources(context.Background()) {
-		require.NoError(t, d.AddShard(from, proofs[testK:], rlc))
+		_, err := d.AddShard(from, proofs[testK:], rlc, nil)
+		require.NoError(t, err)
 	}
 	return d
 }
