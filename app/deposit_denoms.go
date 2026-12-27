@@ -83,14 +83,14 @@ func checkProtoDeposits(bz []byte) error {
 // errMalformedProto stops a walk over bytes that the host's decoder rejects.
 var errMalformedProto = errors.New("malformed protobuf")
 
-// walkProtoBytesFields calls fn for each length-delimited field of the message in bz, the way the host's generated
-// decoder reads them: it skips groups, keeps the low 32 bits of a field number, and keeps the low 64 bits of a
-// varint. A stricter walk would miss fields that the host reads. It returns errMalformedProto for bytes that the
-// host rejects, and the first error fn returns.
+// walkProtoBytesFields calls fn for each length-delimited field in bz that the host's generated decoder reads. It
+// returns errMalformedProto for bytes that the host rejects, and the first error fn returns.
 func walkProtoBytesFields(bz []byte, fn func(protowire.Number, []byte) error) error {
 	// groups is the number of open groups. The decoder skips the fields in them.
 	groups := 0
 	for len(bz) > 0 {
+		// A strict reader would miss fields here: the decoder keeps the low 64 bits of a varint and the low 32
+		// bits of a field number.
 		tag, n := consumeLenientVarint(bz)
 		if n < 0 {
 			return errMalformedProto
@@ -138,8 +138,7 @@ func walkProtoBytesFields(bz []byte, fn func(protowire.Number, []byte) error) er
 }
 
 // consumeLenientVarint reads a varint of at most ten bytes from the start of bz and returns its low 64 bits and its
-// length, or a negative length if bz does not start with one. Unlike protowire.ConsumeVarint, it ignores the bits
-// above 64, as the generated decoders do.
+// length, or a negative length if bz does not start with one.
 func consumeLenientVarint(bz []byte) (uint64, int) {
 	var v uint64
 	for i := 0; i < len(bz) && i < 10; i++ {
