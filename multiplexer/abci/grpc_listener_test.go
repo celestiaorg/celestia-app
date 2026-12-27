@@ -70,3 +70,37 @@ func TestServeGRPCLimitsConnections(t *testing.T) {
 		require.Error(t, check(clients[i], 300*time.Millisecond), "client %d", i)
 	}
 }
+
+// TestGRPCServerClosesIdleConnections verifies that a client with an idle
+// connection does not keep its connection slot: the server closes the
+// connection, and a waiting client is served.
+func TestGRPCServerClosesIdleConnections(t *testing.T) {
+	lis, err := listenGRPC("127.0.0.1:0", 1)
+	require.NoError(t, err)
+
+	srv := grpc.NewServer(grpcServerOptions(200 * time.Millisecond)...)
+	healthpb.RegisterHealthServer(srv, health.NewServer())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() { errCh <- serveGRPC(ctx, log.NewNopLogger(), lis, srv) }()
+	t.Cleanup(func() {
+		cancel()
+		require.NoError(t, <-errCh)
+	})
+
+	check := func(timeout time.Duration) error {
+		cc, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = cc.Close() })
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		_, err = healthpb.NewHealthClient(cc).Check(ctx, &healthpb.HealthCheckRequest{}, grpc.WaitForReady(true))
+		return err
+	}
+
+	// The first client takes the only slot and then stays idle. It is not
+	// closed until the test ends.
+	require.NoError(t, check(5*time.Second))
+	require.NoError(t, check(10*time.Second), "the idle connection must not keep the slot")
+}
