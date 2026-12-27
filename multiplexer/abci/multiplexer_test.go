@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"cosmossdk.io/log"
 	"github.com/celestiaorg/celestia-app/v11/multiplexer/appd"
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cosmos/cosmos-sdk/client"
@@ -102,4 +103,19 @@ func TestCommitAfterSnapshotKeepsSnapshotAppVersion(t *testing.T) {
 	_, err = m.Commit(context.Background(), &abci.RequestCommit{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(11), m.appVersion)
+}
+
+// TestEnableGRPCAndAPIServersOnlyOnce verifies that a second call does not
+// enable the servers again. Start and a Commit that switches to the native app
+// can both enable the servers, and a second gRPC listener on the same address
+// would stop the node.
+func TestEnableGRPCAndAPIServersOnlyOnce(t *testing.T) {
+	m := &Multiplexer{logger: log.NewNopLogger()}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	require.NoError(t, m.enableGRPCAndAPIServers(commitApp{}))
+
+	// A call that did the work again would return an error for the nil app.
+	require.NoError(t, m.enableGRPCAndAPIServers(nil), "the second call must do nothing")
 }

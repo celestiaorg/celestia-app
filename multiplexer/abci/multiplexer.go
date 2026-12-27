@@ -82,6 +82,9 @@ type Multiplexer struct {
 	cancelInfo context.CancelFunc
 	// started indicates if there is an embedded app or native app running
 	started bool
+	// serversEnabled is true after enableGRPCAndAPIServers ran for the native
+	// app. Guarded by mu.
+	serversEnabled bool
 	// appCreator is a function type responsible for creating a new application instance.
 	appCreator servertypes.AppCreator
 	// nativeApp represents the instance of a native application.
@@ -186,12 +189,17 @@ func (m *Multiplexer) Start() error {
 		}
 	}
 
+	// The comet node runs now, so a Commit can switch to the native app and
+	// enable the servers at the same time.
+	m.mu.Lock()
+	var err error
 	if m.isEmbeddedApp() {
 		m.logger.Debug("using embedded app, not continuing with grpc or api servers")
-		return m.g.Wait()
+	} else {
+		err = m.enableGRPCAndAPIServers(m.nativeApp)
 	}
-
-	if err := m.enableGRPCAndAPIServers(m.nativeApp); err != nil {
+	m.mu.Unlock()
+	if err != nil {
 		return err
 	}
 
@@ -202,10 +210,15 @@ func (m *Multiplexer) Start() error {
 
 // enableGRPCAndAPIServers enables the gRPC and API servers for the provided application if configured to do so.
 // It registers transaction, Tendermint, and node services, and starts the gRPC and API servers if enabled.
+// Only the first call with an app does this; a later call does nothing. The caller must hold m.mu.
 func (m *Multiplexer) enableGRPCAndAPIServers(app servertypes.Application) error {
+	if m.serversEnabled {
+		return nil
+	}
 	if app == nil {
 		return fmt.Errorf("unable to enable grpc and api servers, app is nil")
 	}
+	m.serversEnabled = true
 	// if we are running natively and have specified to enable gRPC or API servers
 	// we need to register the relevant services.
 	if m.svrCfg.API.Enable || m.svrCfg.GRPC.Enable {
