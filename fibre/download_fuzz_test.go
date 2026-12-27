@@ -25,7 +25,7 @@ const downloadShardWidth = 6
 // FuzzDownload drives a client download session with up to eight validators
 // that each serve one shard, honest or mutated: flipped row, proof or RLC
 // bytes, wrong or out-of-range indices, resized rows and proofs, duplicate or
-// missing rows. Shards go through the wire encoding, parseShard and addShard as
+// missing rows. Shards go through the wire encoding, parseShard and AddShard as
 // in Client.downloadFrom, and Blob is called again after one refetch.
 //
 // The oracle: nothing panics; a returned blob carries exactly the original
@@ -141,8 +141,10 @@ func FuzzDownload(f *testing.F) {
 					d.SkipShard(from)
 					continue
 				}
-				retained, err := addShard(d, from, proofs, vec, release)
+				retained, err := d.AddShard(from, proofs, vec, release)
 				if err != nil {
+					require.False(t, retained)
+					release()
 					d.SkipShard(from)
 					continue
 				}
@@ -214,9 +216,8 @@ func mutateDownloadShard(s *types.BlobShard, mutation byte, a int, b byte) bool 
 		} else {
 			row.Proof = append(row.Proof, make([]byte, 32))
 		}
-	case 6: // duplicate a row in the same shard; this changes nothing served
+	case 6: // duplicate a row in the same shard, which rejects the shard
 		s.Rows = append(s.Rows, row)
-		return false
 	case 7: // flip an RLC byte
 		s.Rlcs[int(b)%len(s.Rlcs)] ^= 1 << (b % 8)
 	case 8: // resize the RLCs
