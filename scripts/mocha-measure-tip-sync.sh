@@ -164,8 +164,16 @@ s|^(trust_hash[[:space:]]+=[[:space:]]+).*$|\1\"$TRUST_HASH\"|" $CELESTIA_APP_HO
 		NETWORK_TIP=$(curl -s $RPC/block | jq -r '.result.block.header.height // "0"')
 		# Use only decimal numbers in arithmetic: the shell evaluates other text
 		# as an expression.
-		case $NETWORK_TIP in '' | *[!0-9]*) NETWORK_TIP=0 ;; esac
 		case $CURRENT_HEIGHT in '' | *[!0-9]*) CURRENT_HEIGHT=0 ;; esac
+		# Without a network tip the node cannot be shown to be at the tip, so
+		# poll again instead of counting the sync as complete.
+		case $NETWORK_TIP in '' | *[!0-9]* | 0)
+			echo "[$(date +%T)] Height: $CURRENT_HEIGHT | network tip unknown, polling again"
+			sleep $POLL_INTERVAL
+			elapsed=$((elapsed + POLL_INTERVAL))
+			continue
+			;;
+		esac
 		BLOCKS_BEHIND=$((NETWORK_TIP - CURRENT_HEIGHT))
 		[ $BLOCKS_BEHIND -lt 0 ] && BLOCKS_BEHIND=0
 
