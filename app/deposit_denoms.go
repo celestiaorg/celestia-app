@@ -47,7 +47,7 @@ func checkICAPacketDeposits(packetData []byte) error {
 	return checkJSONDeposits(data.Data)
 }
 
-// checkProtoDeposits walks a proto3 encoded CosmosTx and checks each MsgFundCommunityPool in it.
+// checkProtoDeposits walks a protobuf encoded CosmosTx and checks each MsgFundCommunityPool in it.
 func checkProtoDeposits(bz []byte) error {
 	var msg distrtypes.MsgFundCommunityPool
 	err := walkProtoBytesFields(bz, func(num protowire.Number, entry []byte) error {
@@ -73,46 +73,82 @@ func checkProtoDeposits(bz []byte) error {
 		}
 		return checkDepositDenoms(&msg, msg.Amount)
 	})
-	// The host rejects a payload that is not proto3, so it deposits nothing.
+	// The walk accepts all bytes that the host's decoder accepts. The host rejects the rest, so it deposits nothing.
 	if errors.Is(err, errMalformedProto) {
 		return nil
 	}
 	return err
 }
 
-// errMalformedProto stops a walk over bytes that are not valid proto3.
+// errMalformedProto stops a walk over bytes that the host's decoder rejects.
 var errMalformedProto = errors.New("malformed protobuf")
 
-// walkProtoBytesFields calls fn for each length-delimited field in bz. It returns errMalformedProto if bz is not
-// valid proto3, and the first error fn returns.
+// walkProtoBytesFields calls fn for each length-delimited field of the message in bz, the way the host's generated
+// decoder reads them: it skips groups, keeps the low 32 bits of a field number, and keeps the low 64 bits of a
+// varint. A stricter walk would miss fields that the host reads. It returns errMalformedProto for bytes that the
+// host rejects, and the first error fn returns.
 func walkProtoBytesFields(bz []byte, fn func(protowire.Number, []byte) error) error {
+	// groups is the number of open groups. The decoder skips the fields in them.
+	groups := 0
 	for len(bz) > 0 {
-		num, typ, n := protowire.ConsumeTag(bz)
+		tag, n := consumeLenientVarint(bz)
 		if n < 0 {
 			return errMalformedProto
 		}
 		bz = bz[n:]
-		// proto3 has no groups, and walking them would recurse as deep as the input is long.
-		if typ == protowire.StartGroupType || typ == protowire.EndGroupType {
-			return errMalformedProto
-		}
-		if typ == protowire.BytesType {
-			v, n := protowire.ConsumeBytes(bz)
-			if n < 0 {
+		switch protowire.Type(tag & 7) {
+		case protowire.VarintType:
+			_, n = consumeLenientVarint(bz)
+		case protowire.Fixed64Type:
+			n = 8
+		case protowire.Fixed32Type:
+			n = 4
+		case protowire.StartGroupType:
+			groups++
+			n = 0
+		case protowire.EndGroupType:
+			if groups == 0 {
 				return errMalformedProto
 			}
-			if err := fn(num, v); err != nil {
-				return err
+			groups--
+			n = 0
+		case protowire.BytesType:
+			length, m := consumeLenientVarint(bz)
+			if m < 0 || length > uint64(len(bz)-m) {
+				return errMalformedProto
 			}
-			bz = bz[n:]
-			continue
+			n = m + int(length)
+			if groups == 0 {
+				if err := fn(protowire.Number(int32(tag>>3)), bz[m:n]); err != nil {
+					return err
+				}
+			}
+		default:
+			return errMalformedProto
 		}
-		if n = protowire.ConsumeFieldValue(num, typ, bz); n < 0 {
+		if n < 0 || n > len(bz) {
 			return errMalformedProto
 		}
 		bz = bz[n:]
 	}
+	if groups != 0 {
+		return errMalformedProto
+	}
 	return nil
+}
+
+// consumeLenientVarint reads a varint of at most ten bytes from the start of bz and returns its low 64 bits and its
+// length, or a negative length if bz does not start with one. Unlike protowire.ConsumeVarint, it ignores the bits
+// above 64, as the generated decoders do.
+func consumeLenientVarint(bz []byte) (uint64, int) {
+	var v uint64
+	for i := 0; i < len(bz) && i < 10; i++ {
+		v |= uint64(bz[i]&0x7f) << (7 * i)
+		if bz[i] < 0x80 {
+			return v, i + 1
+		}
+	}
+	return 0, -1
 }
 
 // checkJSONDeposits reads a proto3json encoded CosmosTx one message at a time and checks each MsgFundCommunityPool.
