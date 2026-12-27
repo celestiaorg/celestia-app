@@ -164,12 +164,8 @@ type FibreSettlementKeeper interface {
 const simulatedCheckTxGas = 2_000
 
 // FibreSettlementGasDecorator keeps MsgPayForFibre txs whose gas limit does not
-// cover their settlement, or whose settlement costs more than CheckTx spends on
-// it, out of the mempool. It runs only in CheckTx and recheck, which do not run
-// messages, and in a simulation, where it only consumes the gas reserve.
-//
-// Contract: must be the last decorator, so that the gas left on the meter is
-// what the message has in FinalizeBlock.
+// cover their settlement out of the mempool. It must be the last decorator, so
+// that the gas left on the meter is what the message has in FinalizeBlock.
 type FibreSettlementGasDecorator struct {
 	k FibreSettlementKeeper
 }
