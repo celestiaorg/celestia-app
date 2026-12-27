@@ -42,8 +42,9 @@ func WeightedOperations(
 	}
 }
 
-// SimulateMsgSignalVersion makes a random validator signal for the next app
-// version, or sometimes for the current one.
+// SimulateMsgSignalVersion makes a random bonded validator signal for the next
+// app version, or sometimes for the current one. The keeper rejects a first
+// signal from a validator that is not bonded.
 func SimulateMsgSignalVersion(
 	txGen client.TxConfig,
 	ak simulation.AccountKeeper,
@@ -58,12 +59,12 @@ func SimulateMsgSignalVersion(
 			return simtypes.NoOpMsg(types.ModuleName, msgType, "upgrade pending"), nil, nil
 		}
 
-		validators, err := sk.GetAllValidators(ctx)
+		validators, err := sk.GetBondedValidatorsByPower(ctx)
 		if err != nil {
-			return simtypes.NoOpMsg(types.ModuleName, msgType, "unable to get validators"), nil, err
+			return simtypes.NoOpMsg(types.ModuleName, msgType, "unable to get bonded validators"), nil, err
 		}
 		if len(validators) == 0 {
-			return simtypes.NoOpMsg(types.ModuleName, msgType, "no validators"), nil, nil
+			return simtypes.NoOpMsg(types.ModuleName, msgType, "no bonded validators"), nil, nil
 		}
 		val := validators[r.Intn(len(validators))]
 		valAddr, err := sdk.ValAddressFromBech32(val.GetOperator())
