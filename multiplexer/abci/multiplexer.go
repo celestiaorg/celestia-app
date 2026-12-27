@@ -208,9 +208,8 @@ func (m *Multiplexer) Start() error {
 	return m.g.Wait()
 }
 
-// enableGRPCAndAPIServers enables the gRPC and API servers for the provided application if configured to do so.
-// It registers transaction, Tendermint, and node services, and starts the gRPC and API servers if enabled.
-// Only the first call with an app does this; a later call does nothing. The caller must hold m.mu.
+// enableGRPCAndAPIServers registers the services of app and starts the gRPC and API servers, if they are enabled.
+// Only the first call does this, and the caller must hold m.mu.
 func (m *Multiplexer) enableGRPCAndAPIServers(app servertypes.Application) error {
 	if m.serversEnabled {
 		return nil
