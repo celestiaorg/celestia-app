@@ -27,6 +27,8 @@ const maxQueryRequestDepth = 100
 
 var errQueryTooDeep = errors.Wrapf(sdkerrors.ErrInvalidRequest, "query request is nested too deeply: the limit is %d message levels", maxQueryRequestDepth)
 
+var errQueryGroup = errors.Wrap(sdkerrors.ErrInvalidRequest, "query request contains a protobuf group")
+
 // txDecodeBytes is the field that holds an encoded tx, which can be wrapped in
 // a BlobTx or IndexWrapper.
 const txDecodeBytes protoreflect.FullName = "cosmos.tx.v1beta1.TxDecodeRequest.tx_bytes"
@@ -68,10 +70,8 @@ func methodInput(resolver codectypes.InterfaceRegistry, service, method string) 
 }
 
 // checkRequestDepth returns an error if the encoded message bz of type md nests
-// messages more than maxQueryRequestDepth levels deep. It follows message
-// fields, Any values and the bytes fields in encodedMessages, so its cost is
-// linear in len(bz). It skips unknown fields, which the decoders skip without
-// recursion.
+// messages more than maxQueryRequestDepth levels deep or contains a group. It
+// does not look inside unknown fields, which the decoders skip without recursion.
 func checkRequestDepth(resolver codectypes.InterfaceRegistry, bz []byte, md protoreflect.MessageDescriptor) error {
 	return checkDepth(resolver, bz, md, 1)
 }
@@ -83,9 +83,9 @@ func checkDepth(resolver codectypes.InterfaceRegistry, bz []byte, md protoreflec
 	isAny := md.FullName() == anyFullName
 	var typeURL, anyValue []byte
 	for len(bz) > 0 {
-		num, typ, value, n := consumeField(bz)
-		if n < 0 {
-			return malformedRequest(n)
+		num, typ, value, n, err := consumeField(bz)
+		if err != nil {
+			return err
 		}
 		bz = bz[n:]
 		fd := md.Fields().ByNumber(num)
@@ -138,23 +138,27 @@ func checkAnyDepth(resolver codectypes.InterfaceRegistry, typeURL string, value 
 	return checkDepth(resolver, value, child, depth+1)
 }
 
-// consumeField reads the first field of bz. It returns the value of a
-// length-delimited field only. A negative n is a protowire error code.
-func consumeField(bz []byte) (num protowire.Number, typ protowire.Type, value []byte, n int) {
+// consumeField reads the first field of bz and returns its size n. It returns
+// the value of a length-delimited field only.
+func consumeField(bz []byte) (num protowire.Number, typ protowire.Type, value []byte, n int, err error) {
 	num, typ, n = protowire.ConsumeTag(bz)
 	if n < 0 {
-		return num, typ, nil, n
+		return num, typ, nil, 0, malformedRequest(n)
 	}
 	var m int
-	if typ == protowire.BytesType {
+	switch typ {
+	case protowire.StartGroupType, protowire.EndGroupType:
+		// No message uses groups, and protowire skips them recursively.
+		return num, typ, nil, 0, errQueryGroup
+	case protowire.BytesType:
 		value, m = protowire.ConsumeBytes(bz[n:])
-	} else {
+	default:
 		m = protowire.ConsumeFieldValue(num, typ, bz[n:])
 	}
 	if m < 0 {
-		return num, typ, nil, m
+		return num, typ, nil, 0, malformedRequest(m)
 	}
-	return num, typ, value, n + m
+	return num, typ, value, n + m, nil
 }
 
 // unwrapTx returns the encoded TxRaw that the tx decoder (see

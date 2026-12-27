@@ -49,6 +49,18 @@ func TestCheckRequestDepth(t *testing.T) {
 	unknown := nestBytes(nil, 99, 1_000)
 	require.NoError(t, checkRequestDepth(registry, unknown, modeInfo))
 
+	// Groups are rejected at any depth, also in an unknown field.
+	for _, levels := range []int{1, 1_000} {
+		var groups []byte
+		for range levels {
+			groups = protowire.AppendTag(groups, 99, protowire.StartGroupType)
+		}
+		for range levels {
+			groups = protowire.AppendTag(groups, 99, protowire.EndGroupType)
+		}
+		require.ErrorIs(t, checkRequestDepth(registry, groups, modeInfo), errQueryGroup)
+	}
+
 	// Malformed bytes are rejected.
 	require.Error(t, checkRequestDepth(registry, []byte{0x12, 0x05, 0x00}, modeInfo))
 
