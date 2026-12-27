@@ -22,15 +22,35 @@ get_block() {
     curl -s "$1/block?height=$2" | jq -r '.result | "\(.block.header.chain_id) \(.block.header.height) \(.block_id.hash)"'
 }
 
+# Exits unless $1 is a decimal number. The shell must not do arithmetic on
+# other text from an RPC, because it evaluates that text as an expression.
+require_height() {
+    case $1 in
+        '' | *[!0-9]*)
+            echo "The RPC returned a height that is not a number."
+            exit 1
+            ;;
+    esac
+}
+
+# Returns success if $1 is a block hash: 64 hex characters.
+is_block_hash() {
+    case $1 in
+        *[!0-9A-Fa-f]*) return 1 ;;
+    esac
+    [ ${#1} -eq 64 ]
+}
+
 # Sets LATEST_HEIGHT, BLOCK_HEIGHT and TRUST_HASH. Exits unless both RPCs report
 # the same block, so that one RPC alone can't choose the trusted block.
 set_trusted_block() {
     LATEST_HEIGHT=$(curl -s $RPC/block | jq -r .result.block.header.height)
+    require_height "$LATEST_HEIGHT"
     BLOCK_HEIGHT=$((LATEST_HEIGHT - 2000))
     BLOCK=$(get_block "$RPC" "$BLOCK_HEIGHT")
     BLOCK_2=$(get_block "$RPC_2" "$BLOCK_HEIGHT")
     TRUST_HASH=${BLOCK##* }
-    if [ -z "$TRUST_HASH" ] || [ "$TRUST_HASH" = "null" ] ||
+    if ! is_block_hash "$TRUST_HASH" ||
         [ "$BLOCK" != "$CHAIN_ID $BLOCK_HEIGHT $TRUST_HASH" ] || [ "$BLOCK_2" != "$BLOCK" ]; then
         echo "The RPCs do not agree on block $BLOCK_HEIGHT of $CHAIN_ID:"
         echo "  $RPC: $BLOCK"

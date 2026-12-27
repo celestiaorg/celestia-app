@@ -40,6 +40,25 @@ rpc_get() {
     fi
 }
 
+# Exits unless $1 is a decimal number. The shell must not do arithmetic on
+# other text from an RPC, because it evaluates that text as an expression.
+require_height() {
+    case $1 in
+        '' | *[!0-9]*)
+            echo "The RPC returned a height that is not a number."
+            exit 1
+            ;;
+    esac
+}
+
+# Returns success if $1 is a block hash: 64 hex characters.
+is_block_hash() {
+    case $1 in
+        *[!0-9A-Fa-f]*) return 1 ;;
+    esac
+    [ ${#1} -eq 64 ]
+}
+
 echo "celestia-app home: ${CELESTIA_APP_HOME}"
 echo "celestia-app version: ${CELESTIA_APP_VERSION}"
 echo ""
@@ -66,8 +85,13 @@ sed -i.bak -e "/^\[p2p\]/,/^\[/{s/^[[:space:]]*persistent_peers *=.*/persistent_
 
 echo "Querying network for latest height..."
 LATEST_HEIGHT=$(rpc_get "$CORTO_RPC/block" | jq -r .result.block.header.height)
+require_height "$LATEST_HEIGHT"
 BLOCK_HEIGHT=$((LATEST_HEIGHT - 2000))
 TRUST_HASH=$(rpc_get "$CORTO_RPC/block?height=$BLOCK_HEIGHT" | jq -r .result.block_id.hash)
+if ! is_block_hash "$TRUST_HASH"; then
+    echo "$CORTO_RPC returned no valid hash for block $BLOCK_HEIGHT."
+    exit 1
+fi
 
 echo "Latest height: $LATEST_HEIGHT"
 echo "Block height: $BLOCK_HEIGHT"

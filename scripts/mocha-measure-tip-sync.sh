@@ -162,6 +162,10 @@ s|^(trust_hash[[:space:]]+=[[:space:]]+).*$|\1\"$TRUST_HASH\"|" $CELESTIA_APP_HO
 		CATCHING_UP=$(echo "$STATUS" | jq -r '.result.sync_info.catching_up // "true"')
 		CURRENT_HEIGHT=$(echo "$STATUS" | jq -r '.result.sync_info.latest_block_height // "0"')
 		NETWORK_TIP=$(curl -s $RPC/block | jq -r '.result.block.header.height // "0"')
+		# Use only decimal numbers in arithmetic: the shell evaluates other text
+		# as an expression.
+		case $NETWORK_TIP in '' | *[!0-9]*) NETWORK_TIP=0 ;; esac
+		case $CURRENT_HEIGHT in '' | *[!0-9]*) CURRENT_HEIGHT=0 ;; esac
 		BLOCKS_BEHIND=$((NETWORK_TIP - CURRENT_HEIGHT))
 		[ $BLOCKS_BEHIND -lt 0 ] && BLOCKS_BEHIND=0
 
