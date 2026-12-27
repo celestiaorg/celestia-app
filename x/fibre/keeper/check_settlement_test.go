@@ -12,14 +12,15 @@ import (
 )
 
 // TestCheckSettlementGasBudget checks that CheckSettlement accepts a settlement
-// that reduces a few pending withdrawals, rejects one that reduces many however
-// much gas the tx has, and changes no state.
+// that reduces up to 100 pending withdrawals, rejects one that reduces 200
+// however much gas the tx has, and changes no state.
 func (suite *MsgServerTestSuite) TestCheckSettlementGasBudget() {
 	for _, tc := range []struct {
 		withdrawals int64
 		wantErr     error
 	}{
 		{withdrawals: 3},
+		{withdrawals: 100},
 		{withdrawals: 200, wantErr: sdkerrors.ErrOutOfGas},
 	} {
 		suite.SetupTest()

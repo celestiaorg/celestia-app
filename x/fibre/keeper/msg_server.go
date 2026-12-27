@@ -191,10 +191,9 @@ func (ms msgServer) settlePromise(ctx sdk.Context, promise *types.PaymentPromise
 	return signerAddr, nil
 }
 
-// CheckSettlement returns an error if promise cannot settle, if it settles with
-// less than gasReserve left on the gas meter of ctx, or if it needs more than
-// CheckTxSettlementGasBudget gas. It changes neither the state nor the gas meter
-// of ctx. It does not validate promise statelessly.
+// CheckSettlement returns an error if promise cannot settle within
+// CheckTxSettlementGasBudget and leave gasReserve on the gas meter of ctx. It
+// changes neither the state nor the gas meter, and skips stateless validation.
 func (k Keeper) CheckSettlement(ctx sdk.Context, promise *types.PaymentPromise, gasReserve uint64) (err error) {
 	pp := fibre.PaymentPromise{}
 	if err := pp.FromProto(promise); err != nil {
