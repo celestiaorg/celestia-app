@@ -538,6 +538,7 @@ func (b *packedBackend) deleteIfExpired(ctx context.Context, packID [packIDSize]
 
 // isMember reports whether the current marker of a stored shard still points to
 // packID. The plain write path replaces a marker without a change to the member set.
+// A marker that cannot be decoded points to no object.
 func (b *packedBackend) isMember(packID [packIDSize]byte, promiseHash []byte) (bool, error) {
 	ppData, closer, err := b.db.Get(promiseKey(promiseHash))
 	if errors.Is(err, pebbledb.ErrNotFound) {
@@ -566,13 +567,26 @@ func (b *packedBackend) isMember(packID [packIDSize]byte, promiseHash []byte) (b
 	defer markerCloser.Close()
 	tag, _, err := decodeShardMarkerBackend(marker)
 	if err != nil {
-		return false, err
+		return false, ignoreCorruptMarker(err)
 	}
 	if tag != packedObjectBackendTag {
 		return false, nil
 	}
 	current, _, _, err := decodePackedShardMarker(marker)
-	return current == packID, err
+	if err != nil {
+		return false, ignoreCorruptMarker(err)
+	}
+	return current == packID, nil
+}
+
+// ignoreCorruptMarker drops the error of a marker that cannot be decoded.
+// Nothing can read a shard through such a marker and pruning never expires it,
+// so it must not keep its object. Pruning reports the marker itself.
+func ignoreCorruptMarker(err error) error {
+	if errors.Is(err, ErrStoreIntegrity) {
+		return nil
+	}
+	return err
 }
 
 // Close flushes any partial batch, uploading it, and waits for every in-flight

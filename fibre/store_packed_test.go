@@ -323,6 +323,33 @@ func TestPackedFailedObjectDeleteFreesNothing(t *testing.T) {
 	require.Empty(t, store.shards.packed.expired)
 }
 
+// TestPackedCorruptMemberMarkerDoesNotPinObject checks that a member whose
+// marker cannot be decoded does not keep its object forever. Nothing can read
+// a shard through such a marker, and pruning never expires it, so the object is
+// deleted when its other members have expired.
+func TestPackedCorruptMemberMarkerDoesNotPinObject(t *testing.T) {
+	const n = 3
+	store, fake := newPackedStore(t, n)
+	shard := packedTestShard(2)
+	promises := make([]*PaymentPromise, n)
+	hashes := make([][]byte, n)
+	for i := range promises {
+		promises[i], hashes[i] = packedTestPromise(t)
+	}
+	putConcurrently(t, store, promises, shard)
+	require.NoError(t, store.db.Set(shardKey(promises[0].Commitment, hashes[0]), []byte{0xff, 0xff, 0xff}, pebbledb.Sync))
+
+	// Pruning still reports the corrupt marker.
+	pruned, freed, err := store.PruneBefore(t.Context(), time.Unix(100, 0))
+	require.ErrorIs(t, err, ErrStoreIntegrity)
+	require.Equal(t, n-1, pruned)
+	require.Equal(t, (n-1)*shardBinarySize(shard), freed)
+	_, deletes, objects := fake.count()
+	require.Equal(t, 1, deletes)
+	require.Zero(t, objects)
+	require.Empty(t, store.shards.packed.expired)
+}
+
 // TestPackedMembersExpireAcrossBatches checks that an object is deleted when the
 // members of it expire in separate delete batches, and that a member of an
 // object that is already gone is deleted.
