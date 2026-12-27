@@ -50,6 +50,8 @@ func TestTxDecodeAminoRejectsDeepAndLargeTxs(t *testing.T) {
 		require.NoError(t, err)
 		return bz
 	}
+	// maxNesting is more than the nesting depth that TxDecodeAmino accepts.
+	const maxNesting = 20
 	query := func(aminoBinary []byte) *abci.ResponseQuery {
 		data, err := (&txtypes.TxDecodeAminoRequest{AminoBinary: aminoBinary}).Marshal()
 		require.NoError(t, err)
@@ -79,6 +81,21 @@ func TestTxDecodeAminoRejectsDeepAndLargeTxs(t *testing.T) {
 		res := query(bz)
 		require.NotZero(t, res.Code)
 		require.Contains(t, res.Log, "amino nesting depth exceeds")
+	})
+
+	// Amino does not decode the bytes of a memo, so a memo that reads as
+	// nested values must not count as nesting.
+	t.Run("a tx with a memo that reads as nested values still decodes", func(t *testing.T) {
+		plain, prefixed := "", ""
+		for range maxNesting {
+			plain = "z" + string(rune(len(plain))) + plain
+			prefixed = "typez" + string(rune(len(prefixed))) + prefixed
+		}
+		for _, memo := range []string{plain, prefixed} {
+			require.Less(t, len(memo), 256)
+			res := query(stdTx(0, memo))
+			require.Zero(t, res.Code, res.Log)
+		}
 	})
 
 	t.Run("a tx larger than MaxTxSize", func(t *testing.T) {

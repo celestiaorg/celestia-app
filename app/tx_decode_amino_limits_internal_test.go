@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -21,31 +22,59 @@ func nestAminoValue(value []byte, levels int, prefix []byte) []byte {
 	return value
 }
 
-func TestCheckTxDecodeAminoLimitsCountsEveryKindOfNesting(t *testing.T) {
+func TestCheckTxDecodeAminoLimitsCountsEveryKindOfPrefix(t *testing.T) {
 	leaf := []byte{0x08, 0x01}
 	prefixes := map[string][]byte{
-		"values with no type prefix":           nil,
 		"values with a type prefix":            {0xa1, 0xb2, 0xc3, 0xd4},
 		"values with a disambiguated prefix":   {0x00, 0x01, 0x02, 0x03, 0xa1, 0xb2, 0xc3, 0xd4},
 		"values with a prefix that is a field": {0x08, 0x01, 0x10, 0x01},
 	}
 	for name, prefix := range prefixes {
 		t.Run(name, func(t *testing.T) {
-			require.NoError(t, checkTxDecodeAminoLimits(nestAminoValue(leaf, maxAminoNestingDepth-2, prefix)))
+			require.NoError(t, checkTxDecodeAminoLimits(nestAminoValue(leaf, maxAminoNestingDepth, prefix)))
 			err := checkTxDecodeAminoLimits(nestAminoValue(leaf, maxAminoNestingDepth+1, prefix))
 			require.ErrorContains(t, err, "amino nesting depth exceeds")
 		})
 	}
-	t.Run("a mix of values with and without a type prefix", func(t *testing.T) {
-		value := leaf
-		for i := range 2 * maxAminoNestingDepth {
-			var prefix []byte
-			if i%3 == 0 {
-				prefix = prefixes["values with a type prefix"]
+	// A value with no type prefix between two values with a prefix, as
+	// StdSignature is between StdTx and a public key, does not hide the
+	// values inside it. Its length takes one, two or three bytes.
+	for _, padding := range []int{0, 200, 20000} {
+		t.Run(fmt.Sprintf("values with no type prefix and %d more bytes", padding), func(t *testing.T) {
+			pad := protowire.AppendBytes(protowire.AppendTag(nil, 2, protowire.BytesType), make([]byte, padding))
+			nest := func(levels int) []byte {
+				value := leaf
+				for range levels {
+					value = nestAminoValue(value, 1, prefixes["values with a type prefix"])
+					value = append(nestAminoValue(value, 1, nil), pad...)
+				}
+				return nestAminoValue(value, 1, prefixes["values with a type prefix"])
 			}
-			value = nestAminoValue(value, 1, prefix)
+			// The bytes do not say if a value has a type prefix, so a
+			// value with no prefix can count as one level.
+			require.NoError(t, checkTxDecodeAminoLimits(nest(maxAminoNestingDepth/2-1)))
+			require.ErrorContains(t, checkTxDecodeAminoLimits(nest(maxAminoNestingDepth)), "amino nesting depth exceeds")
+		})
+	}
+	t.Run("values with no type prefix do not add depth", func(t *testing.T) {
+		value := nestAminoValue(leaf, maxAminoNestingDepth, nil)
+		require.NoError(t, checkTxDecodeAminoLimits(nestAminoValue(value, 1, prefixes["values with a type prefix"])))
+	})
+	t.Run("values with no type prefix nested without end", func(t *testing.T) {
+		value := nestAminoValue(leaf, 10_000, nil)
+		require.Error(t, checkTxDecodeAminoLimits(value))
+	})
+	t.Run("only Msgs and Signatures of StdTx are read", func(t *testing.T) {
+		deep := nestAminoValue(leaf, 2*maxAminoNestingDepth, prefixes["values with a type prefix"])
+		for num := protowire.Number(1); num <= 6; num++ {
+			tx := protowire.AppendBytes(protowire.AppendTag(bytes.Clone(prefixes["values with a type prefix"]), num, protowire.BytesType), deep)
+			err := checkTxDecodeAminoLimits(tx)
+			if num == stdTxMsgsField || num == stdTxSignaturesField {
+				require.ErrorContains(t, err, "amino nesting depth exceeds", "field %d", num)
+			} else {
+				require.NoError(t, err, "field %d", num)
+			}
 		}
-		require.ErrorContains(t, checkTxDecodeAminoLimits(value), "amino nesting depth exceeds")
 	})
 	t.Run("empty and invalid bytes", func(t *testing.T) {
 		for _, bz := range [][]byte{nil, {}, {0x00}, {0x0a}, {0x0a, 0x05, 0x01}, {0x0b, 0x0c}, bytes.Repeat([]byte{0xff}, 64)} {

@@ -11,9 +11,21 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-// maxAminoNestingDepth is the deepest nesting of amino values that
+// maxAminoNestingDepth is the deepest nesting of prefixed amino values that
 // TxDecodeAmino accepts. Valid txs stay far below it.
 const maxAminoNestingDepth = 16
+
+// maxAminoNestingLevels is the deepest nesting of all length-delimited values
+// that the nesting depth check reads. It bounds the recursion of the check.
+const maxAminoNestingLevels = 4 * maxAminoNestingDepth
+
+// stdTxMsgsField and stdTxSignaturesField are the amino field numbers of
+// StdTx.Msgs and StdTx.Signatures, the only StdTx fields that hold values
+// with a type prefix.
+const (
+	stdTxMsgsField       = 1
+	stdTxSignaturesField = 3
+)
 
 // maxAminoJSONNestingDepth is the deepest nesting of JSON objects and arrays
 // that TxEncodeAmino accepts. A message inside a message adds three levels,
@@ -30,10 +42,11 @@ const aminoDisambPrefixLen = 1 + 3 + aminoPrefixLen
 
 // aminoDepthCheckWorkPerByte and aminoDepthCheckWorkBase set how many fields
 // the nesting depth check reads for a tx before it rejects the tx. Valid txs
-// read less than one field for each four bytes.
+// read less than one field for each four bytes. The base lets a small tx
+// with many levels read the same fields more than one time.
 const (
 	aminoDepthCheckWorkPerByte = 2
-	aminoDepthCheckWorkBase    = 1024
+	aminoDepthCheckWorkBase    = 1 << 16
 )
 
 // txServiceWithAminoLimits wraps the tx service and checks TxDecodeAmino and
@@ -104,7 +117,7 @@ func checkTxDecodeAminoLimits(aminoBinary []byte) error {
 		return nil
 	}
 	c := aminoDepthChecker{work: aminoDepthCheckWorkPerByte*len(aminoBinary) + aminoDepthCheckWorkBase}
-	return c.check(aminoBinary, 1)
+	return c.check(aminoBinary, 0, 1)
 }
 
 // aminoDepthChecker checks how deep amino values nest. work is the number of
@@ -113,16 +126,19 @@ type aminoDepthChecker struct {
 	work int
 }
 
-// check returns an error when value nests amino values deeper than
-// maxAminoNestingDepth, or when the check needs more work than is allowed.
-// depth is the nesting depth of value, which must not be empty.
+// check returns an error when value nests amino values with a type prefix
+// deeper than maxAminoNestingDepth, or when the check needs more work than is
+// allowed. depth is the number of values with a type prefix around value, and
+// level is the number of all values around it plus one. value must not be
+// empty.
 //
-// The bytes do not say if a value has a type prefix, so check reads the
-// fields of value at each offset where amino can start: with no prefix, and
-// after the prefix that the first byte allows. It stops quietly at wire
+// Amino recurses without a limit only through values with a type prefix. The
+// bytes do not say if a value has one, so check reads the fields of value
+// both with no prefix, and after the prefix that the first byte allows. Only
+// the fields after a prefix are one level deeper. It stops quietly at wire
 // bytes that amino rejects.
-func (c *aminoDepthChecker) check(value []byte, depth int) error {
-	if depth > maxAminoNestingDepth {
+func (c *aminoDepthChecker) check(value []byte, depth, level int) error {
+	if depth > maxAminoNestingDepth || level > maxAminoNestingLevels {
 		return errors.Wrapf(sdkerrors.ErrInvalidRequest, "amino nesting depth exceeds %d", maxAminoNestingDepth)
 	}
 	prefixLen := aminoPrefixLen
@@ -130,30 +146,34 @@ func (c *aminoDepthChecker) check(value []byte, depth int) error {
 		prefixLen = aminoDisambPrefixLen
 	}
 	// The two readers advance in step. When they reach the same offset they
-	// read the same fields from there, so one of them stops.
+	// read the same fields from there, so the reader with no prefix stops.
 	plain, prefixed := 0, prefixLen
 	for plain < len(value) || prefixed < len(value) {
-		offset := &plain
-		if prefixed < plain {
-			offset = &prefixed
-		}
 		if plain == prefixed {
-			prefixed = len(value)
+			plain = len(value)
+		}
+		offset, nestedDepth := &plain, depth
+		if prefixed < plain {
+			offset, nestedDepth = &prefixed, depth+1
 		}
 		c.work--
 		if c.work < 0 {
 			return errors.Wrap(sdkerrors.ErrInvalidRequest, "amino tx has too many fields to check its nesting depth")
 		}
-		nested, n := consumeAminoField(value[*offset:])
+		num, nested, n := consumeAminoField(value[*offset:])
 		if n < 0 {
 			*offset = len(value)
 			continue
 		}
 		*offset += n
+		// Amino does not decode the bytes of the other StdTx fields.
+		if level == 1 && num != stdTxMsgsField && num != stdTxSignaturesField {
+			continue
+		}
 		if len(nested) == 0 {
 			continue
 		}
-		if err := c.check(nested, depth+1); err != nil {
+		if err := c.check(nested, nestedDepth, level+1); err != nil {
 			return err
 		}
 	}
@@ -161,12 +181,13 @@ func (c *aminoDepthChecker) check(value []byte, depth int) error {
 }
 
 // consumeAminoField reads one field from the start of body. It returns the
-// value of a length-delimited field, or nil for other fields, and the length
-// of the field. The length is negative if amino rejects the field.
-func consumeAminoField(body []byte) (nested []byte, n int) {
-	_, wireType, tagLen := protowire.ConsumeTag(body)
+// field number, the value of a length-delimited field or nil for other
+// fields, and the length of the field. The length is negative if amino
+// rejects the field.
+func consumeAminoField(body []byte) (num protowire.Number, nested []byte, n int) {
+	num, wireType, tagLen := protowire.ConsumeTag(body)
 	if tagLen < 0 {
-		return nil, tagLen
+		return 0, nil, tagLen
 	}
 	switch wireType {
 	case protowire.BytesType:
@@ -175,10 +196,10 @@ func consumeAminoField(body []byte) (nested []byte, n int) {
 		n = protowire.ConsumeFieldValue(0, wireType, body[tagLen:])
 	default:
 		// Amino has no group fields.
-		return nil, -1
+		return 0, nil, -1
 	}
 	if n < 0 {
-		return nil, n
+		return 0, nil, n
 	}
-	return nested, tagLen + n
+	return num, nested, tagLen + n
 }
