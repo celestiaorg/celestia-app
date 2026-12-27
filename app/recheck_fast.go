@@ -94,7 +94,9 @@ func balanceKey(addr sdk.AccAddress) []byte {
 // a fee grant depend on block time) and no IBC core message. It returns nil otherwise.
 func (f *fastRecheck) begin(sdkTx sdk.Tx) *anteTrace {
 	payer := utiaFeePayer(sdkTx)
-	if payer == nil || hasIBCCoreMsg(sdkTx) {
+	// A timeout tx takes the full ante on every recheck: its last decorator
+	// runs the timeout on a branch, which a replay cannot redo.
+	if payer == nil || hasIBCCoreMsg(sdkTx) || fibretypes.TimeoutMsg(sdkTx) != nil {
 		return nil
 	}
 	var plain bool

@@ -44,12 +44,18 @@ func (app *App) timeoutCheck(ctx sdk.Context, changed escrowSet) timeoutCheck {
 		meter := storetypes.NewGasMeter(txMeter.Limit())
 		meter.ConsumeGas(txMeter.GasConsumed(), "ante")
 		branch, _ := ctx.WithGasMeter(meter).CacheContext()
-		err = runMsgs(branch, []sdk.Msg{msg}, app.MsgServiceRouter())
+		err = app.runTimeout(branch, msg)
 		if meter.IsPastLimit() {
 			return false, fmt.Errorf("timeout runs out of gas")
 		}
 		return err == nil, nil
 	}
+}
+
+// runTimeout runs a timeout message on ctx through the message router, as
+// FinalizeBlock does. CheckTx runs it too, to reject what timeoutCheck drops.
+func (app *App) runTimeout(ctx sdk.Context, msg *fibretypes.MsgPaymentPromiseTimeout) error {
+	return runMsgs(ctx, []sdk.Msg{msg}, app.MsgServiceRouter())
 }
 
 // changedEscrows returns the escrows that tx's escrow messages change. A block

@@ -17,6 +17,7 @@ import (
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
@@ -342,6 +343,53 @@ func TestTimeoutGasLimitsTheProposalKeepsSucceedInFinalizeBlock(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, resp.TxResults, 1)
 	require.Equal(t, uint32(0), resp.TxResults[0].Code, resp.TxResults[0].Log)
+}
+
+// TestCheckTxRejectsTimeoutThatRunsOutOfGas checks that CheckTx and recheck
+// reject a timeout tx that passes its ante handler but whose message runs out
+// of gas. Every proposer drops such a tx without charging its fee, so it must
+// not stay in the mempool.
+func TestCheckTxRejectsTimeoutThatRunsOutOfGas(t *testing.T) {
+	fx := newEscrowConflictFixture(t)
+	promise := fx.signedPromise(t, fx.signers(0), "alice", 2*time.Hour)
+	timeoutWithGas := func(gas uint64) []byte {
+		tx, _, err := fx.signers(1).CreateTx([]sdk.Msg{&fibretypes.MsgPaymentPromiseTimeout{Signer: fx.addrs["bob"].String(), PaymentPromise: promise}},
+			user.SetGasLimit(gas), user.SetFee(4_000))
+		require.NoError(t, err)
+		return tx
+	}
+	kept := func(gas uint64) bool {
+		resp, err := fx.testApp.PrepareProposal(&abci.RequestPrepareProposal{
+			Txs:    [][]byte{timeoutWithGas(gas)},
+			Height: fx.testApp.LastBlockHeight() + 1,
+			Time:   fx.blockTime,
+		})
+		require.NoError(t, err)
+		return len(resp.Txs) == 1
+	}
+	// Find the lowest gas limit the proposer keeps.
+	lo, hi := uint64(1_000), uint64(1_000_000)
+	require.False(t, kept(lo))
+	require.True(t, kept(hi))
+	for lo+1 < hi {
+		mid := (lo + hi) / 2
+		if kept(mid) {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	for _, checkType := range []abci.CheckTxType{abci.CheckTxType_New, abci.CheckTxType_Recheck} {
+		resp, err := fx.testApp.CheckTx(&abci.RequestCheckTx{Type: checkType, Tx: timeoutWithGas(lo)})
+		require.NoError(t, err)
+		require.Equal(t, sdkerrors.ErrOutOfGas.ABCICode(), resp.Code, "%s: %s", checkType, resp.Log)
+	}
+	// The rejected checks leave no ante writes behind, so the same sequence
+	// still passes with enough gas. CheckTx's ante handler also reads the
+	// minimum gas price, so it needs slightly more gas than the proposer's.
+	resp, err := fx.testApp.CheckTx(&abci.RequestCheckTx{Type: abci.CheckTxType_New, Tx: timeoutWithGas(hi + 2_000)})
+	require.NoError(t, err)
+	require.Equal(t, abci.CodeTypeOK, resp.Code, resp.Log)
 }
 
 // lastCommitVotes returns a last commit signed by every validator, and gives

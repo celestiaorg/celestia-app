@@ -46,6 +46,7 @@ func (a *App) OutOfOrderPrepareProposal(req *abci.RequestPrepareProposal) (*abci
 		app.NewSigCache(app.DefaultMempoolMaxTxs),
 		a.CountSDKMessages,
 		nil,
+		nil,
 	)
 
 	fsb, err := app.NewFilteredSquareBuilder(

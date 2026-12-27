@@ -9,7 +9,9 @@ import (
 	storetypes "cosmossdk.io/store/types"
 	"github.com/celestiaorg/celestia-app/v13/pkg/sigcache"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
+	"github.com/cosmos/cosmos-sdk/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/stretchr/testify/require"
 	protov2 "google.golang.org/protobuf/proto"
 )
@@ -703,4 +705,59 @@ func withCertKey(ctx sdk.Context, d *fibretypes.DecodedPayForFibre) sdk.Context 
 	h := &fibretypes.CertKeyHolder{}
 	h.Set(d)
 	return fibretypes.WithCertKeyHolder(ctx, h)
+}
+
+// TestFibreTimeoutGasDecorator checks that CheckTx and recheck reject a timeout
+// tx whose message runs out of the gas the ante handler left, and nothing else.
+func TestFibreTimeoutGasDecorator(t *testing.T) {
+	key := storetypes.NewKVStoreKey("test")
+	timeoutTx := mockTx{msgs: []sdk.Msg{&fibretypes.MsgPaymentPromiseTimeout{}}}
+	// The message writes to the store, uses gas, and may fail.
+	runner := func(gas uint64, err error) TimeoutRunner {
+		return func(ctx sdk.Context, _ *fibretypes.MsgPaymentPromiseTimeout) error {
+			ctx.MultiStore().GetKVStore(key).Set([]byte("k"), []byte("v"))
+			defer func() { _ = recover() }() // as the message runner recovers out of gas
+			ctx.GasMeter().ConsumeGas(gas, "timeout")
+			return err
+		}
+	}
+	check := func(ctx sdk.Context) sdk.Context { return ctx.WithIsCheckTx(true) }
+	recheck := func(ctx sdk.Context) sdk.Context { return ctx.WithIsCheckTx(true).WithIsReCheckTx(true) }
+	deliver := func(ctx sdk.Context) sdk.Context { return ctx }
+	tests := []struct {
+		name     string
+		mode     func(sdk.Context) sdk.Context
+		tx       sdk.Tx
+		run      TimeoutRunner
+		simulate bool
+		wantErr  bool
+	}{
+		{name: "check: timeout fits the gas left", mode: check, tx: timeoutTx, run: runner(60, nil)},
+		{name: "check: timeout runs out of gas", mode: check, tx: timeoutTx, run: runner(61, nil), wantErr: true},
+		{name: "recheck: timeout runs out of gas", mode: recheck, tx: timeoutTx, run: runner(61, nil), wantErr: true},
+		{name: "check: timeout fails for another reason", mode: check, tx: timeoutTx, run: runner(1, errors.New("not timed out"))},
+		{name: "check: no runner", mode: check, tx: timeoutTx},
+		{name: "check: not a timeout tx", mode: check, tx: mockTx{msgs: []sdk.Msg{newPayForFibreMsgWithSignatures(1)}}, run: runner(61, nil)},
+		{name: "simulate: timeout runs out of gas", mode: check, tx: timeoutTx, run: runner(61, nil), simulate: true},
+		{name: "deliver: timeout runs out of gas", mode: deliver, tx: timeoutTx, run: runner(61, nil)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// The ante handler used 40 of the tx's 100 gas.
+			meter := storetypes.NewGasMeter(100)
+			meter.ConsumeGas(40, "ante")
+			ctx := tc.mode(testutil.DefaultContext(key, storetypes.NewTransientStoreKey("transient"))).WithGasMeter(meter)
+			nextCalled := false
+			_, err := NewFibreTimeoutGasDecorator(tc.run).AnteHandle(ctx, tc.tx, tc.simulate, nextRecorder(&nextCalled))
+			if tc.wantErr {
+				require.ErrorIs(t, err, sdkerrors.ErrOutOfGas)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, !tc.wantErr, nextCalled)
+			// The check changes neither the tx's gas meter nor the state.
+			require.Equal(t, uint64(40), meter.GasConsumed())
+			require.False(t, ctx.MultiStore().GetKVStore(key).Has([]byte("k")))
+		})
+	}
 }

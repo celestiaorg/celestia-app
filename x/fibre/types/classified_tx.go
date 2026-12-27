@@ -104,6 +104,17 @@ func PayForFibreMsg(tx sdk.Tx) *MsgPayForFibre {
 	return msg
 }
 
+// TimeoutMsg returns tx's MsgPaymentPromiseTimeout, or nil when tx is not a
+// single-message timeout transaction.
+func TimeoutMsg(tx sdk.Tx) *MsgPaymentPromiseTimeout {
+	msgs := tx.GetMsgs()
+	if len(msgs) != 1 {
+		return nil
+	}
+	msg, _ := msgs[0].(*MsgPaymentPromiseTimeout)
+	return msg
+}
+
 // ParsePayForFibreTx decodes the single MsgPayForFibre carried by txBytes. The
 // bool reports whether txBytes is a fibre tx; an error means it is one but malformed.
 func ParsePayForFibreTx(txBytes []byte) (*MsgPayForFibre, bool, error) {

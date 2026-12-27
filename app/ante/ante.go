@@ -37,6 +37,7 @@ func NewAnteHandler(
 	sigCache *sigcache.Cache,
 	sdkMessageCounter SDKMessageCounter,
 	pendingNextSequence PendingNextSequenceFn,
+	timeoutRunner fibreante.TimeoutRunner,
 ) sdk.AnteHandler {
 	return sdk.ChainAnteDecorators(
 		// Wraps the panic with the string format of the transaction
@@ -119,6 +120,10 @@ func NewAnteHandler(
 		ante.NewIncrementSequenceDecorator(accountKeeper),
 		// Ensure that the tx is not an IBC packet or update message that has already been processed.
 		ibcante.NewRedundantRelayDecorator(channelKeeper),
+		// Reject MsgPaymentPromiseTimeout txs whose message runs out of gas in
+		// CheckTx and recheck: proposers drop them without charging a fee.
+		// Contract: must be the last decorator.
+		fibreante.NewFibreTimeoutGasDecorator(timeoutRunner),
 	)
 }
 
