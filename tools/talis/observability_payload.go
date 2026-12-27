@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log"
 	"math/big"
@@ -130,7 +131,7 @@ func stageObservabilityPayload(cfg Config, observabilitySrcDir, payloadDir strin
 	}
 	envContent := fmt.Sprintf("GRAFANA_PASSWORD=%s\n", grafanaPassword)
 	envPath := filepath.Join(dockerDest, ".env")
-	if err := os.WriteFile(envPath, []byte(envContent), 0o644); err != nil {
+	if err := writeSecretFile(envPath, []byte(envContent)); err != nil {
 		return fmt.Errorf("failed to write .env file: %w", err)
 	}
 
@@ -140,4 +141,21 @@ func stageObservabilityPayload(cfg Config, observabilitySrcDir, payloadDir strin
 	}
 
 	return nil
+}
+
+// writeSecretFile writes data to path with mode 0600. It sets the mode before
+// the write, because OpenFile keeps the mode of a file that is already there.
+func writeSecretFile(path string, data []byte) (err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, f.Close())
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return err
 }
