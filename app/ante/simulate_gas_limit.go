@@ -7,17 +7,12 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
-// SimulateGasLimitDecorator limits a simulation to MaxSDKGas gas, except for a tx
-// whose only message is MsgPayForBlobs. Such a tx pays for the size of its blobs,
-// which can need more gas, and its work is proportional to its size.
-// SetUpContextDecorator gives a simulation an infinite gas meter, because the
-// sender does not know the gas limit of the tx yet.
-//
-// Contract: must be called after SetUpContextDecorator and before any gas is
-// consumed.
+// SimulateGasLimitDecorator limits a simulation to MaxSDKGas gas. A tx whose
+// only message is MsgPayForBlobs is exempt, because its gas grows with its blobs.
 type SimulateGasLimitDecorator struct{}
 
-// NewSimulateGasLimitDecorator returns a new SimulateGasLimitDecorator.
+// NewSimulateGasLimitDecorator returns a new SimulateGasLimitDecorator. It must run
+// after SetUpContextDecorator and before any gas is consumed.
 func NewSimulateGasLimitDecorator() SimulateGasLimitDecorator {
 	return SimulateGasLimitDecorator{}
 }
