@@ -37,7 +37,7 @@ func TestServerPruneContinuesAfterLocalFailure(t *testing.T) {
 			writeMarkerTestShard(t, store, commitment, futureHash)
 			setPruneEntry(t, store, pruneAt.Add(2*time.Hour), commitment, futureHash, encodeShardMarkerForBackend(localBackendTag, size))
 			store.shards.primary = backend
-			occ := newOccupancy(0)
+			occ := newOccupancy(unlimitedBudget)
 			occ.seed((total + 1) * size)
 			metrics, err := newServerMetrics(noop.NewMeterProvider().Meter("prune-test"), occ)
 			require.NoError(t, err)
@@ -107,7 +107,7 @@ func TestServerPruneLocalFailureWithObjectRequest(t *testing.T) {
 				hash := binary.BigEndian.AppendUint64(nil, uint64(i))
 				setPruneEntry(t, store, pruneAt, commitment, hash, encodeShardMarkerForBackend(tag, 1))
 			}
-			occ := newOccupancy(0)
+			occ := newOccupancy(unlimitedBudget)
 			occ.seed(maxPruneBatchSize + 1)
 			metrics, err := newServerMetrics(noop.NewMeterProvider().Meter("prune-test"), occ)
 			require.NoError(t, err)
