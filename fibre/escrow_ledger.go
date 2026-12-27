@@ -2,6 +2,7 @@ package fibre
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -11,6 +12,8 @@ import (
 	"cosmossdk.io/math"
 	clock "github.com/filecoin-project/go-clock"
 )
+
+var errStartupGrace = errors.New("escrow ledger in startup grace period; admission deferred to avoid over-signing after a restart (see EscrowConfig.StartupGracePeriod)")
 
 // EscrowConfig controls the client-side escrow auto-funding behavior. See
 // [ClientConfig] for how defaults are derived. When AutoFund is false the ledger
@@ -117,7 +120,7 @@ func (l *escrowLedger) inStartupGrace() bool {
 // ensureSeeded initializes balance from the chain exactly once (the first time
 // the signer is used), so the very first admit sees any pre-existing escrow
 // balance instead of triggering an unnecessary deposit. Subsequent calls are a
-// cheap no-op.
+// cheap no-op. It returns errStartupGrace during the startup grace window.
 func (l *escrowLedger) ensureSeeded(ctx context.Context) error {
 	if l.seeded.Load() {
 		return nil
@@ -128,7 +131,7 @@ func (l *escrowLedger) ensureSeeded(ctx context.Context) error {
 	// meanwhile, so admit refuses and no commitment is made. See
 	// EscrowConfig.StartupGracePeriod.
 	if l.inStartupGrace() {
-		return nil
+		return errStartupGrace
 	}
 	l.seedMu.Lock()
 	defer l.seedMu.Unlock()
@@ -240,7 +243,7 @@ func (l *escrowLedger) waitForBudget(ctx context.Context, refill func(), amount 
 	// expires. Fail fast with an actionable message instead. See
 	// EscrowConfig.StartupGracePeriod.
 	if l.inStartupGrace() {
-		return fmt.Errorf("escrow ledger in startup grace period; admission deferred to avoid over-signing after a restart (see EscrowConfig.StartupGracePeriod)")
+		return errStartupGrace
 	}
 	for {
 		if ok, _ := l.admit(amount); ok {
