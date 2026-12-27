@@ -258,8 +258,8 @@ type TxClient struct {
 	// txTracker maps the tx hash to the Sequence and signer of the transaction
 	// that was submitted to the chain
 	txTracker map[string]txInfo
-	// minSequence maps a signer to the lowest sequence it may sign at again: one above its highest pruned tx,
-	// which can still execute.
+	// minSequence maps a signer to one above the sequence of its highest pruned tx, which can still execute.
+	// The signer may sign again at that tx's sequence, but not below it: see canSignAt.
 	minSequence         map[string]uint64
 	gasEstimationClient gasestimation.GasEstimatorClient
 	// txQueue manages parallel transaction submission when enabled
@@ -608,7 +608,7 @@ func (client *TxClient) handleSequenceMismatch(ctx context.Context, sequenceErr 
 // expected can still execute. ok is false when neither is possible. The caller must hold the mutex.
 func (client *TxClient) reconcileSequence(ctx context.Context, signer string, expected uint64) (moved, ok bool, err error) {
 	alive, blocked, _, err := client.resubmitTracked(ctx, signer, expected, math.MaxUint64)
-	if err != nil || (len(blocked) > 0 && blocked[len(blocked)-1] > expected) || expected < client.minSequence[signer] {
+	if err != nil || (len(blocked) > 0 && blocked[len(blocked)-1] > expected) || !client.canSignAt(signer, expected) {
 		return false, false, err
 	}
 	if alive > 0 {
@@ -876,8 +876,15 @@ func (client *TxClient) submitToMultipleConnections(ctx context.Context, txBytes
 	return nil, errors.Join(errs...)
 }
 
-// pruneTxTracker removes transactions from the local tx tracker that are older than 10 minutes. It keeps the
-// client from signing again at the sequence of a removed transaction that can still execute.
+// canSignAt reports whether signer may sign a new transaction at sequence. A new transaction at the sequence
+// of the highest pruned one conflicts with it, so at most one executes. One below that sequence would let a
+// pruned transaction above it execute as well. The caller must hold the mutex.
+func (client *TxClient) canSignAt(signer string, sequence uint64) bool {
+	return sequence+1 >= client.minSequence[signer]
+}
+
+// pruneTxTracker removes transactions from the local tx tracker that are older than 10 minutes. It records
+// the highest sequence of a removed transaction that can still execute, see canSignAt.
 func (client *TxClient) pruneTxTracker() {
 	for hash, txInfo := range client.txTracker {
 		if time.Since(txInfo.timestamp) >= txTrackerPruningInterval {
@@ -1042,7 +1049,7 @@ func (client *TxClient) settleRejected(ctx context.Context, txHash string, resp 
 			return false, nil
 		}
 	}
-	rollback := sequence >= client.minSequence[info.signer]
+	rollback := client.canSignAt(info.signer, sequence)
 	for _, other := range client.txTracker {
 		if other.signer == info.signer && !other.dead && other.sequence > info.sequence {
 			rollback = false

@@ -232,7 +232,54 @@ func TestConfirmTxSequenceUsed(t *testing.T) {
 	require.Equal(t, uint64(4), txClient.Account(txClient.DefaultAccountName()).Sequence())
 }
 
-// A tx pruned from the tracker can still execute, so the client never signs at its sequence or below it.
+// The client signs again at the sequence of its highest pruned tx when the node expects that sequence: the two
+// txs share the sequence, so at most one of them executes.
+func TestPrunedTxAtExpectedSequenceIsReplaced(t *testing.T) {
+	ctx := context.Background()
+	t.Run("broadcasting after a sequence mismatch", func(t *testing.T) {
+		node, txClient, msgs := setupScriptedNode(t, nil, func(n int, seq uint64) *sdk.TxResponse {
+			// The tx at sequence 0 left every mempool, so the node expects 0 again.
+			if n >= 1 && seq != 0 {
+				return mismatch(0, seq)
+			}
+			return accepted(seq)
+		})
+		_, err := txClient.BroadcastTx(ctx, msgs, fixedFee...)
+		require.NoError(t, err)
+		txClient.AgeTxTrackerForTest(time.Hour)
+
+		_, err = txClient.BroadcastTx(ctx, msgs, fixedFee...)
+		require.NoError(t, err)
+		require.Equal(t, 2, node.distinctAt(0))
+		require.Equal(t, uint64(1), txClient.Account(txClient.DefaultAccountName()).Sequence())
+	})
+
+	t.Run("confirming a rejected tx at it", func(t *testing.T) {
+		statuses := map[string][]*tx.TxStatusResponse{"TX0": {{Status: core.TxStatusRejected, ExecutionCode: sdkerrors.ErrTxTimeoutHeight.ABCICode(), Error: "tx timeout height"}}}
+		_, txClient, msgs := setupScriptedNode(t, statuses, func(n int, seq uint64) *sdk.TxResponse {
+			switch n {
+			case 1:
+				return mismatch(0, seq)
+			case 3:
+				return timedOut()
+			}
+			return accepted(seq)
+		})
+		_, err := txClient.BroadcastTx(ctx, msgs, fixedFee...)
+		require.NoError(t, err)
+		txClient.AgeTxTrackerForTest(time.Hour)
+		resp, err := txClient.BroadcastTx(ctx, msgs, fixedFee...)
+		require.NoError(t, err)
+		require.Equal(t, uint64(1), txClient.Account(txClient.DefaultAccountName()).Sequence())
+
+		_, err = txClient.ConfirmTx(ctx, resp.TxHash)
+		require.ErrorContains(t, err, "rejected by the node")
+		require.Equal(t, uint64(0), txClient.Account(txClient.DefaultAccountName()).Sequence())
+	})
+}
+
+// A tx pruned from the tracker can still execute, so the client never signs below the sequence of its highest
+// pruned tx, where a new tx would let a pruned tx above it execute as well.
 func TestPrunedTxKeepsSequence(t *testing.T) {
 	ctx := context.Background()
 	t.Run("broadcasting after a sequence mismatch", func(t *testing.T) {
