@@ -151,8 +151,8 @@ func (ms msgServer) PayForFibre(goCtx context.Context, msg *types.MsgPayForFibre
 }
 
 // settlePromise charges the escrow account of the promise signer and records the
-// promise as processed. pp is the internal format of promise; the caller
-// validates it statelessly. It returns the address of the promise signer.
+// promise as processed, and returns the signer address. The caller must validate
+// pp, the internal format of promise, statelessly.
 func (ms msgServer) settlePromise(ctx sdk.Context, promise *types.PaymentPromise, pp *fibre.PaymentPromise) (string, error) {
 	// Perform stateful verification (escrow account, balance, not already processed)
 	_, err := ms.ValidatePaymentPromiseStateful(ctx, promise)
