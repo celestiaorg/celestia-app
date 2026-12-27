@@ -220,7 +220,7 @@ func TestServerSeedsPartialSizeAfterIntegrityError(t *testing.T) {
 	var logs strings.Builder
 	server := &Server{
 		store: store,
-		occ:   newOccupancy(0),
+		occ:   newOccupancy(unlimitedBudget),
 		log:   slog.New(slog.NewTextHandler(&logs, nil)),
 	}
 	require.NoError(t, server.seedOccupancy(t.Context()))
@@ -305,7 +305,7 @@ func TestPrunePreservesIntegrityAndDeletionErrors(t *testing.T) {
 			backend := &failingDeleteBackend{shardBackend: local, failures: 1, attempts: make(map[uint64]int)}
 			store.shards.primary = backend
 			if throughServer {
-				occ := newOccupancy(0)
+				occ := newOccupancy(unlimitedBudget)
 				occ.seed(2 * size)
 				provider := sdkmetric.NewMeterProvider()
 				metrics, err := newServerMetrics(provider.Meter("prune-test"), occ)
@@ -420,7 +420,7 @@ func TestPruneCommitsProgressOnCancellation(t *testing.T) {
 			defer cancel()
 			store.shards.primary = &cancelAfterDeleteBackend{shardBackend: local, cancel: cancel}
 			if throughServer {
-				occ := newOccupancy(0)
+				occ := newOccupancy(unlimitedBudget)
 				occ.seed(2 * size)
 				provider := sdkmetric.NewMeterProvider()
 				metrics, err := newServerMetrics(provider.Meter("prune-test"), occ)
@@ -503,7 +503,7 @@ func TestServerPruneDrainsBacklog(t *testing.T) {
 		require.NoError(t, store.db.Set(pruneKey(pruneAt, commitment, promiseHash), nil, pebbledb.NoSync))
 	}
 
-	occ := newOccupancy(0)
+	occ := newOccupancy(unlimitedBudget)
 	occ.seed(maxPruneBatchSize + 1)
 	provider := sdkmetric.NewMeterProvider()
 	metrics, err := newServerMetrics(provider.Meter("prune-test"), occ)
