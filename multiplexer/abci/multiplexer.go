@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"cosmossdk.io/log"
 	"github.com/celestiaorg/celestia-app/v12/app/appdb"
@@ -43,6 +44,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/keepalive"
 )
 
 const (
@@ -440,7 +442,7 @@ func (m *Multiplexer) startGRPCServer() (*grpc.Server, client.Context, error) {
 	m.clientContext = m.clientContext.WithGRPCClient(grpcClient)
 	m.logger.Debug("gRPC client assigned to client context", "target", m.svrCfg.GRPC.Address)
 	grpcSrv, err := servergrpc.NewGRPCServer(m.clientContext, m.nativeApp, m.svrCfg.GRPC, servergrpc.WithGRPCServerOptions(
-		grpc.ChainUnaryInterceptor(observability.UnaryPrometheusInterceptor()),
+		grpcServerOptions(grpcMaxConnectionIdle)...,
 	))
 	if err != nil {
 		return nil, m.clientContext, err
@@ -478,6 +480,20 @@ func (m *Multiplexer) startGRPCServer() (*grpc.Server, client.Context, error) {
 // (api.max-open-connections). Extra connections wait in the kernel accept
 // queue and do not use a file descriptor of this process.
 const maxGRPCConnections = 1000
+
+// grpcMaxConnectionIdle is the time after which the app gRPC server closes
+// a connection that has no open RPC. Without it, idle clients can hold all
+// maxGRPCConnections slots. A client connects again on its next RPC.
+const grpcMaxConnectionIdle = 5 * time.Minute
+
+// grpcServerOptions returns the options of the app gRPC server. The server
+// closes a connection that has no open RPC for maxConnectionIdle.
+func grpcServerOptions(maxConnectionIdle time.Duration) []grpc.ServerOption {
+	return []grpc.ServerOption{
+		grpc.ChainUnaryInterceptor(observability.UnaryPrometheusInterceptor()),
+		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionIdle: maxConnectionIdle}),
+	}
+}
 
 // listenGRPC opens the app gRPC listener on address and caps it at maxConns
 // concurrent connections.
