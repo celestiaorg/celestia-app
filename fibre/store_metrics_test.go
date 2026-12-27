@@ -25,7 +25,7 @@ func TestBackendGetMetrics(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
-	metrics, err := newServerMetrics(provider.Meter("test"), newOccupancy(0))
+	metrics, err := newServerMetrics(provider.Meter("test"), newOccupancy(unlimitedBudget))
 	require.NoError(t, err)
 	done := metrics.observeBackendGet(t.Context(), storageBackendObject)
 	source := io.MultiReader(bytes.NewBufferString("data"), iotest.ErrReader(context.DeadlineExceeded))
@@ -92,7 +92,7 @@ func TestBackendGetOutcome(t *testing.T) {
 }
 
 func TestBackendMetricsDisabled(t *testing.T) {
-	disabled, err := newServerMetrics(noop.NewMeterProvider().Meter("test"), newOccupancy(0))
+	disabled, err := newServerMetrics(noop.NewMeterProvider().Meter("test"), newOccupancy(unlimitedBudget))
 	require.NoError(t, err)
 	for _, metrics := range []*serverMetrics{nil, disabled} {
 		r := bytes.NewReader([]byte("data"))
