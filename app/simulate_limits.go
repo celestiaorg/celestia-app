@@ -24,8 +24,7 @@ func (app *App) simulateWithLimits(next simulateFn) simulateFn {
 }
 
 // checkSimulateTx returns an error if txBytes nests messages too deeply or if
-// its messages exceed the limits that CheckTx applies. It runs before the
-// simulation. SimulateGasLimitDecorator limits the gas of the simulation itself.
+// its messages exceed the limits that CheckTx applies.
 func (app *App) checkSimulateTx(txBytes []byte) error {
 	if exceedsDepth(txBytes, maxSimulateTxDepth) {
 		return errors.Wrapf(sdkerrors.ErrTxDecode, "tx nests messages deeper than %d levels", maxSimulateTxDepth)
