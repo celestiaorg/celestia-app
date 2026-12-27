@@ -63,6 +63,17 @@ echo "celestia-app home: ${CELESTIA_APP_HOME}"
 echo "celestia-app version: ${CELESTIA_APP_VERSION}"
 echo ""
 
+# Check the trusted block first, so that a failure keeps the existing home directory.
+echo "Querying network for latest height..."
+LATEST_HEIGHT=$(rpc_get "$CORTO_RPC/block" | jq -r .result.block.header.height)
+require_height "$LATEST_HEIGHT"
+BLOCK_HEIGHT=$((LATEST_HEIGHT - 2000))
+TRUST_HASH=$(rpc_get "$CORTO_RPC/block?height=$BLOCK_HEIGHT" | jq -r .result.block_id.hash)
+if ! is_block_hash "$TRUST_HASH"; then
+    echo "$CORTO_RPC returned no valid hash for block $BLOCK_HEIGHT."
+    exit 1
+fi
+
 if [ -d "$CELESTIA_APP_HOME" ]; then
     read -p "Are you sure you want to delete: $CELESTIA_APP_HOME? [y/n] " response
     if [ "$response" != "y" ]; then
@@ -82,16 +93,6 @@ echo "Peers: $PEERS"
 
 echo "Setting persistent peers in config.toml..."
 sed -i.bak -e "/^\[p2p\]/,/^\[/{s/^[[:space:]]*persistent_peers *=.*/persistent_peers = \"$PEERS\"/;}" "$CELESTIA_APP_HOME/config/config.toml"
-
-echo "Querying network for latest height..."
-LATEST_HEIGHT=$(rpc_get "$CORTO_RPC/block" | jq -r .result.block.header.height)
-require_height "$LATEST_HEIGHT"
-BLOCK_HEIGHT=$((LATEST_HEIGHT - 2000))
-TRUST_HASH=$(rpc_get "$CORTO_RPC/block?height=$BLOCK_HEIGHT" | jq -r .result.block_id.hash)
-if ! is_block_hash "$TRUST_HASH"; then
-    echo "$CORTO_RPC returned no valid hash for block $BLOCK_HEIGHT."
-    exit 1
-fi
 
 echo "Latest height: $LATEST_HEIGHT"
 echo "Block height: $BLOCK_HEIGHT"

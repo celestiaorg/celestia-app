@@ -79,6 +79,7 @@ stops_on_bad_rpc_data() {
     fail "$1 must stop when the RPC returns a height that is not a number"
   fi
   [ ! -e "$FIXTURE_DIR/evaluated" ] || fail "$1 must not evaluate the height that the RPC returns"
+  [ -e "$FIXTURE_DIR/home/.celestia-app/old-data" ] || fail "$1 must check the height before it deletes the home directory"
   unset STUB_LATEST_HEIGHT
 
   # A hash that would change the sed program that edits config.toml.
@@ -87,6 +88,7 @@ stops_on_bad_rpc_data() {
     fail "$1 must stop when the RPC returns a block hash that is not 64 hex characters"
   fi
   ! grep -qs INJECTED "$FIXTURE_DIR/home/.celestia-app/config/config.toml" || fail "$1 must not use the block hash as sed commands"
+  [ -e "$FIXTURE_DIR/home/.celestia-app/old-data" ] || fail "$1 must check the block hash before it deletes the home directory"
   unset STUB_HASH
 }
 
