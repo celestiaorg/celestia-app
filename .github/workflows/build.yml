@@ -13,6 +13,8 @@ jobs:
           go-version-file: "go.mod"
       - name: Test the build info check
         run: bash scripts/check_build_info_test.sh
+      - name: Test the bootstrap scripts
+        run: bash scripts/bootstrap_scripts_test.sh
       - name: build
         run: make build
 

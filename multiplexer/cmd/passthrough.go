@@ -25,8 +25,13 @@ This allows interacting with older app versions for debugging or older queries.`
 				return cmd.Help()
 			}
 
-			if len(args) >= 2 && strings.EqualFold("start", args[1]) {
-				return errors.New("cannot passthrough start command")
+			if len(args) >= 2 {
+				// Flags can come before the subcommand. The embedded binary
+				// finds it as cobra does, so do the same here.
+				subCmd, _, _ := cmd.Root().Find(args[1:])
+				if strings.EqualFold("start", args[1]) || (subCmd != nil && subCmd.Name() == "start") {
+					return errors.New("cannot passthrough start command")
+				}
 			}
 
 			versionStr := strings.TrimPrefix(args[0], "v")

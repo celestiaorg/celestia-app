@@ -108,7 +108,7 @@ func deployCmd() *cobra.Command {
 			tarPath := filepath.Join(rootDir, "payload.tar.gz")
 			if !skipUpload {
 				log.Printf("Compressing payload to %s\n", tarPath)
-				tarCmd := exec.Command("tar", "-czf", tarPath, "-C", rootDir, "payload")
+				tarCmd := tarCommand(tarPath, rootDir, "payload")
 				tarCmd.Env = append(os.Environ(), "COPYFILE_DISABLE=1") // suppress macOS ._* resource-fork files
 				if output, err := tarCmd.CombinedOutput(); err != nil {
 					return fmt.Errorf("failed to compress payload: %w, output: %s", err, string(output))
@@ -184,7 +184,7 @@ func deployObservabilityIfConfigured(ctx context.Context, cfg Config, rootDir, s
 	observabilityTarPath := filepath.Join(rootDir, "observability-payload.tar.gz")
 	if !skipUpload {
 		log.Printf("Compressing observability payload to %s\n", observabilityTarPath)
-		tarCmd := exec.Command("tar", "-czf", observabilityTarPath, "-C", filepath.Join(rootDir, "payload"), "observability")
+		tarCmd := tarCommand(observabilityTarPath, filepath.Join(rootDir, "payload"), "observability")
 		tarCmd.Env = append(os.Environ(), "COPYFILE_DISABLE=1") // suppress macOS ._* resource-fork files
 		if output, err := tarCmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("failed to compress observability payload: %w, output: %s", err, string(output))
@@ -222,7 +222,7 @@ func deployEncodersIfConfigured(ctx context.Context, cfg Config, rootDir, sshKey
 		}
 
 		log.Printf("Compressing encoder payload to %s\n", encoderTarPath)
-		tarCmd := exec.Command("tar", "-czf", encoderTarPath, "-C", rootDir, "encoder-payload")
+		tarCmd := tarCommand(encoderTarPath, rootDir, "encoder-payload")
 		tarCmd.Env = append(os.Environ(), "COPYFILE_DISABLE=1")
 		if output, err := tarCmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("failed to compress encoder payload: %w, output: %s", err, string(output))
@@ -261,7 +261,7 @@ func deployReadersIfConfigured(ctx context.Context, cfg Config, rootDir, sshKeyP
 		}
 
 		log.Printf("Compressing reader payload to %s\n", readerTarPath)
-		tarCmd := exec.Command("tar", "-czf", readerTarPath, "-C", rootDir, "reader-payload")
+		tarCmd := tarCommand(readerTarPath, rootDir, "reader-payload")
 		tarCmd.Env = append(os.Environ(), "COPYFILE_DISABLE=1")
 		if output, err := tarCmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("failed to compress reader payload: %w, output: %s", err, string(output))
@@ -281,6 +281,13 @@ func deployReadersIfConfigured(ctx context.Context, cfg Config, rootDir, sshKeyP
 
 	log.Printf("Reader deployment complete\n")
 	return nil
+}
+
+// tarCommand returns the command that packs dir/name into the gzipped archive.
+// A payload holds validator keys and cloud credentials, so the archive is a new
+// file that only its owner can read.
+func tarCommand(archive, dir, name string) *exec.Cmd {
+	return exec.Command("sh", "-c", `umask 077 && rm -f "$1" && exec tar -czf "$1" -C "$2" "$3"`, "tar", archive, dir, name)
 }
 
 // printGrafanaInfo prints the Grafana URL and a pointer to where credentials can be found.
@@ -417,7 +424,8 @@ func deployPayloadViaS3(
 		if err != nil {
 			return fmt.Errorf("failed to upload to S3: %w", err)
 		}
-		log.Printf("✅ Payload uploaded to S3: %s\n", s3URL)
+		// s3URL grants read access to the payload, so do not log it.
+		log.Println("✅ Payload uploaded to S3")
 	}
 
 	var wg sync.WaitGroup
@@ -566,7 +574,7 @@ func deployObservabilityPayloadViaS3(
 		if err != nil {
 			return fmt.Errorf("failed to upload observability payload to S3: %w", err)
 		}
-		log.Printf("✅ Observability payload uploaded to S3: %s\n", s3URL)
+		log.Println("✅ Observability payload uploaded to S3")
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)

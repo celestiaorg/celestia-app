@@ -14,6 +14,8 @@ set -o nounset # Stop script execution if an undefined variable is used
 
 CHAIN_ID="corto-1"
 NODE_NAME="node-name"
+# The hash that celestia-appd download-genesis checks for corto-1.
+GENESIS_SHA256="4325c418ae9bd02e5b1c87aef2805243096a1951e7908b464675623f13cba1d2"
 
 CORTO_RPC="${CORTO_RPC:?must be set, e.g. https://rpc.celestia-corto.com:443}"
 CORTO_AUTH_TOKEN="${CORTO_AUTH_TOKEN:-}"
@@ -79,10 +81,17 @@ s|^(trust_hash[[:space:]]+=[[:space:]]+).*$|\1\"$TRUST_HASH\"|" "$CELESTIA_APP_H
 
 echo "Downloading genesis file..."
 # Older binaries (e.g. v9.0.6-corto) don't support download-genesis for
-# corto-1, so fall back to fetching the genesis file directly.
+# corto-1, so fall back to fetching the genesis file directly. Install it only
+# if it has the known hash.
 if ! celestia-appd download-genesis ${CHAIN_ID} --home "$CELESTIA_APP_HOME"; then
     echo "download-genesis failed, downloading genesis with curl..."
-    curl -sf "https://raw.githubusercontent.com/celestiaorg/networks/master/${CHAIN_ID}/genesis.json" -o "$CELESTIA_APP_HOME/config/genesis.json"
+    curl -sf "https://raw.githubusercontent.com/celestiaorg/networks/master/${CHAIN_ID}/genesis.json" -o "$CELESTIA_APP_HOME/config/genesis.json.tmp"
+    HASH=$({ sha256sum "$CELESTIA_APP_HOME/config/genesis.json.tmp" 2>/dev/null || shasum -a 256 "$CELESTIA_APP_HOME/config/genesis.json.tmp"; } | awk '{ print $1 }')
+    if [ "$HASH" != "$GENESIS_SHA256" ]; then
+        echo "The downloaded genesis file has SHA-256 hash $HASH, expected $GENESIS_SHA256."
+        exit 1
+    fi
+    mv "$CELESTIA_APP_HOME/config/genesis.json.tmp" "$CELESTIA_APP_HOME/config/genesis.json"
 fi
 
 echo "Starting celestia-appd..."

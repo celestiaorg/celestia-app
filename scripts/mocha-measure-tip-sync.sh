@@ -101,6 +101,10 @@ run_sync_iteration() {
 	trap cleanup EXIT INT TERM
 
 	# Setup mocha sync
+	# Check the trusted block first, so that a failure keeps the existing home directory.
+	echo "Querying network for latest height..."
+	set_trusted_block
+
 	echo "Deleting $CELESTIA_APP_HOME..."
 	rm -rf "$CELESTIA_APP_HOME"
 
@@ -113,18 +117,13 @@ run_sync_iteration() {
 	echo "Setting persistent peers in config.toml..."
 	sed -i -e "/^\[p2p\]/,/^\[/{s/^[[:space:]]*persistent_peers *=.*/persistent_peers = \"$PEERS\"/;}" $CELESTIA_APP_HOME/config/config.toml
 
-	echo "Querying network for latest height..."
-	LATEST_HEIGHT=$(curl -s $RPC/block | jq -r .result.block.header.height)
-	BLOCK_HEIGHT=$((LATEST_HEIGHT - 2000))
-	TRUST_HASH=$(curl -s "$RPC/block?height=$BLOCK_HEIGHT" | jq -r .result.block_id.hash)
-
 	echo "Latest height: $LATEST_HEIGHT"
 	echo "Block height: $BLOCK_HEIGHT"
 	echo "Trust hash: $TRUST_HASH"
 
 	echo "Enabling state sync in config.toml..."
 	sed -i.bak -E "s|^(enable[[:space:]]+=[[:space:]]+).*$|\1true| ; \
-s|^(rpc_servers[[:space:]]+=[[:space:]]+).*$|\1\"$RPC,$RPC\"| ; \
+s|^(rpc_servers[[:space:]]+=[[:space:]]+).*$|\1\"$RPC,$RPC_2\"| ; \
 s|^(trust_height[[:space:]]+=[[:space:]]+).*$|\1$BLOCK_HEIGHT| ; \
 s|^(trust_hash[[:space:]]+=[[:space:]]+).*$|\1\"$TRUST_HASH\"|" $CELESTIA_APP_HOME/config/config.toml
 
