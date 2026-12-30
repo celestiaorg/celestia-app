@@ -87,6 +87,9 @@ func (app *App) CheckTx(req *abci.RequestCheckTx) (*abci.ResponseCheckTx, error)
 	if err := validateDeterministicMsgs(sdkTx); err != nil {
 		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
 	}
+	if err := validateNoGovZKISMMsgs(sdkTx); err != nil {
+		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
+	}
 
 	return app.forwardCheckTx(req, sdkTx)
 }
