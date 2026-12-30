@@ -7,18 +7,9 @@ import (
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 )
 
-// validateNoGovZKISMMsgs returns an error if tx carries a MsgSubmitProposal
-// that wraps a zkism message.
-//
-// The gov keeper calls ValidateBasic on every wrapped message without charging
-// gas, and for MsgCreateInterchainSecurityModule that parses a Groth16
-// verifying key. A proposal counts as one message against MaxSDKMessages, so
-// that work is not bounded by the block's message budget.
-//
-// This is a local mempool and proposal policy, not a validity rule:
-// ProcessProposal and FinalizeBlock still accept such a tx, so blocks built by
-// nodes without this check stay valid. App version 12 rejects it in the ante
-// handler.
+// validateNoGovZKISMMsgs returns an error if tx has a MsgSubmitProposal that
+// wraps a zkism message. It is a mempool and proposal policy only, so blocks
+// that include such a tx stay valid.
 func validateNoGovZKISMMsgs(tx sdk.Tx) error {
 	for _, msg := range tx.GetMsgs() {
 		proposal, ok := msg.(*govv1.MsgSubmitProposal)
