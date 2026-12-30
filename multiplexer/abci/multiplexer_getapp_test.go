@@ -165,7 +165,11 @@ func TestGetAppFailsForUnsupportedAppVersion(t *testing.T) {
 // stopped when the test ends.
 func newTestMultiplexer(t *testing.T, versions Versions, appVersion uint64) *Multiplexer {
 	t.Helper()
+	svrCtx := server.NewDefaultContext()
+	svrCtx.Viper.Set("proxy_app", "tcp://127.0.0.1:36658")
+	svrCtx.Viper.Set("address", "tcp://127.0.0.1:36658")
 	m := &Multiplexer{
+		svrCtx:     svrCtx,
 		logger:     log.NewNopLogger(),
 		versions:   versions,
 		appVersion: appVersion,
