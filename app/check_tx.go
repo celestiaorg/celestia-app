@@ -63,6 +63,12 @@ func (app *App) CheckTx(req *abci.RequestCheckTx) (*abci.ResponseCheckTx, error)
 		err := errors.Wrapf(apperr.ErrTxExceedsMaxSDKMessages, "tx contains %d messages, limit is %d", msgCount, appconsts.MaxSDKMessages)
 		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
 	}
+	// Mempool admission policy only: a tx over this limit never fits in a
+	// proposal this node builds.
+	if countZKProofMsgs(sdkTx.GetMsgs()) > appconsts.MaxZKProofMessages {
+		err := errors.Wrapf(apperr.ErrTxExceedsMaxZKProofMessages, "tx contains more than %d ZK proof messages", appconsts.MaxZKProofMessages)
+		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
+	}
 	// Mempool admission policy only, like the check below.
 	if err := validateSDKMessageGas(sdkTx, msgCount); err != nil {
 		return responseCheckTxWithEvents(err, 0, 0, []abci.Event{}, false), nil
