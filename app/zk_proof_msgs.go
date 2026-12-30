@@ -8,12 +8,8 @@ import (
 )
 
 // countZKProofMsgs counts the messages that verify a ZK proof or parse a
-// verifying key, including those a MsgExec dispatches. The count is only used
-// for mempool and proposal policy: ProcessProposal and FinalizeBlock do not
-// limit it, so blocks built by nodes without this policy stay valid.
-//
-// It does not look inside ICA packets, because the ICA host does not allow
-// zkism messages. See TestIcaAllowMessagesExcludeZKProofMsgs.
+// verifying key, including those inside a MsgExec. It skips ICA packets because
+// the ICA host does not allow zkism messages.
 func countZKProofMsgs(msgs []sdk.Msg) int {
 	count := 0
 	for _, msg := range msgs {
