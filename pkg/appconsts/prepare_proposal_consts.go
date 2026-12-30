@@ -12,4 +12,9 @@ const (
 
 	// MaxSDKMessages is the maximum number of SDK messages, aside from PFBs, that a block can contain.
 	MaxSDKMessages = 600
+
+	// MaxZKProofMessages is the maximum number of messages that verify a ZK
+	// proof or parse a verifying key that this node puts in a block it proposes.
+	// ProcessProposal does not enforce it.
+	MaxZKProofMessages = 64
 )

@@ -31,4 +31,8 @@ var (
 	// ErrNonCanonicalBlobTx is returned when a blob tx is not canonically
 	// encoded (e.g. unknown or repeated protobuf fields used as padding).
 	ErrNonCanonicalBlobTx = errors.Register(AppErrorsCodespace, 11147, "blob tx is not canonically encoded")
+
+	// ErrTxExceedsMaxZKProofMessages is returned when a tx contains more ZK
+	// proof messages than this node puts in a single block.
+	ErrTxExceedsMaxZKProofMessages = errors.Register(AppErrorsCodespace, 11148, "transaction exceeds maximum allowed ZK proof message count")
 )
