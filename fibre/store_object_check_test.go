@@ -41,7 +41,7 @@ func TestCheckObjectStorageOperations(t *testing.T) {
 	cfg := testObjectStorageConfig()
 	cfg.Bucket = "bucket"
 	cfg.Prefix = "prefix"
-	result := checkObjectStorage(t.Context(), client, cfg, "prefix/.fibre-check/canary")
+	result := checkObjectStorage(t.Context(), client, cfg, "prefix/.fibre-check/canary", "")
 
 	require.ErrorIs(t, result.HeadBucketErr, headErr)
 	require.NoError(t, result.PutCanaryErr)
@@ -118,6 +118,36 @@ func TestAccessKeyIDSuffix(t *testing.T) {
 	require.Equal(t, "ABC", accessKeyIDSuffix("ABC"))
 }
 
+// TestCheckObjectStorageChecksPackedObjects checks that the check covers the
+// key prefix of packed objects when the config packs shards.
+func TestCheckObjectStorageChecksPackedObjects(t *testing.T) {
+	packErr := errors.New("packs denied")
+	packedKey := "fibre/chain/validator/packs/.fibre-check/canary"
+	cfg := testObjectStorageConfig()
+	cfg.Prefix, cfg.ChainID, cfg.ValidatorAddress = "fibre", "chain", "validator"
+	cfg.ShardsPerObject = 2
+	require.Equal(t, packedKey, packedCheckKey(cfg, "canary"))
+
+	client := &objectCheckClientStub{
+		deleteObject: func(_ context.Context, input *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+			if aws.ToString(input.Key) == packedKey {
+				return nil, packErr
+			}
+			return &s3.DeleteObjectOutput{}, nil
+		},
+	}
+	result := checkObjectStorage(t.Context(), client, cfg, objectCheckKey(cfg, "canary"), packedCheckKey(cfg, "canary"))
+	require.NoError(t, result.DeleteCanaryErr)
+	require.NoError(t, result.PutPackedCanaryErr)
+	require.ErrorIs(t, result.DeletePackedCanaryErr, packErr)
+	require.ErrorContains(t, result.Err(), packedKey)
+
+	cfg.ShardsPerObject = 1
+	require.Empty(t, packedCheckKey(cfg, "canary"), "packing is off")
+	cfg.ShardsPerObject, cfg.ChainID, cfg.ValidatorAddress = 2, "", ""
+	require.Empty(t, packedCheckKey(cfg, "canary"), "the canary is not in the validator namespace")
+}
+
 func TestCheckObjectStorageUsesShardPutOptions(t *testing.T) {
 	client := &objectCheckClientStub{
 		putObject: func(_ context.Context, _ *s3.PutObjectInput, optFns ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
@@ -130,7 +160,7 @@ func TestCheckObjectStorageUsesShardPutOptions(t *testing.T) {
 			return &s3.PutObjectOutput{}, nil
 		},
 	}
-	checkObjectStorage(t.Context(), client, testObjectStorageConfig(), "fibre/.fibre-check/canary")
+	checkObjectStorage(t.Context(), client, testObjectStorageConfig(), "fibre/.fibre-check/canary", "")
 }
 
 func TestCheckObjectStorageDeletesAfterPutFailure(t *testing.T) {
@@ -145,7 +175,7 @@ func TestCheckObjectStorageDeletesAfterPutFailure(t *testing.T) {
 			return &s3.DeleteObjectOutput{}, nil
 		},
 	}
-	result := checkObjectStorage(t.Context(), client, testObjectStorageConfig(), "fibre/.fibre-check/canary")
+	result := checkObjectStorage(t.Context(), client, testObjectStorageConfig(), "fibre/.fibre-check/canary", "")
 
 	require.ErrorIs(t, result.PutCanaryErr, putErr)
 	require.NoError(t, result.DeleteCanaryErr)
@@ -161,7 +191,7 @@ func TestCheckObjectStorageReportsDeleteFailureAndKey(t *testing.T) {
 		},
 	}
 	key := "fibre/.fibre-check/manual-cleanup"
-	result := checkObjectStorage(t.Context(), client, testObjectStorageConfig(), key)
+	result := checkObjectStorage(t.Context(), client, testObjectStorageConfig(), key, "")
 
 	require.ErrorIs(t, result.DeleteCanaryErr, deleteErr)
 	require.ErrorContains(t, result.Err(), key)
