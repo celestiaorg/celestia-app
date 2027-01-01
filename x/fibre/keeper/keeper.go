@@ -200,6 +200,22 @@ func (k Keeper) GetWithdrawalsBySigner(ctx sdk.Context, signer string) []types.W
 	return withdrawals
 }
 
+// HasMaxPendingWithdrawals reports whether signer has MaxPendingWithdrawals or
+// more pending withdrawals. It reads at most MaxPendingWithdrawals of them.
+func (k Keeper) HasMaxPendingWithdrawals(ctx sdk.Context, signer string) bool {
+	store := ctx.KVStore(k.storeKey)
+	iterator := storetypes.KVStorePrefixIterator(store, types.WithdrawalsBySignerPrefix(signer))
+	defer iterator.Close()
+
+	for count := 0; iterator.Valid(); iterator.Next() {
+		count++
+		if count == types.MaxPendingWithdrawals {
+			return true
+		}
+	}
+	return false
+}
+
 // GetWithdrawalsByAvailableIterator returns an iterator for all withdrawals available up to the given time
 func (k Keeper) GetWithdrawalsByAvailableIterator(ctx sdk.Context, upToTime time.Time) storetypes.Iterator {
 	store := ctx.KVStore(k.storeKey)
