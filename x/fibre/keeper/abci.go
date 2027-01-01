@@ -51,8 +51,15 @@ func (k Keeper) updatePromiseFreshnessFloor(ctx sdk.Context) error {
 	return nil
 }
 
+// maxWithdrawalPayoutsPerBlock bounds the matured withdrawals BeginBlocker visits per block,
+// since withdrawals requested over many blocks can mature together, e.g. after a long gap
+// between two block times. It must exceed the withdrawals a block can request (MaxSDKMessages)
+// so a backlog drains; the rest stay pending, in order, for the next blocks.
+const maxWithdrawalPayoutsPerBlock = 1000
+
 // processAvailableWithdrawals transfers funds from escrow to user accounts
-// after a withdrawal becomes available.
+// after a withdrawal becomes available, oldest first and at most
+// maxWithdrawalPayoutsPerBlock per block.
 func (k Keeper) processAvailableWithdrawals(ctx sdk.Context) error {
 	currentTime := ctx.BlockTime()
 
@@ -60,7 +67,10 @@ func (k Keeper) processAvailableWithdrawals(ctx sdk.Context) error {
 	iterator := k.GetWithdrawalsByAvailableIterator(ctx, currentTime)
 	defer iterator.Close()
 
-	for ; iterator.Valid(); iterator.Next() {
+	// Count every visited entry, also one that cannot be paid, so the work is bounded.
+	for visited := 0; iterator.Valid() && visited < maxWithdrawalPayoutsPerBlock; iterator.Next() {
+		visited++
+
 		// Parse key to extract available_at timestamp and signer address
 		availableTime, _, signer, err := k.ParseWithdrawalsByAvailableKey(iterator.Key())
 		if err != nil {
