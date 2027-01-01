@@ -13,13 +13,14 @@ import (
 
 var _ sdk.AnteDecorator = UnsupportedMsgDecorator{}
 
-// UnsupportedMsgDecorator rejects messages that are routed but can never
-// succeed with this app's configuration, at the top level and inside a
-// MsgExec or MsgSubmitProposal:
+// UnsupportedMsgDecorator rejects messages that are routed but that this app
+// does not support, at the top level and inside a MsgExec or
+// MsgSubmitProposal:
 //
 //   - MsgSubmitEvidence: the evidence keeper has no evidence router.
 //   - MsgExecLegacyContent and gov v1beta1 MsgSubmitProposal: the gov legacy
 //     proposal router has no routes.
+//   - MsgCreateVestingAccount: vesting accounts can only be created in genesis.
 //   - MsgCreatePeriodicVestingAccount and MsgCreatePermanentLockedAccount: the
 //     cosmos-sdk fork's handlers always return an error.
 //   - MsgChannelCloseInit: the transfer and ICA host callbacks reject
@@ -28,7 +29,7 @@ var _ sdk.AnteDecorator = UnsupportedMsgDecorator{}
 //     host rejects host-initiated upgrades.
 //
 // Rejecting them in the ante handler keeps them out of the mempool and blocks
-// instead of charging fees for a message that always fails.
+// instead of charging fees for a message that is not supported.
 type UnsupportedMsgDecorator struct{}
 
 func NewUnsupportedMsgDecorator() *UnsupportedMsgDecorator {
@@ -63,14 +64,15 @@ func (d UnsupportedMsgDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate
 	return next(ctx, tx, simulate)
 }
 
-// rejectUnsupported returns an error for the first message in msgs that can
-// never succeed.
+// rejectUnsupported returns an error for the first message in msgs that is not
+// supported.
 func rejectUnsupported(msgs []sdk.Msg, where string) error {
 	for _, msg := range msgs {
 		switch msg.(type) {
 		case *evidencetypes.MsgSubmitEvidence,
 			*govv1.MsgExecLegacyContent,
 			*govv1beta1.MsgSubmitProposal,
+			*vestingtypes.MsgCreateVestingAccount,
 			*vestingtypes.MsgCreatePeriodicVestingAccount,
 			*vestingtypes.MsgCreatePermanentLockedAccount,
 			*channeltypes.MsgChannelCloseInit,

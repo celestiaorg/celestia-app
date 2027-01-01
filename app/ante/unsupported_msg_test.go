@@ -25,6 +25,7 @@ func TestUnsupportedMsgDecorator(t *testing.T) {
 		&evidencetypes.MsgSubmitEvidence{},
 		&govv1.MsgExecLegacyContent{},
 		&govv1beta1.MsgSubmitProposal{},
+		&vestingtypes.MsgCreateVestingAccount{},
 		&vestingtypes.MsgCreatePeriodicVestingAccount{},
 		&vestingtypes.MsgCreatePermanentLockedAccount{},
 		&channeltypes.MsgChannelCloseInit{},
@@ -36,10 +37,9 @@ func TestUnsupportedMsgDecorator(t *testing.T) {
 		msg     sdk.Msg
 		wantErr error
 	}
-	tests := make([]testCase, 0, 5+3*len(unsupported))
+	tests := make([]testCase, 0, 4+3*len(unsupported))
 	tests = append(tests,
 		testCase{name: "Accept MsgSend", msg: &banktypes.MsgSend{}},
-		testCase{name: "Accept MsgCreateVestingAccount", msg: &vestingtypes.MsgCreateVestingAccount{}},
 		testCase{name: "Accept MsgExec with MsgSend", msg: newMsgExec(&banktypes.MsgSend{})},
 		testCase{name: "Accept MsgSubmitProposal with MsgSend", msg: newMsgSubmitProposal(t, &banktypes.MsgSend{})},
 		testCase{name: "Accept MsgChannelCloseConfirm", msg: &channeltypes.MsgChannelCloseConfirm{}},

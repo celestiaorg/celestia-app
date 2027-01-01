@@ -46,8 +46,8 @@ func NewAnteHandler(
 		ante.NewSetUpContextDecorator(),
 		// Ensure that the tx does not contain any messages that are disabled by the circuit breaker.
 		circuitante.NewCircuitBreakerDecorator(circuitkeeper),
-		// Ensure the tx does not contain messages that can never succeed with
-		// this app's configuration, also inside MsgExec or MsgSubmitProposal.
+		// Ensure the tx does not contain messages that are not supported by
+		// this app, also inside MsgExec or MsgSubmitProposal.
 		NewUnsupportedMsgDecorator(),
 		// Ensure the tx does not contain any extension options.
 		ante.NewExtensionOptionsDecorator(nil),
