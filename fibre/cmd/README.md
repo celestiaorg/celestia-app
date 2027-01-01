@@ -165,6 +165,10 @@ fibre store check-bucket \
   --validator-address celestiavalcons1...
 ```
 
+If `shards_per_object` is above 1, the namespace flags also make the command
+check a second canary under `<prefix>/<chain-id>/<validator-address>/packs/.fibre-check/`,
+where packed objects are stored.
+
 The command does not open Pebble, so Fibre can remain running.
 
 ## Config

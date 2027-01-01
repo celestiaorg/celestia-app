@@ -54,6 +54,20 @@ func TestWriteObjectStorageCheckReportsIndependentDelete(t *testing.T) {
 	require.NotContains(t, output.String(), "hint: path-scoped credentials")
 }
 
+func TestWriteObjectStorageCheckReportsPackedCanary(t *testing.T) {
+	result := fibre.ObjectStorageCheckResult{
+		CanaryKey:             "fibre/shards/.fibre-check/canary",
+		PackedCanaryKey:       "fibre/packs/.fibre-check/canary",
+		DeletePackedCanaryErr: errors.New("delete denied"),
+	}
+	var output bytes.Buffer
+	require.NoError(t, writeObjectStorageCheck(&output, result))
+	require.Regexp(t, `(?m)^delete canary\s+ok\s*$`, output.String())
+	require.Regexp(t, `(?m)^put packed canary\s+ok\s*$`, output.String())
+	require.Regexp(t, `(?m)^delete packed canary\s+failed$`, output.String())
+	require.Contains(t, output.String(), "packed canary key: "+result.PackedCanaryKey)
+}
+
 func TestWriteObjectStorageCheckFormatsAPIErrors(t *testing.T) {
 	apiErr := &smithy.GenericAPIError{Code: "AccessDenied", Message: "Access Denied", Fault: smithy.FaultClient}
 	responseErr := &smithyhttp.ResponseError{
