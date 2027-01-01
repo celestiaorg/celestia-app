@@ -216,8 +216,8 @@ func TestReconstructorRecoversFromPoisonedOriginal(t *testing.T) {
 		t.Fatalf("Want = %d after Reject, want 1", r.Want())
 	}
 	// the poisoned row is never accepted again
-	if novel, err := r.Add(proofsFor([]int{bad}), vec); err != nil || len(novel) != 0 {
-		t.Fatalf("re-added rejected row: novel=%d err=%v", len(novel), err)
+	if _, err := r.Add(proofsFor([]int{bad}), vec); err == nil {
+		t.Fatal("rejected row accepted again")
 	}
 	novel, err := r.Add(proofsFor([]int{deferredK}), vec)
 	if err != nil || len(novel) != 1 {
