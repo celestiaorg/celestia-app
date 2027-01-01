@@ -34,6 +34,7 @@ func (app *App) PrepareProposalHandler(ctx sdk.Context, req *abci.RequestPrepare
 		app.FibreKeeper,
 		app.pffSigCache,
 		app.FrozenRules,
+		app.SlashingKeeper,
 	)
 
 	fsb, err := NewFilteredSquareBuilder(

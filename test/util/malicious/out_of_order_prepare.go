@@ -45,6 +45,7 @@ func (a *App) OutOfOrderPrepareProposal(req *abci.RequestPrepareProposal) (*abci
 		a.FibreKeeper,
 		app.NewPffSigVerificationCache(),
 		a.FrozenRules,
+		a.SlashingKeeper,
 	)
 
 	fsb, err := app.NewFilteredSquareBuilder(

@@ -55,6 +55,7 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 		app.FibreKeeper,
 		app.pffSigCache,
 		app.FrozenRules,
+		app.SlashingKeeper,
 	)
 	blockHeader := ctx.BlockHeader()
 

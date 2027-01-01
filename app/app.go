@@ -587,6 +587,7 @@ func New(
 		app.FibreKeeper,
 		app.pffSigCache,
 		app.FrozenRules,
+		app.SlashingKeeper,
 	))
 
 	protoFiles, err := proto.MergedRegistry()
