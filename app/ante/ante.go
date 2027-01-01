@@ -102,10 +102,6 @@ func NewAnteHandler(
 		NewModuleQuerySafeRequestsDecorator(),
 		// Charge deterministic gas for MsgPayForFibre checks.
 		fibreante.NewFibreSignatureGasDecorator(),
-		// Ensure that the tx's gas limit is > the gas consumed based on the blob size(s).
-		// Contract: must be called after all decorators that consume gas.
-		// Note: does not consume gas from the gas meter.
-		blobante.NewMinGasPFBDecorator(),
 		// Ensure that the blob shares occupied by the tx <= the max shares
 		// available to blob data in a data square.
 		blobante.NewBlobShareDecorator(blobKeeper),
@@ -120,6 +116,11 @@ func NewAnteHandler(
 		ante.NewIncrementSequenceDecorator(accountKeeper),
 		// Ensure that the tx is not an IBC packet or update message that has already been processed.
 		ibcante.NewRedundantRelayDecorator(channelKeeper),
+		// Ensure that the gas left after the ante handler covers the gas consumed
+		// based on the blob size(s).
+		// Contract: must be called after all decorators that consume gas.
+		// Note: does not consume gas from the gas meter.
+		blobante.NewMinGasPFBDecorator(),
 	)
 }
 
