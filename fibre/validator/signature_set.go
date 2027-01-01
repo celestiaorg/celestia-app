@@ -25,9 +25,14 @@ type SignatureSet struct {
 }
 
 // MinRequiredVotingPower returns the voting power a [SignatureSet] over this
-// set must collect to reach targetVotingPower.
+// set must collect to exceed targetVotingPower, as a CometBFT commit does. A
+// target of one or more cannot be exceeded and requires the total voting power.
 func (s Set) MinRequiredVotingPower(targetVotingPower cmtmath.Fraction) int64 {
-	return s.TotalVotingPower() * int64(targetVotingPower.Numerator) / int64(targetVotingPower.Denominator)
+	total := s.TotalVotingPower()
+	if targetVotingPower.Numerator >= targetVotingPower.Denominator {
+		return total
+	}
+	return total*int64(targetVotingPower.Numerator)/int64(targetVotingPower.Denominator) + 1
 }
 
 // NewSignatureSet creates a new [SignatureSet] for collecting and validating signatures.

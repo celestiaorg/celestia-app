@@ -37,7 +37,7 @@ Merkle proofs bind rows to a commitment. RLC checks also test their consistency 
 
 The client discovers server hosts through `x/valaddr` and authenticates each server's TLS key against the expected validator consensus key. Servers validate the promise, check that the rows match their assignment, verify the shard, enforce their storage budget, and store it before signing.
 
-The default client returns when signatures reach the implemented threshold, `floor(2 * total_voting_power / 3)`. Remaining uploads can continue in the background. This is a voting-power threshold, not a count of servers, and the implementation does not require strictly more than two thirds.
+The default client returns when signatures reach the implemented threshold, `floor(2 * total_voting_power / 3) + 1`. Remaining uploads can continue in the background. This is a voting-power threshold, not a count of servers, and it requires strictly more than two thirds.
 
 The design targets recovery from an honest, reachable subset of the signing validators, using a one-third voting-power liveness parameter in assignment. That stake parameter is different from the codec's one-quarter row recovery threshold. Availability also depends on correct verification, enough distinct rows remaining reachable, and retrieval before pruning.
 
