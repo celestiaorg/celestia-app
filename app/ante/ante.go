@@ -97,6 +97,10 @@ func NewAnteHandler(
 		ante.NewIncrementSequenceDecorator(accountKeeper),
 		// Ensure that the tx is not an IBC packet or update message that has already been processed.
 		ibcante.NewRedundantRelayDecorator(channelKeeper),
+		// Reject MsgPayForFibre txs in CheckTx and recheck whose gas limit does not cover their settlement.
+		// Contract: must be the last decorator.
+		// Note: consumes gas from the gas meter only in a simulation.
+		fibreante.NewFibreSettlementGasDecorator(fibreKeeper),
 	)
 }
 
