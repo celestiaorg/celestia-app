@@ -114,6 +114,7 @@ func (app App) RegisterUpgradeHandlers() {
 				return clientType == ibcexported.Solomachine
 			})
 			app.IBCKeeper.ClientKeeper.SetParams(sdkCtx, clientParams)
+			app.setKeyRotationFeePool(sdkCtx)
 			return versionMap, nil
 		},
 	)
@@ -186,6 +187,22 @@ func hasStore(ms storetypes.CommitMultiStore, version int64, name string) (bool,
 		}
 	}
 	return false, nil
+}
+
+// setKeyRotationFeePool makes sure that the key rotation fee pool address, new
+// in v13, holds a module account. Before v13 the address could receive coins,
+// which creates an account of another type. The account number and the balance
+// do not change.
+func (app App) setKeyRotationFeePool(ctx sdk.Context) {
+	addr, permissions := app.AccountKeeper.GetModuleAddressAndPermissions(stakingtypes.KeyRotationFeePoolName)
+	account := app.AccountKeeper.GetAccount(ctx, addr)
+	if _, ok := account.(sdk.ModuleAccountI); !ok && account != nil {
+		base := authtypes.NewBaseAccount(addr, nil, account.GetAccountNumber(), account.GetSequence())
+		app.AccountKeeper.SetModuleAccount(ctx, authtypes.NewModuleAccount(base, stakingtypes.KeyRotationFeePoolName, permissions...))
+		return
+	}
+	// GetModuleAccount creates the account if it does not exist.
+	app.AccountKeeper.GetModuleAccount(ctx, stakingtypes.KeyRotationFeePoolName)
 }
 
 // deleteModuleVersion removes name from the x/upgrade module version map.
