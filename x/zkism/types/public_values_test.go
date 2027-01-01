@@ -53,6 +53,21 @@ func TestStateTransitionPublicValuesUnmarshalFailure(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestStateTransitionPublicValuesUnmarshalRejectsTrailingBytes checks that the
+// payload ends with the new state.
+func TestStateTransitionPublicValuesUnmarshalRejectsTrailingBytes(t *testing.T) {
+	values := types.StateTransitionValues{
+		State:    bytes.Repeat([]byte{0x01}, types.MinStateBytes),
+		NewState: bytes.Repeat([]byte{0x02}, types.MinStateBytes),
+	}
+	bz, err := values.Marshal()
+	require.NoError(t, err)
+
+	var decoded types.StateTransitionValues
+	require.NoError(t, decoded.Unmarshal(bz))
+	require.ErrorContains(t, decoded.Unmarshal(append(bz, 0)), "1 trailing bytes")
+}
+
 func TestStateMembershipPublicValuesEncoding(t *testing.T) {
 	expected := types.StateMembershipValues{
 		StateRoot:         [32]byte{0x01},

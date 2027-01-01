@@ -139,11 +139,9 @@ func FuzzPublicValuesUnmarshal(f *testing.F) {
 			require.GreaterOrEqual(t, len(transition.NewState), types.MinStateBytes)
 			require.LessOrEqual(t, len(transition.NewState), types.MaxStateBytes)
 
-			// Unmarshal ignores bytes after NewState, so the encoding must match
-			// the consumed prefix rather than all of data.
 			encoded, err := transition.Marshal()
 			require.NoError(t, err)
-			require.True(t, bytes.HasPrefix(data, encoded), "state transition values do not round trip")
+			require.Equal(t, data, encoded, "state transition values do not round trip")
 			var again types.StateTransitionValues
 			require.NoError(t, again.Unmarshal(encoded))
 			require.Equal(t, transition, again)
