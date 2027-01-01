@@ -938,7 +938,7 @@ func (app *App) RegisterAPIRoutes(apiSvr *api.Server, _ config.APIConfig) {
 func (app *App) RegisterTxService(clientCtx client.Context) {
 	// The tx services read committed txs, which the strict decoder can reject.
 	clientCtx = clientCtx.WithTxConfig(app.encodingConfig.QueryTxConfig)
-	simulate := simulateWithMaxTxSize(app.Simulate)
+	simulate := simulateWithMaxTxSize(app.simulateWithLimits(app.Simulate))
 	txtypes.RegisterServiceServer(app.GRPCQueryRouter(), txServiceWithAminoLimits{authtx.NewTxServer(clientCtx, simulate, app.encodingConfig.InterfaceRegistry)})
 	celestiatx.RegisterTxService(app.GRPCQueryRouter(), clientCtx, app.encodingConfig.InterfaceRegistry)
 	gasestimation.RegisterGasEstimationService(app.GRPCQueryRouter(), clientCtx, app.encodingConfig.TxConfig.TxDecoder(), app.getGovMaxSquareBytes, simulate, app.getMinGasPrice)
