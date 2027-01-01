@@ -191,3 +191,25 @@ func (mockBlobKeeper) GetParams(sdk.Context) blob.Params {
 		GovMaxSquareSize: testGovMaxSquareSize,
 	}
 }
+
+// TestMinGasPFBAdmissionDecoratorModes checks that the decorator rejects a PFB
+// with too little gas before it is in a proposed block, and never in a block.
+func TestMinGasPFBAdmissionDecoratorModes(t *testing.T) {
+	enc := encoding.MakeConfig(app.ModuleEncodingRegisters...)
+	builder := enc.TxConfig.NewTxBuilder()
+	require.NoError(t, builder.SetMsgs(&blob.MsgPayForBlobs{
+		BlobSizes: []uint32{1}, ShareVersions: []uint32{uint32(share.ShareVersionZero)},
+	}))
+	for mode, wantErr := range map[sdk.ExecMode]bool{
+		sdk.ExecModeCheck:           true,
+		sdk.ExecModePrepareProposal: true,
+		sdk.ExecModeReCheck:         false,
+		sdk.ExecModeProcessProposal: false,
+		sdk.ExecModeFinalize:        false,
+	} {
+		ctx := sdk.NewContext(nil, tmproto.Header{Height: 1}, false, nil).
+			WithExecMode(mode).WithGasMeter(storetypes.NewGasMeter(1))
+		_, err := ante.NewMinGasPFBAdmissionDecorator(mockBlobKeeper{}).AnteHandle(ctx, builder.GetTx(), false, mockNext)
+		require.Equal(t, wantErr, err != nil, "mode %d: %v", mode, err)
+	}
+}

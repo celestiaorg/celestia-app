@@ -43,6 +43,27 @@ func (d MinGasPFBDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool
 	return next(ctx, tx, simulate)
 }
 
+// MinGasPFBAdmissionDecorator is a MinGasPFBDecorator for txs that are not in a
+// proposed block yet. It does not run in ProcessProposal or FinalizeBlock, so it
+// does not change which blocks are valid.
+type MinGasPFBAdmissionDecorator struct {
+	MinGasPFBDecorator
+}
+
+func NewMinGasPFBAdmissionDecorator(k BlobKeeper) MinGasPFBAdmissionDecorator {
+	return MinGasPFBAdmissionDecorator{NewMinGasPFBDecorator(k)}
+}
+
+// AnteHandle implements the AnteHandler interface.
+func (d MinGasPFBAdmissionDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
+	switch ctx.ExecMode() {
+	case sdk.ExecModeCheck, sdk.ExecModeSimulate, sdk.ExecModePrepareProposal:
+		return d.MinGasPFBDecorator.AnteHandle(ctx, tx, simulate, next)
+	default:
+		return next(ctx, tx, simulate)
+	}
+}
+
 // validatePFBHasEnoughGas iterates through all the msgs and nested msgs to find
 // a MsgPayForBlobs. If found, it validates that the txGas is enough to pay for
 // the blobs.
