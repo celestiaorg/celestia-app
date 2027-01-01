@@ -6,7 +6,6 @@ import (
 
 	errorsmod "cosmossdk.io/errors"
 	"github.com/celestiaorg/celestia-app/v12/app/ante"
-	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
@@ -68,7 +67,7 @@ func govMsgHandler(handler baseapp.MsgServiceHandler) baseapp.MsgServiceHandler 
 		}
 		// Revalidate queued proposals against the policy at execution, including
 		// nested authz/proposal messages. Pre-v12 behavior stays unchanged.
-		if appconsts.CortoV12Active(ctx.ChainID(), ctx.ConsensusParams().Version.GetApp()) {
+		if ctx.ConsensusParams().Version.GetApp() >= 12 {
 			filter := ante.NewParamFilterDecorator(map[string]ante.ParamFilter{
 				sdk.MsgTypeURL((*stakingtypes.MsgUpdateParams)(nil)):   stakingParamFilter,
 				sdk.MsgTypeURL((*consensustypes.MsgUpdateParams)(nil)): consensusParamFilter,
