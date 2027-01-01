@@ -167,6 +167,53 @@ fibre store check-bucket \
 
 The command does not open Pebble, so Fibre can remain running.
 
+### Dropping shard markers
+
+Use `drop-markers` only when markers cannot be drained by normal pruning.
+Stop Fibre before running it. Select one backend: `object`, `packed`, or
+`invalid`. Local markers cannot be selected.
+
+```sh
+fibre store drop-markers --backend packed --limit 1000
+fibre store drop-markers --backend packed --limit 1000 --yes
+```
+
+The default is a read-only preview. Check the count, recorded bytes, and skip
+reasons before applying with `--yes`. Object and packed markers are eligible
+once their prune time is before the current UTC minute. `--force-live` also
+allows unexpired markers with a known prune time. Removing them can make
+shards unavailable while their promises are still active. The `invalid`
+selector has no expiry guard: `--yes` can remove invalid markers for active
+promises without `--force-live`.
+
+The command skips ambiguous metadata and invalid markers with unreadable
+keys. It removes eligible shard, prune, and payment-promise records, and
+updates valid pack membership, in one Pebble batch. It never contacts object
+storage or deletes payloads. Save the reported object keys and emptied pack
+IDs from the applied run for later cleanup. The saved object namespace and
+pack membership that cannot be recovered from invalid packed markers are left
+unchanged.
+
+If cleanup commits but the store fails to close, the command still prints the
+report and exits with an error that says cleanup committed. Save that report;
+rerunning cannot list the markers already removed.
+
+Each run selects at most `--limit` markers (default 10,000). Candidate verification
+uses windows of at most 10,000 markers and scans the complete shard and prune
+indexes to preserve ambiguity and reference checks. Store size does not impose a
+scan-entry limit. Unsafe windows are skipped until cleanup can make progress;
+these can require additional full scans.
+
+A run can return fewer markers than requested. It commits at most one 32 MiB
+batch and keeps each pack membership update atomic with its marker removals.
+When cleanup is limited, the report says more markers may remain; repeat the
+applied command until the limit message disappears, then check the remaining
+markers and skip reasons. Preview uses the same bounds and does not change the
+store. A shard marker exceeding 1 KiB still aborts without applying cleanup.
+This command is not a Pebble repair tool. Fibre does not write Pebble merge
+records for this metadata. If the store contains unexpected merge records,
+Pebble may load their values before the command can enforce its value bounds.
+
 ## Config
 
 The config file is at `$FIBRE_HOME/config/server_config.toml` (default `~/.celestia-fibre/config/server_config.toml`).

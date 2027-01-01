@@ -32,32 +32,37 @@ func (n objectNamespace) canonical() objectNamespace {
 }
 
 func readObjectNamespace(db *pebbledb.DB) (objectNamespace, bool, error) {
-	var namespace objectNamespace
 	data, closer, err := db.Get([]byte(objectNamespaceKey))
 	if errors.Is(err, pebbledb.ErrNotFound) {
-		return namespace, false, nil
+		return objectNamespace{}, false, nil
 	}
 	if err != nil {
-		return namespace, false, fmt.Errorf("reading object namespace: %w", err)
+		return objectNamespace{}, false, fmt.Errorf("reading object namespace: %w", err)
 	}
 	defer closer.Close()
+	namespace, err := decodeObjectNamespace(data)
+	return namespace, err == nil, err
+}
+
+func decodeObjectNamespace(data []byte) (objectNamespace, error) {
+	var namespace objectNamespace
 	if err := json.Unmarshal(data, &namespace); err != nil {
-		return namespace, false, fmt.Errorf("%w: decoding object namespace: %v", ErrStoreIntegrity, err)
+		return namespace, fmt.Errorf("%w: decoding object namespace: %v", ErrStoreIntegrity, err)
 	}
 	// Reuse configuration validation without storing the region or credentials.
 	cfg := ObjectStorageConfig{
 		objectNamespace: namespace, Region: "unused",
 	}
 	if err := cfg.Validate(); err != nil {
-		return namespace, false, fmt.Errorf("%w: invalid object namespace: %v", ErrStoreIntegrity, err)
+		return namespace, fmt.Errorf("%w: invalid object namespace: %v", ErrStoreIntegrity, err)
 	}
 	canonical := cfg.canonical()
 	// Older records can contain the equivalent root slash.
 	namespace.Endpoint = canonical.Endpoint
 	if namespace.ChainID == "" || namespace.ValidatorAddress == "" || namespace != canonical {
-		return namespace, false, fmt.Errorf("%w: incomplete or non-canonical object namespace", ErrStoreIntegrity)
+		return namespace, fmt.Errorf("%w: incomplete or non-canonical object namespace", ErrStoreIntegrity)
 	}
-	return namespace, true, nil
+	return namespace, nil
 }
 
 // saveObjectNamespace persists the namespace before uploads can commit shard markers.
