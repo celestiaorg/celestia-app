@@ -44,12 +44,24 @@ func isSimulateQueryPath(path string) bool {
 	return parts[0] == baseapp.QueryPathApp && parts[1] == "simulate"
 }
 
-// Query rejects an /app/simulate query whose tx is larger than MaxTxSize and
-// passes every other query to BaseApp.Query.
+// Query rejects an /app/simulate query whose tx is larger than MaxTxSize and a
+// gRPC query whose request is nested too deeply, and passes every other query
+// to BaseApp.Query.
 func (app *App) Query(ctx context.Context, req *abci.RequestQuery) (*abci.ResponseQuery, error) {
 	if isSimulateQueryPath(req.Path) {
 		if err := checkSimulateTxSize(req.Data); err != nil {
 			return sdkerrors.QueryResult(err, false), nil
+		}
+		if err := checkTxDepth(app.encodingConfig.InterfaceRegistry, req.Data); err != nil {
+			return sdkerrors.QueryResult(err, false), nil
+		}
+	}
+	// Only a path that the router serves names a method, so look up no other path.
+	if app.GRPCQueryRouter().Route(req.Path) != nil {
+		if md := requestDescriptor(app.encodingConfig.InterfaceRegistry, req.Path); md != nil {
+			if err := checkRequestDepth(app.encodingConfig.InterfaceRegistry, req.Data, md); err != nil {
+				return sdkerrors.QueryResult(err, false), nil
+			}
 		}
 	}
 	return app.BaseApp.Query(ctx, req)

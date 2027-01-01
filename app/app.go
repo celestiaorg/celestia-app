@@ -115,6 +115,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/x/staking"
 	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
+	gogogrpc "github.com/cosmos/gogoproto/grpc"
 	"github.com/cosmos/gogoproto/proto"
 	"github.com/cosmos/ibc-apps/middleware/packet-forward-middleware/v8/packetforward"
 	packetforwardkeeper "github.com/cosmos/ibc-apps/middleware/packet-forward-middleware/v8/packetforward/keeper"
@@ -883,6 +884,17 @@ func (app *App) getMinGasPrice() (float64, error) {
 	params := app.MinFeeKeeper.GetParams(ctx)
 	networkMinGasPrice := params.NetworkMinGasPrice.MustFloat64()
 	return math.Max(networkMinGasPrice, localMinGasPrice), nil
+}
+
+// RegisterGRPCServer registers the query services on server. Each method
+// rejects a request that is nested too deeply before it decodes it.
+func (app *App) RegisterGRPCServer(server gogogrpc.Server) {
+	app.BaseApp.RegisterGRPCServer(depthCheckingServer{
+		Server:   server,
+		resolver: app.encodingConfig.InterfaceRegistry,
+		// The SDK's gRPC server uses this codec.
+		codec: codec.NewProtoCodec(app.encodingConfig.InterfaceRegistry).GRPCCodec(),
+	})
 }
 
 // RegisterTendermintService implements the Application.RegisterTendermintService method.
