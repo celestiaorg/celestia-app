@@ -242,6 +242,92 @@ func TestDownload_DispatchCount(t *testing.T) {
 // and the blob is recovered from another validator's parity rows.
 func TestDownload_RecoversFromPoisonedOriginalRow(t *testing.T) {
 	const bad = 3
+	// validator 0 holds honest originals and fixes the row size; validator 1 holds
+	// the rest, including the poisoned one, which is only checked by Blob;
+	// validator 2 holds parity
+	d, shards, vec, want := poisonedDownload(t, []int{bad}, [][]int{
+		rowRange(testK/2, testK),
+		rowRange(0, testK/2),
+		rowRange(testK, testK+testN),
+	})
+
+	ctx := context.Background()
+	dispatched, refetches, released := 0, 0, 0
+	var blob *Blob
+	var err error
+	for {
+		for from := range d.ShardSources(ctx) {
+			d.retain(func() { released++ })
+			_, err := d.AddShard(from, shards[dispatched], vec, nil)
+			require.NoError(t, err)
+			dispatched++
+		}
+		blob, err = d.Blob(ctx)
+		if errors.Is(err, errRefetch) {
+			// retained shard buffers must survive until the final Blob
+			require.Zero(t, released)
+			refetches++
+			continue
+		}
+		break
+	}
+	require.NoError(t, err)
+	require.Equal(t, 1, refetches)
+	require.Equal(t, 3, dispatched)
+	require.Equal(t, dispatched, released)
+	require.Equal(t, want, blob.Data())
+}
+
+// Invalid original rows can also arrive after the refetch. Their shard is
+// rejected when it arrives, and the blob is recovered from the next validator.
+func TestDownload_RecoversFromPoisonedRowAfterRefetch(t *testing.T) {
+	d, shards, vec, want := poisonedDownload(t, []int{1, 2}, [][]int{
+		rowRange(3, testK),
+		{0, 1, testK},
+		{2},
+		rowRange(testK+1, testK+testN),
+	})
+
+	ctx := context.Background()
+	dispatched, refetches := 0, 0
+	var skipped []int
+	var blob *Blob
+	var err error
+	for {
+		for from := range d.ShardSources(ctx) {
+			if _, err := d.AddShard(from, shards[dispatched], vec, nil); err != nil {
+				d.SkipShard(from)
+				skipped = append(skipped, dispatched)
+			}
+			dispatched++
+		}
+		blob, err = d.Blob(ctx)
+		if !errors.Is(err, errRefetch) {
+			break
+		}
+		refetches++
+	}
+	require.NoError(t, err)
+	require.Equal(t, 1, refetches)
+	require.Equal(t, []int{2}, skipped)
+	require.Equal(t, 4, dispatched)
+	require.Equal(t, want, blob.Data())
+}
+
+func rowRange(from, to int) []int {
+	out := make([]int, 0, to-from)
+	for i := from; i < to; i++ {
+		out = append(out, i)
+	}
+	return out
+}
+
+// poisonedDownload builds a download of a blob whose row tree commits garbage
+// at the bad original rows, while the RLC vector and parity come from the honest
+// rows. Validator i serves the rows of shards[i]. It returns the download, the
+// shards, the RLC vector and the honest blob data.
+func poisonedDownload(t *testing.T, bad []int, shards [][]int) (*download, [][]*rsema1d.RowProof, rlc.Vector, []byte) {
+	t.Helper()
 	cfg := &rsema1d.Config{K: testK, N: testN, WorkerCount: 1}
 	coder, err := rsema1d.NewCoder(cfg)
 	require.NoError(t, err)
@@ -266,7 +352,9 @@ func TestDownload_RecoversFromPoisonedOriginalRow(t *testing.T) {
 		honest[i] = bytes.Clone(ed.Row(i))
 	}
 	committed := append([][]byte(nil), honest...)
-	committed[bad] = bytes.Repeat([]byte{0xAB}, testRowSize)
+	for _, idx := range bad {
+		committed[idx] = bytes.Repeat([]byte{0xAB}, testRowSize)
+	}
 
 	tree := merkle.NewTree(nil, committed, 1)
 	rowRoot := tree.Root()
@@ -280,30 +368,18 @@ func TestDownload_RecoversFromPoisonedOriginalRow(t *testing.T) {
 	rlcRoot := merkle.NewTree(nil, rlcLeaves, 1).Root()
 	commitment := sha256.Sum256(append(rowRoot[:], rlcRoot[:]...))
 
-	proofsFor := func(from, to int) []*rsema1d.RowProof {
-		out := make([]*rsema1d.RowProof, 0, to-from)
-		for idx := from; idx < to; idx++ {
+	proofs := make([][]*rsema1d.RowProof, len(shards))
+	selected := make([]validator.SelectedValidator, len(shards))
+	for i, indices := range shards {
+		for _, idx := range indices {
 			proof, err := tree.Proof(idx)
 			require.NoError(t, err)
-			out = append(out, &rsema1d.RowProof{Index: idx, Row: bytes.Clone(committed[idx]), RowProof: proof})
+			proofs[i] = append(proofs[i], &rsema1d.RowProof{Index: idx, Row: bytes.Clone(committed[idx]), RowProof: proof})
 		}
-		return out
-	}
-	// validator 0 holds honest originals and fixes the row size; validator 1 holds
-	// the rest, including the poisoned one, which is only checked by Blob;
-	// validator 2 holds parity
-	shards := [][]*rsema1d.RowProof{
-		proofsFor(testK/2, testK),
-		proofsFor(0, testK/2),
-		proofsFor(testK, testK+testN),
-	}
-
-	selected := make([]validator.SelectedValidator, len(shards))
-	for i := range shards {
 		priv := cmted25519.GenPrivKey()
 		selected[i] = validator.SelectedValidator{
 			Validator:    &core.Validator{Address: priv.PubKey().Address(), PubKey: priv.PubKey(), VotingPower: 1},
-			ExpectedRows: len(shards[i]),
+			ExpectedRows: len(indices),
 		}
 	}
 	blobCfg := BlobConfig{
@@ -315,33 +391,7 @@ func TestDownload_RecoversFromPoisonedOriginalRow(t *testing.T) {
 	d, err := newDownload(blobCfg, NewBlobID(0, commitment), selected)
 	require.NoError(t, err)
 	t.Cleanup(d.freeSlab)
-
-	ctx := context.Background()
-	dispatched, refetches, released := 0, 0, 0
-	var blob *Blob
-	for {
-		for from := range d.ShardSources(ctx) {
-			d.retain(func() { released++ })
-			_, err := d.AddShard(from, shards[dispatched], vec, nil)
-			require.NoError(t, err)
-			dispatched++
-		}
-		blob, err = d.Blob(ctx)
-		if errors.Is(err, errRefetch) {
-			// retained shard buffers must survive until the final Blob
-			require.Zero(t, released)
-			refetches++
-			continue
-		}
-		break
-	}
-	require.NoError(t, err)
-	require.Equal(t, 1, refetches)
-	require.Equal(t, 3, dispatched)
-	require.Equal(t, dispatched, released)
-
-	want := bytes.Join(honest[:testK], nil)[blobHeaderLen:]
-	require.Equal(t, want, blob.Data())
+	return d, proofs, vec, bytes.Join(honest[:testK], nil)[blobHeaderLen:]
 }
 
 // TestAddShard_DoesNotRetainRejectedShard checks that a rejected shard's buffer

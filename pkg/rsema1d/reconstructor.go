@@ -38,7 +38,8 @@ func (e *InvalidRowsError) Unwrap() error { return ErrInvalidEncoding }
 // cannot change them without breaking their proofs, so a mismatch there means
 // the committed row itself is wrong. Reconstruct then reports every such row in
 // an [InvalidRowsError]; the caller drops them with [Reconstructor.Reject] and
-// fetches more rows, recovering the dropped ones from parity.
+// fetches more rows, recovering the dropped ones from parity. From then on Add
+// RLC-checks original rows too, so Reconstruct reports invalid rows at most once.
 //
 // Reconstructor does not own row storage. The caller supplies a row buffer to
 // [Reconstructor.Reconstruct]; dedup happens internally via a per-index seen
@@ -68,6 +69,10 @@ type Reconstructor struct {
 	// that batch is fully RLC-checked, so Reconstruct skips them. Written once
 	// under verifierMu, read by Reconstruct after Adds are drained.
 	checked []bool
+
+	// checkOriginals makes Add RLC-check original rows. Written by Reject while
+	// no Add is in flight.
+	checkOriginals bool
 
 	seenMu   sync.Mutex
 	seen     []bool
@@ -99,7 +104,8 @@ func (c *Coder) NewReconstructor(commitment Commitment) (*Reconstructor, error) 
 // Add checks every row's Merkle proof and the parity rows' RLCs, but defers the
 // original rows' RLC checks to [Reconstructor.Reconstruct], which runs them once
 // in a single batch. The first accepted batch is the exception: it fixes the
-// row size every later batch must match, so all its rows are RLC-checked.
+// row size every later batch must match, so all its rows are RLC-checked. After
+// [Reconstructor.Reject] every batch is fully RLC-checked as well.
 //
 // Dedup compacts in place: the returned slice shares the input's backing
 // array — Add overwrites proofs[0:n] with the novel ones, where n is the
@@ -133,10 +139,12 @@ func (r *Reconstructor) addVerified(proofs []*RowProof) []*RowProof {
 
 // Reject drops original rows that failed their RLC check, as reported by an
 // [InvalidRowsError] from [Reconstructor.Reconstruct], so they no longer count
-// towards K and are never accepted again. The caller must also clear their
-// slots in its row buffer before calling Reconstruct again. Caller must ensure
-// no Add is in flight.
+// towards K and are never accepted again. Later Adds reject any batch that
+// carries an invalid original row. The caller must also clear their slots in its
+// row buffer before calling Reconstruct again. Caller must ensure no Add is in
+// flight.
 func (r *Reconstructor) Reject(indices []int) {
+	r.checkOriginals = true
 	r.seenMu.Lock()
 	defer r.seenMu.Unlock()
 	for _, idx := range indices {
@@ -197,14 +205,14 @@ func (r *Reconstructor) Reconstruct(rows [][]byte) error {
 // row size, which would make every honest row fail.
 func (r *Reconstructor) verify(rlc rlc.Vector, proofs []*RowProof) error {
 	if r.verifierRLC.Load() {
-		return r.verifier.verifyDeferred(r.commitment, proofs, false)
+		return r.verifier.verifyDeferred(r.commitment, proofs, r.checkOriginals)
 	}
 
 	r.verifierMu.Lock()
 	defer r.verifierMu.Unlock()
 	if r.verifierRLC.Load() {
 		// another caller installed a validated RLC while we waited for the lock
-		return r.verifier.verifyDeferred(r.commitment, proofs, false)
+		return r.verifier.verifyDeferred(r.commitment, proofs, r.checkOriginals)
 	}
 	if err := r.verifier.setRLCRoot(rlc); err != nil {
 		return err

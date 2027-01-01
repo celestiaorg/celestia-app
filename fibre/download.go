@@ -316,7 +316,9 @@ func (s *download) reconstruct(ctx context.Context) error {
 
 // dropInvalidRows handles the first [rsema1d.InvalidRowsError]: it rejects the
 // listed rows and clears their slots so the next shard loop replaces them.
-// Reports whether the caller should refetch.
+// Reports whether the caller should refetch. One refetch is enough: after
+// [rsema1d.Reconstructor.Reject], AddShard rejects shards with invalid original
+// rows.
 func (s *download) dropInvalidRows(err error) bool {
 	var invalid *rsema1d.InvalidRowsError
 	if s.refetched || !errors.As(err, &invalid) {
