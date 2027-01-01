@@ -54,6 +54,8 @@ func NewAnteHandler(
 		NewUnsupportedMsgDecorator(),
 		// Ensure the tx does not contain any extension options.
 		ante.NewExtensionOptionsDecorator(nil),
+		// Ensure the tx does not contain an AuthInfo.tip.
+		NewTipDecorator(),
 		// Ensure the tx passes ValidateBasic.
 		ante.NewValidateBasicDecorator(),
 		// Ensure the tx has not reached a height timeout.
