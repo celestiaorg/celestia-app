@@ -167,7 +167,7 @@ func (s *StandardSDKIntegrationTestSuite) TestStandardSDK() {
 			expectedCode: abci.CodeTypeOK,
 		},
 		{
-			name: "create continuous vesting account with a start time in the future",
+			name: "reject creating a vesting account",
 			msgFunc: func() (msgs []sdk.Msg, signer string) {
 				vestAccName := "vesting"
 				_, _, err := s.cctx.Keyring.NewMnemonic(vestAccName, keyring.English, "", "", hd.Secp256k1)
@@ -185,7 +185,7 @@ func (s *StandardSDKIntegrationTestSuite) TestStandardSDK() {
 				)
 				return []sdk.Msg{msg}, sendAcc
 			},
-			expectedCode: abci.CodeTypeOK,
+			expectedCode: sdkerrors.ErrNotSupported.ABCICode(),
 		},
 		{
 			name: "create community pool spend governance proposal",
