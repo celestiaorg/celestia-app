@@ -19,10 +19,19 @@ var validatePaymentPromisePath = "/" + fibretypes.Query_serviceDesc.ServiceName 
 
 // Query refuses ValidatePaymentPromise at a set height, because it reserves
 // against a validator-local cache that must only see the latest committed state.
-// It also refuses an /app/simulate query whose tx is larger than MaxTxSize.
+// It also refuses an /app/simulate query whose tx is larger than MaxTxSize and
+// a gRPC query whose request is nested too deeply.
 func (app *App) Query(ctx context.Context, req *abci.RequestQuery) (*abci.ResponseQuery, error) {
 	if resp := oversizedSimulateQueryResponse(req); resp != nil {
 		return resp, nil
+	}
+	// Only a path that the router serves names a method, so look up no other path.
+	if app.GRPCQueryRouter().Route(req.Path) != nil {
+		if md := requestDescriptor(app.encodingConfig.InterfaceRegistry, req.Path); md != nil {
+			if err := checkRequestDepth(app.encodingConfig.InterfaceRegistry, req.Data, md); err != nil {
+				return sdkerrors.QueryResult(err, false), nil
+			}
+		}
 	}
 	if req.Path == validatePaymentPromisePath && req.Height != 0 {
 		return sdkerrors.QueryResult(errorsmod.Wrap(sdkerrors.ErrInvalidRequest, "query height is not supported for ValidatePaymentPromise"), false), nil
