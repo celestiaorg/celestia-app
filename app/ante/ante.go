@@ -31,6 +31,7 @@ func NewAnteHandler(
 	fibreKeeper *fibrekeeper.Keeper,
 	pffSigCache fibreante.PffSigCache,
 	frozenRules *frozen.Rules,
+	stakingKeeper StakingKeeper,
 ) sdk.AnteHandler {
 	return sdk.ChainAnteDecorators(
 		// Wraps the panic with the string format of the transaction
@@ -77,6 +78,9 @@ func NewAnteHandler(
 		// Reject fibre escrow deposits that would create legacy escrows in
 		// CheckTx, recheck, simulation and PrepareProposal only.
 		fibreante.NewFibreLegacyEscrowDecorator(),
+		// Reject governance votes from accounts with too little bonded stake in
+		// CheckTx, recheck, simulation and PrepareProposal only.
+		NewVoterStakeDecorator(stakingKeeper),
 		// Charge deterministic gas for MsgPayForFibre checks.
 		fibreante.NewFibreSignatureGasDecorator(),
 		// Ensure that the tx's gas limit is > the gas consumed based on the blob size(s).
