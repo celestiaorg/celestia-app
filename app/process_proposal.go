@@ -77,6 +77,9 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 		// On a cache hit the proposer's own decodes are reused instead.
 		blobTxs = make([]*blobtx.BlobTx, len(req.Txs))
 		decoded = make([]*fibretypes.DecodedPayForFibre, len(req.Txs))
+		// deferred holds the pay-for-fibre txs, which settle after every ante handler.
+		deferred []deferredSettlement
+		escrows  = newBlockEscrows()
 	)
 	if cached != nil {
 		blobTxs = cached.blobTxs
@@ -232,6 +235,10 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 				logInvalidPropBlock(app.Logger(), blockHeader, fmt.Sprintf("tx %d: %s", idx, err))
 				return reject(), nil
 			}
+			if err := validateTimeoutTxShape(sdkTx); err != nil {
+				logInvalidPropBlock(app.Logger(), blockHeader, fmt.Sprintf("tx %d: %s", idx, err))
+				return reject(), nil
+			}
 
 			isPFF := fibretypes.PayForFibreMsg(sdkTx) != nil
 			if isPFF {
@@ -262,21 +269,24 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 				return reject(), nil
 			}
 
-			// Settle after ante so later promises see the updated state and the tx pays
-			// FinalizeBlock's gas. This ante pass is the only consensus check of PFF validator
-			// signatures. No per-tx branch: any failure rejects the whole proposal.
+			// A block must not settle from an escrow it also changes. This
+			// runs after the cheap limits and the ante handler, so a block
+			// rejected for those costs no promise signature checks.
+			conflict, err := escrows.admit(sdkTx, app.timeoutCheck(ctx, escrows.changed))
+			if err != nil {
+				logInvalidPropBlockError(app.Logger(), blockHeader, fmt.Sprintf("tx %d has an invalid escrow", idx), err)
+				return reject(), nil
+			}
+			if conflict {
+				logInvalidPropBlock(app.Logger(), blockHeader, fmt.Sprintf("tx %d settles from or changes an escrow the block also changes or settles from", idx))
+				return reject(), nil
+			}
+
+			// FinalizeBlock runs every ante handler before any message, so
+			// settlement runs after the walk. Keep the tx's gas meter so it
+			// pays the tx's FinalizeBlock gas.
 			if isPFF {
-				if execErr := runMsgs(ctx, msgs, app.MsgServiceRouter()); execErr != nil {
-					logInvalidPropBlockError(app.Logger(), blockHeader, fmt.Sprintf("fibre settlement failed %d", idx), execErr)
-					return reject(), nil
-				}
-			} else if containsFibreStateMsg(sdkTx) {
-				// Replay fibre escrow effects in block order so later settlement
-				// sees the FinalizeBlock balance. A failed message keeps the tx
-				// (gas only), so don't reject.
-				if execErr := executeTxMsgs(ctx, sdkTx, app.MsgServiceRouter()); execErr != nil {
-					app.Logger().Debug("fibre state msg did not settle in proposal; keeping tx", "idx", idx, "err", execErr)
-				}
+				deferred = append(deferred, deferredSettlement{idx: idx, tx: sdkTx, txBytes: sdkTxBytes, gasMeter: ctx.GasMeter()})
 			}
 
 			// The non-blob path is complete; blob-specific checks below do not apply.
@@ -308,6 +318,19 @@ func (app *App) ProcessProposalHandler(ctx sdk.Context, req *abci.RequestProcess
 			return reject(), nil
 		}
 
+	}
+
+	// Settle in block order, as FinalizeBlock's message phase does. The block
+	// changes no escrow it settles from, and settlement gas does not depend on
+	// other txs, so no other message needs to run first. The ante pass is the
+	// only consensus check of PFF validator signatures. No per-tx branch: any
+	// failure rejects the whole proposal.
+	for _, d := range deferred {
+		certKeys.Set(decoded[d.idx])
+		if execErr := runMsgs(ctx.WithTxBytes(d.txBytes).WithGasMeter(d.gasMeter), d.tx.GetMsgs(), app.MsgServiceRouter()); execErr != nil {
+			logInvalidPropBlockError(app.Logger(), blockHeader, fmt.Sprintf("fibre settlement failed %d", d.idx), execErr)
+			return reject(), nil
+		}
 	}
 
 	// Compare the proposer's claims against the cached values.

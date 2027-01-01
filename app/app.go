@@ -854,6 +854,7 @@ func (app *App) newAnteHandler(signModeHandler *txsigning.HandlerMap) sdk.AnteHa
 		app.sigCache,
 		app.CountSDKMessages,
 		app.pendingNextSequence,
+		app.runTimeout,
 	)
 	if app.fastRecheck != nil {
 		return app.wrapAnte(handler)

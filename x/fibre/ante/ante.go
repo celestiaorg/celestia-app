@@ -3,16 +3,19 @@ package ante
 import (
 	"time"
 
+	errorsmod "cosmossdk.io/errors"
 	storetypes "cosmossdk.io/store/types"
 	"github.com/celestiaorg/celestia-app/v13/pkg/sigcache"
 	fibretypes "github.com/celestiaorg/celestia-app/v13/x/fibre/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 )
 
 var (
 	_ sdk.AnteDecorator = FibreSignatureGasDecorator{}
 	_ sdk.AnteDecorator = FibreSignatureVerificationDecorator{}
 	_ sdk.AnteDecorator = FibreStatefulValidationDecorator{}
+	_ sdk.AnteDecorator = FibreTimeoutGasDecorator{}
 )
 
 // FibreSignatureGasDecorator charges gas for MsgPayForFibre signature checks.
@@ -147,6 +150,43 @@ func (d FibreStatefulValidationDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx,
 	// Read-only check; infinite gas so a low tx gas limit cannot bypass it.
 	if _, err := d.k.ValidatePaymentPromiseStateful(withInfiniteGasMeter(ctx), &msg.PaymentPromise); err != nil {
 		return ctx, err
+	}
+	return next(ctx, tx, simulate)
+}
+
+// TimeoutRunner runs msg on ctx as FinalizeBlock does.
+type TimeoutRunner func(ctx sdk.Context, msg *fibretypes.MsgPaymentPromiseTimeout) error
+
+// FibreTimeoutGasDecorator keeps MsgPaymentPromiseTimeout txs whose message
+// runs out of gas out of the mempool: every proposer drops such a tx without
+// charging its fee. It runs only in CheckTx and recheck, which do not run
+// messages. A timeout that fails for another reason passes: proposers keep it,
+// and it pays its fee.
+//
+// Contract: must be the last decorator, so that the gas left on the meter is
+// what the message has in the proposal handlers.
+type FibreTimeoutGasDecorator struct {
+	run TimeoutRunner
+}
+
+// NewFibreTimeoutGasDecorator returns a new FibreTimeoutGasDecorator. A nil run
+// disables the check.
+func NewFibreTimeoutGasDecorator(run TimeoutRunner) FibreTimeoutGasDecorator {
+	return FibreTimeoutGasDecorator{run: run}
+}
+
+func (d FibreTimeoutGasDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
+	msg := fibretypes.TimeoutMsg(tx)
+	if msg == nil || d.run == nil || simulate || !ctx.IsCheckTx() {
+		return next(ctx, tx, simulate)
+	}
+	// Run on a discarded branch with the gas the ante handler left.
+	available := ctx.GasMeter().GasRemaining()
+	meter := storetypes.NewGasMeter(available)
+	branch, _ := ctx.WithGasMeter(meter).CacheContext()
+	_ = d.run(branch, msg)
+	if meter.IsPastLimit() {
+		return ctx, errorsmod.Wrapf(sdkerrors.ErrOutOfGas, "the payment promise timeout needs more than the %d gas left after the ante handler", available)
 	}
 	return next(ctx, tx, simulate)
 }

@@ -424,12 +424,13 @@ func TestFilteredSquareBuilderFillRollback(t *testing.T) {
 			wantKept:   [][]byte{midNorm},
 		},
 		{
-			name:        "failed fibre state msg keeps the tx without its writes",
+			// The block changes no escrow it settles from, so escrow messages
+			// cannot affect settlement and the proposal does not run them.
+			name:        "escrow messages do not run in the proposal",
 			squareSize:  64,
 			txs:         [][]byte{deposit1, deposit2, pff1},
-			settleErr:   [][]byte{deposit1},
 			wantKept:    [][]byte{deposit1, deposit2, pff1},
-			wantEscrows: [][]byte{deposit2, pff1},
+			wantEscrows: [][]byte{pff1},
 		},
 	}
 

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"cosmossdk.io/math"
+	storetypes "cosmossdk.io/store/types"
 	"github.com/celestiaorg/celestia-app/v13/app"
 	"github.com/celestiaorg/celestia-app/v13/fibre"
 	"github.com/celestiaorg/celestia-app/v13/pkg/appconsts"
@@ -17,6 +19,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -130,4 +133,70 @@ func buildSignedPromise(t *testing.T, height int64, creation time.Time, ownerPub
 	require.NoError(t, err)
 	promise.Signature = signature
 	return promise
+}
+
+// TestFibreSettlementGasIgnoresModuleBalances checks that settlement gas does
+// not depend on the fee collector or fibre module balance. Other txs in a block
+// change those balances, so a proposal could not know the gas FinalizeBlock
+// will charge if it did.
+func TestFibreSettlementGasIgnoresModuleBalances(t *testing.T) {
+	large, ok := math.NewIntFromString("1000000000000000000000000000000")
+	require.True(t, ok)
+	for _, timeout := range []bool{false, true} {
+		t.Run(fmt.Sprintf("timeout=%t", timeout), func(t *testing.T) {
+			base := fibreSettlementGas(t, timeout, math.ZeroInt(), math.ZeroInt())
+			require.Equal(t, base, fibreSettlementGas(t, timeout, large, math.ZeroInt()), "fee collector balance")
+			require.Equal(t, base, fibreSettlementGas(t, timeout, math.ZeroInt(), large), "fibre module balance")
+		})
+	}
+}
+
+// fibreSettlementGas returns the gas one settlement consumes after the fee
+// collector and the fibre module receive the given extra amounts.
+func fibreSettlementGas(t *testing.T, timeout bool, feeCollectorExtra, moduleExtra math.Int) uint64 {
+	t.Helper()
+	originalHome := app.NodeHome
+	app.NodeHome = t.TempDir()
+	t.Cleanup(func() { app.NodeHome = originalHome })
+	funder := testfactory.GenerateAccounts(1)[0]
+	testApp, kr := testutil.SetupTestAppWithGenesisValSet(app.DefaultConsensusParams(), funder)
+	ctx := testApp.NewContext(true).
+		WithBlockTime(time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC)).
+		WithChainID("test-chain").WithBlockHeight(100)
+
+	mint := func(to string, amount math.Int) {
+		if amount.IsZero() {
+			return
+		}
+		coins := sdk.NewCoins(sdk.NewCoin(appconsts.BondDenom, amount))
+		require.NoError(t, testApp.BankKeeper.MintCoins(ctx, minttypes.ModuleName, coins))
+		require.NoError(t, testApp.BankKeeper.SendCoinsFromModuleToModule(ctx, minttypes.ModuleName, to, coins))
+	}
+	mint(authtypes.FeeCollectorName, feeCollectorExtra)
+	mint(fibretypes.ModuleName, moduleExtra)
+
+	ownerPriv := secp256k1.GenPrivKey()
+	ownerPub := ownerPriv.PubKey().(*secp256k1.PubKey)
+	ownerAddr := sdk.AccAddress(ownerPub.Address()).String()
+	deposit := sdk.NewInt64Coin(appconsts.BondDenom, 5_000_000)
+	require.NoError(t, testApp.BankKeeper.SendCoinsFromAccountToModule(ctx, testfactory.GetAddress(kr, funder), fibretypes.ModuleName, sdk.NewCoins(deposit)))
+	testApp.FibreKeeper.SetEscrowAccount(ctx, fibretypes.EscrowAccount{Signer: ownerAddr, Balance: deposit, AvailableBalance: deposit})
+
+	creation := ctx.BlockTime().Add(-time.Second)
+	if timeout {
+		creation = ctx.BlockTime().Add(-testApp.FibreKeeper.GetParams(ctx).PaymentPromiseTimeout).Add(-time.Hour)
+	}
+	promise := buildSignedPromise(t, 99, creation, *ownerPub, ownerPriv)
+
+	meter := storetypes.NewGasMeter(100_000_000)
+	ctx = ctx.WithGasMeter(meter)
+	msgServer := fibrekeeper.NewMsgServerImpl(*testApp.FibreKeeper)
+	var err error
+	if timeout {
+		_, err = msgServer.PaymentPromiseTimeout(ctx, &fibretypes.MsgPaymentPromiseTimeout{Signer: ownerAddr, PaymentPromise: promise})
+	} else {
+		_, err = msgServer.PayForFibre(ctx, &fibretypes.MsgPayForFibre{Signer: ownerAddr, PaymentPromise: promise})
+	}
+	require.NoError(t, err)
+	return meter.GasConsumed()
 }

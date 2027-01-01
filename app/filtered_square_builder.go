@@ -36,6 +36,11 @@ type FilteredSquareBuilder struct {
 	// for the whole Fill; preverifyPFF warms the signature cache. Both are optional.
 	decodePFF    func([]byte, *fibretypes.MsgPayForFibre) *fibretypes.DecodedPayForFibre
 	preverifyPFF func(sdk.Context, []*fibretypes.DecodedPayForFibre)
+	// changedEscrows holds the escrows the kept txs of the last Fill change.
+	changedEscrows escrowSet
+	// timeoutCheck, when set, builds the timeoutCheck for a tx from its
+	// post-ante ctx. Without it every timeout counts as changing its escrow.
+	timeoutCheck func(sdk.Context, escrowSet) timeoutCheck
 }
 
 func NewFilteredSquareBuilder(
@@ -73,6 +78,7 @@ func (fsb *FilteredSquareBuilder) KeptBlobTxs() []*tx.BlobTx {
 
 func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes int64) [][]byte {
 	logger := ctx.Logger().With("app/filtered-square-builder")
+	fsb.changedEscrows = escrowSet{}
 
 	// Drop any txs whose cumulative on-wire size would exceed maxTxBytes.
 	// Required because the data square can be configured larger than
@@ -151,6 +157,10 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 			logger.Debug("dropping tx that fails message validation", "tx", lazyTxHash(tx), "err", err)
 			continue
 		}
+		if err := validateTimeoutTxShape(sdkTx); err != nil {
+			logger.Debug("dropping tx with an invalid timeout shape", "tx", lazyTxHash(tx), "err", err)
+			continue
+		}
 
 		// Set the tx size on the context before calling the AnteHandler
 		ctx = ctx.WithTxBytes(tx)
@@ -198,6 +208,17 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 			telemetry.IncrCounter(1, "prepare_proposal", "invalid_std_txs")
 			continue
 		}
+		// Check timeouts only after the cheap limits and the ante handler, so
+		// a tx that is dropped anyway costs no promise signature checks.
+		var timeoutChanges timeoutCheck
+		if fsb.timeoutCheck != nil {
+			timeoutChanges = fsb.timeoutCheck(txCtx, fsb.changedEscrows)
+		}
+		escrows, err := changedEscrows(sdkTx, timeoutChanges)
+		if err != nil {
+			logger.Debug("dropping tx with an invalid escrow", "tx", lazyTxHash(tx), "err", err)
+			continue
+		}
 		// Fits ran on the same builder state, so this append succeeds.
 		if !fsb.builder.AppendTx(tx) {
 			logger.Error("appending tx that fit the square", "tx", lazyTxHash(tx))
@@ -205,15 +226,7 @@ func (fsb *FilteredSquareBuilder) Fill(ctx sdk.Context, txs [][]byte, maxTxBytes
 		}
 		commit()
 		ctx = txCtx.WithMultiStore(ctx.MultiStore()).WithEventManager(ctx.EventManager())
-
-		// Replay fibre escrow effects (e.g. a timeout debit) so later pay-for-fibre
-		// settlement sees the same balance it will in FinalizeBlock. A failed
-		// message keeps the tx (gas only), so ignore the error.
-		if containsFibreStateMsg(sdkTx) {
-			if err := executeTxMsgs(ctx, sdkTx, fsb.msgRouter); err != nil {
-				logger.Debug("fibre state msg did not settle in proposal; keeping tx", "tx", lazyTxHash(tx), "error", err)
-			}
-		}
+		addEscrows(fsb.changedEscrows, escrows)
 
 		sdkMessageCount += execMsgCount
 		ismSigCount += txISMSigCount
@@ -512,6 +525,9 @@ func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx sdk.Context, dec s
 				continue
 			}
 		}
+		if fsb.settlesFromChangedEscrow(logger, entry) {
+			continue
+		}
 
 		// The system blob comes from the decoded view, or from parsing when there is none. Only txs
 		// with a MsgPayForFibre are routed here and the shape check allows no other message,
@@ -592,6 +608,26 @@ func processFibreTxsForSquare(fsb *FilteredSquareBuilder, ctx sdk.Context, dec s
 	}
 
 	return fibreTxs
+}
+
+// settlesFromChangedEscrow reports whether the pay-for-fibre tx settles from an
+// escrow a kept tx changes, which ProcessProposal rejects. Pay-for-fibre txs
+// come after every other tx, so the tx waits for a later block.
+func (fsb *FilteredSquareBuilder) settlesFromChangedEscrow(logger log.Logger, entry *decodedFibreTx) bool {
+	pff := fibretypes.PayForFibreMsg(entry.sdkTx)
+	if pff == nil {
+		return false
+	}
+	escrow, err := promiseEscrow(&pff.PaymentPromise)
+	if err != nil {
+		logger.Debug("dropping pay-for-fibre tx with an invalid escrow", "tx", lazyTxHash(entry.raw), "err", err)
+		return true
+	}
+	if _, ok := fsb.changedEscrows[escrow]; ok {
+		logger.Debug("skipping pay-for-fibre tx whose escrow the block changes", "tx", lazyTxHash(entry.raw))
+		return true
+	}
+	return false
 }
 
 // lazyTxHash defers hashing a transaction until a log line is written, so

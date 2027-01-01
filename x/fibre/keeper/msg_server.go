@@ -5,6 +5,7 @@ import (
 
 	errorsmod "cosmossdk.io/errors"
 	"cosmossdk.io/math"
+	storetypes "cosmossdk.io/store/types"
 	"github.com/celestiaorg/celestia-app/v13/fibre"
 	"github.com/celestiaorg/celestia-app/v13/fibre/validator"
 	"github.com/celestiaorg/celestia-app/v13/x/fibre/types"
@@ -353,7 +354,11 @@ func (ms msgServer) deductPaymentFromEscrow(ctx sdk.Context, escrowAccount *type
 	// this transfer the coins would stay stranded in the module account and be
 	// paid to no one. The full payment leaves the module account regardless of
 	// how it was split between available balance and pending withdrawals.
-	if err := ms.bankKeeper.SendCoinsFromModuleToModule(ctx, types.ModuleName, authtypes.FeeCollectorName, sdk.NewCoins(paymentAmount)); err != nil {
+	// The transfer's gas depends on both module balances, so charge a fixed
+	// amount first and run it on an unmetered context.
+	ctx.GasMeter().ConsumeGas(types.SettlementTransferGas, "fibre settlement transfer")
+	transferCtx := ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
+	if err := ms.bankKeeper.SendCoinsFromModuleToModule(transferCtx, types.ModuleName, authtypes.FeeCollectorName, sdk.NewCoins(paymentAmount)); err != nil {
 		return errorsmod.Wrap(err, "failed to send fibre payment to fee collector")
 	}
 
